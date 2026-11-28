@@ -43,6 +43,8 @@ async def test_investigation_model_adapter_preserves_observations_and_routes_act
         assert 'General evidence needs an explicit applicability argument' in kwargs['prompt']
         assert 'never change frozen definitions, minima or authority' in kwargs['prompt']
         assert 'Do not exhaust budgets on redundant searches' in kwargs['prompt']
+        assert 'use its exact digest or canonical object ID as the search query' in kwargs['prompt']
+        assert 'Plan using remaining_budget, not the original policy ceilings' in kwargs['prompt']
         schema = json.loads((kwargs['workspace'].artifacts/'schema.json').read_text())
         assert schema['properties']['inspection']['anyOf'][0]['properties']['tool']['enum'] == ['read_evidence']
         result = dict(action=action, correction=None, inspection=None, escalation=None)
