@@ -10,6 +10,43 @@ from app.services.graph import digest_document as digest
 import json
 
 
+@pytest.mark.parametrize('successor', [False, True])
+def test_recovery_preserves_reviewed_window_not_original(monkeypatch, successor):
+    import app.services.alpha_requirements_handoff as handoff
+    evidence = dict(discovery_candidate={'question': 'frozen'}, representation_plan={},
+        dataset_bindings=[], window={'start': 'original', 'end': 'fixed'},
+        validation_requirements={'requirements': {'minimum_events': 40}})
+    selected = deepcopy(evidence)
+    if successor:
+        selected['window']['start'] = 'coverage_selected'
+        selected['validation_requirements']['coverage'] = [{'receipt': 'successor'}]
+    report = dict(status='deferred' if successor else 'ready',
+        report_digest='a' * 64, feature_history={'minimum_prior_bars': 50})
+    planner = SimpleNamespace(id=uuid4(), status='succeeded',
+        input_contract={'feasibility_evidence': evidence})
+    monkeypatch.setattr(service, 'verified_report', lambda *args: report)
+    monkeypatch.setattr(service, 'reviewed_successor_inputs', lambda *args: deepcopy(selected))
+    monkeypatch.setattr(handoff, 'bound_review_card', lambda candidate, bindings: candidate)
+    artifact = {key: deepcopy(selected[key]) for key in
+                ('window', 'dataset_bindings', 'representation_plan', 'validation_requirements')}
+    artifact.update(feasibility_task_id=str(planner.id), native_feasibility=report,
+                    original_window=evidence['window'])
+    artifact['validation_requirements']['native_feasibility_receipt'] = dict(
+        task_id=str(planner.id), report_digest=report['report_digest'], feature_history=report['feature_history'])
+    reviewer = SimpleNamespace(status='succeeded', input_contract=dict(
+        subject=dict(review_scope='scientific_requirements', source_commit='a'*40,
+                     artifact_bundle_digest=digest(artifact), card_digest=digest(selected['discovery_candidate'])),
+        qualification=dict(card=selected['discovery_candidate'], artifact_bundle=artifact)))
+    before = deepcopy(evidence)
+    result = service.recovery_inputs_from_review(planner, reviewer, None, 'a'*40)
+    assert result['inputs'] == selected
+    assert evidence == before
+    artifact['window'] = {'start': 'unreviewed', 'end': 'fixed'}
+    reviewer.input_contract['subject']['artifact_bundle_digest'] = digest(artifact)
+    with pytest.raises(ValueError, match='reviewed planning inputs'):
+        service.recovery_inputs_from_review(planner, reviewer, None, 'a'*40)
+
+
 def test_planning_is_content_addressed_bounded_and_preserves_parent(monkeypatch):
     producer = SimpleNamespace(id=uuid4(), project="bulletproof-bt", input_contract={"base_ref": "a" * 40},
         required_capabilities=["alpha-data-admission"], allowed_machines=["vm1-developer"])

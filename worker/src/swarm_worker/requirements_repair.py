@@ -1,5 +1,6 @@
 """Non-executing adapter from bounded specification repair to native planning."""
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import re
 
 SCHEMA = 'requirements-method-repair-v1'
@@ -86,7 +87,64 @@ def planning_payload(proposal, catalog, source_commit, digest):
 
 
 
-def rebind_for_review(proposal, catalog, clock, source_commit, digest):
+def verify_filtered_coverage(coverage, clock, proof, reference, source_commit, digest):
+    """Replay conservative exposure cuts from an explicitly bound lineage."""
+    if (not isinstance(proof, dict)
+            or proof.get('schema_version') != 'requirements-coverage-lineage-v1'
+            or proof.get('planning_inputs_digest') != reference
+            or proof.get('source_commit') != source_commit):
+        raise ValueError('Requirements filtered coverage lineage mismatch')
+    ledger = proof['exposure_ledger']
+    if (ledger.get('complete') is not True
+            or ledger.get('ledger_digest') != digest({
+                k: v for k, v in ledger.items() if k != 'ledger_digest'})
+            or not isinstance(ledger.get('intervals'), list)):
+        raise ValueError('Requirements exposure ledger custody mismatch')
+    def instant(value):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if value.tzinfo is None:
+            raise ValueError('Exposure timestamps require timezone')
+        return value.astimezone(timezone.utc)
+    expected = deepcopy(proof['original_coverage'])
+    if not isinstance(expected, list) or not expected:
+        raise ValueError('Original coverage required')
+    for receipt in expected:
+        if (receipt.get('eligibility_evidence_digest') != clock['evidence_digest']
+                or receipt.get('receipt_digest') != digest({
+                    k: v for k, v in receipt.items() if k != 'receipt_digest'})
+                or type(receipt.get('research_bar_minutes')) is not int
+                or receipt['research_bar_minutes'] <= 0):
+            raise ValueError('Original coverage clock custody mismatch')
+        step = timedelta(minutes=receipt['research_bar_minutes'])
+        pieces = [(instant(i['start']), instant(i['end'])) for i in receipt['intervals']]
+        if any(a >= b for a, b in pieces):
+            raise ValueError('Invalid original coverage interval')
+        for excluded in ledger['intervals']:
+            a, b = instant(excluded['start']), instant(excluded['end'])
+            if a >= b:
+                raise ValueError('Invalid exposure interval')
+            remaining = []
+            for start, end in pieces:
+                if b <= start or a >= end:
+                    remaining.append((start, end))
+                    continue
+                left = start + ((a - start) // step) * step
+                right = start + (-((start - b) // step)) * step
+                if start < left:
+                    remaining.append((start, min(end, left)))
+                if right < end:
+                    remaining.append((max(start, right), end))
+            pieces = remaining
+        receipt['intervals'] = [{'start': a.isoformat(), 'end': b.isoformat()} for a, b in pieces]
+        receipt['eligibility_evidence_digest'] = digest(dict(
+            original_receipt_digest=receipt['receipt_digest'],
+            exposure_ledger_digest=ledger['ledger_digest']))
+        receipt['receipt_digest'] = digest({k: v for k, v in receipt.items() if k != 'receipt_digest'})
+    if expected != coverage:
+        raise ValueError('Filtered coverage differs from exposure replay')
+
+
+def rebind_for_review(proposal, catalog, clock, source_commit, digest, coverage_lineage=None):
     """Derive new review inputs while retaining the parent's immutable preimage."""
     payload = planning_payload(proposal, catalog, source_commit, digest)
     parent = catalog[proposal['method']['planning_inputs_digest']]['inputs']
@@ -101,10 +159,11 @@ def rebind_for_review(proposal, catalog, clock, source_commit, digest):
     if parent['validation_requirements']['requirements'].get('basis_digest') != parent_basis:
         raise ValueError('Requirements successor parent basis preimage mismatch')
     coverage = parent['validation_requirements'].get('coverage')
-    if (not isinstance(coverage, list) or not coverage
-            or any(item.get('eligibility_evidence_digest') != clock['evidence_digest']
-                   for item in coverage)):
+    if not isinstance(coverage, list) or not coverage:
         raise ValueError('Requirements successor coverage clock mismatch')
+    if any(item.get('eligibility_evidence_digest') != clock['evidence_digest'] for item in coverage):
+        verify_filtered_coverage(coverage, clock, coverage_lineage,
+            proposal['method']['planning_inputs_digest'], source_commit, digest)
     candidate = payload['discovery_candidate']
     basis = digest(dict(candidate=candidate, clock_digest=clock['evidence_digest'],
                         source_commit=source_commit))
@@ -130,7 +189,11 @@ def diagnostic_payload(proposal, catalog, dependencies, source_commit, digest):
     clock = catalog.get(reference)
     if not isinstance(clock, dict) or digest(clock) != reference:
         raise ValueError('Requirements clock dependency custody mismatch')
-    return rebind_for_review(proposal, catalog, clock, source_commit, digest)
+    lineage_ref = dependencies.get('requirements_coverage_lineage')
+    lineage = catalog.get(lineage_ref) if lineage_ref else None
+    if lineage_ref and (not isinstance(lineage, dict) or digest(lineage) != lineage_ref):
+        raise ValueError('Requirements coverage lineage custody mismatch')
+    return rebind_for_review(proposal, catalog, clock, source_commit, digest, lineage)
 
 
 def verify_report(report, payload, source_commit, digest):

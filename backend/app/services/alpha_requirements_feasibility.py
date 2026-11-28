@@ -9,6 +9,48 @@ from app.services.graph import digest_document as digest
 from app.services.tasks import build_task, persist_new_task
 
 
+def recovery_inputs_from_review(planner, reviewer, mandate, source_commit):
+    """Recover the exact prospective inputs reviewed, including coverage successors.
+
+    Rejection does not erase the reviewed window. This creates no approval and
+    callers must separately authorize a new recovery contract.
+    """
+    from app.services.alpha_requirements_handoff import bound_review_card
+    if planner.status != 'succeeded' or reviewer.status != 'succeeded':
+        raise ValueError('Completed planning and review evidence required')
+    evidence = planner.input_contract['feasibility_evidence']
+    report = verified_report(planner, evidence, source_commit)
+    selected = (reviewed_successor_inputs(report, evidence, mandate, source_commit)
+                if report['status'] != 'ready' else deepcopy(evidence))
+    if selected is None:
+        raise ValueError('No feasible reviewed planning inputs')
+    contract = reviewer.input_contract
+    subject = contract['subject']
+    qualification = contract['qualification']
+    artifact = qualification['artifact_bundle']
+    if (subject.get('review_scope') != 'scientific_requirements'
+            or subject.get('source_commit') != source_commit
+            or subject.get('artifact_bundle_digest') != digest(artifact)
+            or subject.get('card_digest') != digest(qualification['card'])
+            or qualification['card'] != bound_review_card(
+                selected['discovery_candidate'], selected['dataset_bindings'])
+            or artifact.get('feasibility_task_id') != str(planner.id)
+            or artifact.get('native_feasibility') != report
+            or artifact.get('original_window') != evidence['window']):
+        raise ValueError('Requirements recovery review custody mismatch')
+    package = deepcopy(selected['validation_requirements'])
+    package['native_feasibility_receipt'] = dict(task_id=str(planner.id),
+        report_digest=report['report_digest'], feature_history=report['feature_history'])
+    if (artifact.get('validation_requirements') != package
+            or any(artifact.get(key) != selected[key] for key in
+                   ('window', 'dataset_bindings', 'representation_plan'))):
+        raise ValueError('Requirements recovery differs from reviewed planning inputs')
+    fields = ('discovery_candidate', 'representation_plan', 'dataset_bindings',
+              'window', 'validation_requirements')
+    return dict(schema_version='requirements-repair-inputs-v1',
+        source_commit=source_commit, inputs={key: deepcopy(selected[key]) for key in fields})
+
+
 def planning_task(db, campaign, producer, evidence):
     contract = deepcopy(producer.input_contract)
     contract["feasibility_evidence"] = deepcopy(evidence)

@@ -7,6 +7,41 @@ from app.contracts import requirements_repair as adapter
 from app.services.graph import digest_document as digest
 
 
+@pytest.mark.parametrize('defect', [None, 'missing_proof', 'restore_exposure', 'clock', 'ledger', 'input'])
+def test_filtered_coverage_replays_conservative_exclusions(monkeypatch, defect):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2]/'worker/src'))
+    from swarm_worker import requirements_repair as worker
+    clock = {'evidence_digest': 'c'*64}
+    receipt = dict(eligibility_evidence_digest=clock['evidence_digest'], research_bar_minutes=30,
+        intervals=[{'start': '2025-01-01T00:00:00+00:00', 'end': '2025-01-01T04:00:00+00:00'}])
+    receipt['receipt_digest'] = digest(receipt)
+    ledger = dict(complete=True, intervals=[{'start': '2025-01-01T01:10:00Z', 'end': '2025-01-01T02:10:00Z'}])
+    ledger['ledger_digest'] = digest(ledger)
+    proof = dict(schema_version='requirements-coverage-lineage-v1', planning_inputs_digest='d'*64,
+        source_commit='a'*40, original_coverage=[receipt], exposure_ledger=ledger)
+    filtered = deepcopy(receipt)
+    filtered['intervals'] = [dict(start='2025-01-01T00:00:00+00:00', end='2025-01-01T01:00:00+00:00'),
+                             dict(start='2025-01-01T02:30:00+00:00', end='2025-01-01T04:00:00+00:00')]
+    filtered['eligibility_evidence_digest'] = digest(dict(original_receipt_digest=receipt['receipt_digest'],
+        exposure_ledger_digest=ledger['ledger_digest']))
+    filtered['receipt_digest'] = digest({k:v for k,v in filtered.items() if k!='receipt_digest'})
+    if defect == 'missing_proof': proof = None
+    elif defect == 'restore_exposure':
+        filtered['intervals'] = deepcopy(receipt['intervals'])
+        filtered['receipt_digest'] = digest({k:v for k,v in filtered.items() if k!='receipt_digest'})
+    elif defect == 'clock': clock['evidence_digest'] = 'f'*64
+    elif defect == 'ledger': ledger['intervals'] = []
+    elif defect == 'input': proof['planning_inputs_digest'] = 'e'*64
+    before = deepcopy((filtered, proof))
+    for module in (adapter, worker):
+        if defect:
+            with pytest.raises(ValueError):
+                module.verify_filtered_coverage([filtered], clock, proof, 'd'*64, 'a'*40, digest)
+        else:
+            module.verify_filtered_coverage([filtered], clock, proof, 'd'*64, 'a'*40, digest)
+    assert (filtered, proof) == before
+
+
 def fixture():
     from .test_alpha_requirements_handoff import inputs
     evidence, _, _ = inputs()
