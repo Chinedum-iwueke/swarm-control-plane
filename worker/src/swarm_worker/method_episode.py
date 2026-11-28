@@ -142,9 +142,18 @@ class MethodEpisode:
         state["evidence"][digest] = deepcopy(value)
         return digest
 
-    def read_evidence(self, digest):
+    def read_evidence(self, digest, *, report_unavailable=False):
         """Read only evidence already retained by this episode, never arbitrary paths."""
-        value = self.store.load().get("evidence", {}).get(digest)
+        import re
+        if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
+            raise EpisodeIntegrityError('invalid episode evidence identifier')
+        evidence = self.store.load().get('evidence', {})
+        if digest not in evidence and report_unavailable:
+            return {'schema_version': 'recovery-evidence-unavailable-v1',
+                    'requested_digest': digest, 'status': 'unavailable',
+                    'reason': 'not_retained_in_episode',
+                    'scientific_approval': False, 'execution_authority': False}
+        value = evidence.get(digest)
         if value is None or canonical_digest(value) != digest:
             raise EpisodeIntegrityError("unknown or changed episode evidence")
         return deepcopy(value)

@@ -219,7 +219,7 @@ class AlphaMethodDesignExecutor:
             if tool == 'read_evidence' and set(arguments) == {'digest'}:
                 ref = arguments['digest']
                 document = (deepcopy(contract.evidence_catalog[ref]) if ref in contract.evidence_catalog
-                            else episode.read_evidence(ref))
+                            else episode.read_evidence(ref, report_unavailable=True))
                 return {'evidence': {digest(document): document}, 'work_units': 1}
             if arguments:
                 raise ValueError('Investigation arguments exceed the approved tool contract')

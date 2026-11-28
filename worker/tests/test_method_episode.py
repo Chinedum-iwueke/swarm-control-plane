@@ -10,6 +10,29 @@ from swarm_worker.method_episode import MethodEpisode, MethodEpisodePolicy, Meth
 BINDING = dict(task_id='task-1', source_commit='a'*40, mandate_digest='b'*64, findings_digest='c'*64)
 
 
+@pytest.mark.asyncio
+async def test_optional_evidence_read_distinguishes_missing_from_corrupt(tmp_path):
+    engine = episode(tmp_path)
+    await engine.run()
+    missing = 'f' * 64
+    result = engine.read_evidence(missing, report_unavailable=True)
+    assert result == {'schema_version': 'recovery-evidence-unavailable-v1',
+        'requested_digest': missing, 'status': 'unavailable',
+        'reason': 'not_retained_in_episode', 'scientific_approval': False,
+        'execution_authority': False}
+    with pytest.raises(EpisodeIntegrityError):
+        engine.read_evidence(missing)
+    with pytest.raises(EpisodeIntegrityError):
+        engine.read_evidence('../secret', report_unavailable=True)
+    state = engine.store.load()
+    key, document = next(iter(state['evidence'].items()))
+    assert engine.read_evidence(key, report_unavailable=True) == document
+    state['evidence'][key] = {'tampered': True}
+    engine.store.save(state)
+    with pytest.raises(EpisodeIntegrityError):
+        engine.read_evidence(key, report_unavailable=True)
+
+
 def test_diagnostic_evidence_allows_catalog_plus_one_receipt_only():
     from swarm_worker.method_episode import Diagnosis
     from swarm_worker.method_task import MethodTaskContract
