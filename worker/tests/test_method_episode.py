@@ -11,6 +11,22 @@ BINDING = dict(task_id='task-1', source_commit='a'*40, mandate_digest='b'*64, fi
 
 
 @pytest.mark.asyncio
+async def test_reasoner_context_reports_charged_capacity_without_refunds(tmp_path):
+    engine = episode(tmp_path)
+    await engine.run()
+    state = engine.store.load()
+    state.update(model_calls=engine.policy.max_model_calls - 1,
+                 tool_calls=engine.policy.max_tool_calls, repairs=1,
+                 reserved_work=engine.policy.max_work_units)
+    budget = engine._context(state)['remaining_budget']
+    assert budget['model_calls_including_this_call'] == 1
+    assert budget['tool_calls'] == budget['work_units'] == 0
+    assert budget['corrections'] == engine.policy.max_repairs - 1
+    assert budget['work_reserved_per_tool'] == engine.policy.tool_work_limit
+    assert budget['each_correction_requires_native_diagnostic_tool']
+
+
+@pytest.mark.asyncio
 async def test_optional_evidence_read_distinguishes_missing_from_corrupt(tmp_path):
     engine = episode(tmp_path)
     await engine.run()

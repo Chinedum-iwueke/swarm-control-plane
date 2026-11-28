@@ -168,6 +168,14 @@ class MethodEpisode:
             "finding_digests": [canonical_digest(f) for f in state["findings"]],
             "attempts": state["events"],
             "evidence_refs": list(state["evidence"]),
+            "remaining_budget": {
+                "model_calls_including_this_call": max(0, self.policy.max_model_calls - state['model_calls']),
+                "tool_calls": max(0, self.policy.max_tool_calls - state['tool_calls']),
+                "corrections": max(0, self.policy.max_repairs - state['repairs']),
+                "work_units": max(0, self.policy.max_work_units - state['reserved_work']),
+                "work_reserved_per_tool": self.policy.tool_work_limit,
+                "each_correction_requires_native_diagnostic_tool": True,
+            },
             "scientific_approval": False, "execution_authority": False}
         if self.investigation_catalog:
             context.update(investigation_tools=self.investigation_catalog,
