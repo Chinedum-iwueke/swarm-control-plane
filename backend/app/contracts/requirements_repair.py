@@ -133,8 +133,8 @@ def diagnostic_payload(proposal, catalog, dependencies, source_commit, digest):
     return rebind_for_review(proposal, catalog, clock, source_commit, digest)
 
 
-def verify_ready(report, payload, source_commit, digest):
-    """Planning readiness is not scientific adequacy, observed support or approval."""
+def verify_report(report, payload, source_commit, digest):
+    """Verify custody before using either readiness or a deferral as evidence."""
     if (report.get('schema_version') != 'native-requirements-feasibility-v1'
             or report.get('source_commit') != source_commit
             or report.get('input_digest') != digest(payload)
@@ -143,6 +143,16 @@ def verify_ready(report, payload, source_commit, digest):
             or report.get('scientific_certification') is not False
             or report.get('execution_authority') is not False):
         raise ValueError('Native requirements report custody mismatch')
+    if (report.get('status') not in {'ready', 'deferred'}
+            or not isinstance(report.get('reasons'), list)
+            or any(not isinstance(reason, str) for reason in report['reasons'])):
+        raise ValueError('Invalid native requirements disposition')
+    return report
+
+
+def verify_ready(report, payload, source_commit, digest):
+    """Planning readiness is not scientific adequacy, observed support or approval."""
+    verify_report(report, payload, source_commit, digest)
     plans = report.get('validation_plans', {})
     if (report.get('status') != 'ready' or report.get('reasons') != []
             or set(plans) != {'smoke', 'scientific'}

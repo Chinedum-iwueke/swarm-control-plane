@@ -1,5 +1,6 @@
 """Versioned read-only capabilities for bounded method investigation."""
 from copy import deepcopy
+import re
 
 TOOLS = {
     'search_evidence': {
@@ -40,11 +41,20 @@ def diagnostic_catalog(initial, state, tools, digest):
                 or not 1 <= len(refs) <= 16 or any(not isinstance(ref, str) for ref in refs)
                 or len(refs) != len(set(refs))):
             raise ValueError('Unapproved investigation observation')
-        if request.get('tool') == 'read_evidence' and any(ref not in result for ref in refs):
-            raise ValueError('Evidence reread cannot promote an author claim')
         for ref in refs:
             document = retained.get(ref)
             if not isinstance(document, dict) or digest(document) != ref:
                 raise ValueError('Investigation observation custody mismatch')
+            if request.get('tool') == 'read_evidence' and ref not in result:
+                requested = request.get('arguments', {}).get('digest')
+                # A negative tool receipt is not the missing source or an author claim.
+                unavailable = dict(schema_version='recovery-evidence-unavailable-v1',
+                    requested_digest=requested, status='unavailable',
+                    reason='not_retained_in_episode', scientific_approval=False,
+                    execution_authority=False)
+                if (not isinstance(requested, str)
+                        or not re.fullmatch('[a-f0-9]{64}', requested)
+                        or document != unavailable):
+                    raise ValueError('Evidence reread cannot promote an author claim')
             result[ref] = deepcopy(document)
     return result

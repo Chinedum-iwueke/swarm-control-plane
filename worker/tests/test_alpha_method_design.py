@@ -54,7 +54,8 @@ def contract(source):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('bind_clock', [False, True])
-async def test_requirements_episode_repairs_without_calibration_and_reuses_checkpoint(tmp_path, monkeypatch, bind_clock):
+@pytest.mark.parametrize('coverage_shortfall', [False, True])
+async def test_requirements_episode_repairs_without_calibration_and_reuses_checkpoint(tmp_path, monkeypatch, bind_clock, coverage_shortfall):
     from copy import deepcopy
     from test_engineering_episode_executor import step
     from swarm_worker.requirements_repair import TEXT_FIELDS, SCHEMA
@@ -112,6 +113,10 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
             validation_plans={mode: dict(status='ready', reasons=[]) for mode in ['smoke', 'scientific']},
             scientific_certification=False, execution_authority=False,
             coverage_successor_proposal=None, successor_validation_plans=None)
+        if coverage_shortfall:
+            report.update(status='deferred', reasons=['scientific:insufficient_contiguous_eligible_basket_history'])
+            report['validation_plans']['scientific'] = dict(status='deferred',
+                reasons=['insufficient_contiguous_eligible_basket_history'])
         report['report_digest'] = digest(report)
         return {'schema_version': 'native-diagnostic-receipt-v1', 'result': report}
 
@@ -124,6 +129,12 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
     for _ in range(2):
         result = await executor.execute(task=task, workflow=workflow, workspace=workspace, heartbeat=heartbeat)
         state = result.summary['method_episode']['state']
+        if coverage_shortfall:
+            assert state['status'] == 'deferred' and state['reason'] == 'await_data'
+            assert state['repairs'] == state['model_calls'] == 0
+            assert state['proposal'] == proposal
+            assert state['findings'][0]['message'] == 'scientific:insufficient_contiguous_eligible_basket_history'
+            continue
         assert state['status'] == 'ready_for_independent_review'
         assert state['repairs'] == state['model_calls'] == 1
         assert state['proposal']['scientific_identity'] == proposal['scientific_identity']
@@ -131,7 +142,8 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
         if bind_clock:
             assert any(v.get('schema_version') == 'requirements-method-successor-lineage-v1'
                        for v in state['evidence'].values())
-    assert len(calls) == len(native_calls) == 1
+    assert len(calls) == (0 if coverage_shortfall else 1)
+    assert len(native_calls) == (1 if coverage_shortfall else 2)
 
 
 def test_assurance_requires_explicit_v2_authority_and_frozen_obligations():

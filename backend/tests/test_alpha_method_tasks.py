@@ -277,6 +277,37 @@ def test_observation_catalog_parity_excludes_author_outputs(monkeypatch):
             helper(initial_catalog, missing, ['inspect_contract'], service.digest)
 
 
+@pytest.mark.parametrize('mutation', [None, 'requested_digest', 'claim', 'scientific_approval', 'corrupt'])
+def test_missing_read_receipt_survives_catalog_replay_without_promoting_source(monkeypatch, mutation):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from swarm_worker.recovery_investigation import diagnostic_catalog as worker_catalog
+    from app.contracts.recovery_investigation import diagnostic_catalog
+    requested = 'f' * 64
+    document = dict(schema_version='recovery-evidence-unavailable-v1',
+        requested_digest=requested, status='unavailable', reason='not_retained_in_episode',
+        scientific_approval=False, execution_authority=False)
+    if mutation == 'requested_digest':
+        document['requested_digest'] = 'e' * 64
+    elif mutation == 'claim':
+        document['claim'] = 'invented scientific support'
+    elif mutation == 'scientific_approval':
+        document['scientific_approval'] = True
+    ref = service.digest(document)
+    if mutation == 'corrupt':
+        document['status'] = 'available'
+    state = dict(evidence={ref: document}, observations=[
+        dict(request=dict(tool='read_evidence', arguments={'digest': requested}),
+             evidence_refs=[ref])])
+    for helper in (diagnostic_catalog, worker_catalog):
+        if mutation:
+            with pytest.raises(ValueError):
+                helper({}, state, ['read_evidence'], service.digest)
+        else:
+            result = helper({}, state, ['read_evidence'], service.digest)
+            assert result == {ref: document}
+            assert requested not in result
+
+
 def test_investigation_enabled_worker_result_publishes_with_exact_catalog(tmp_path, monkeypatch):
     import asyncio
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))

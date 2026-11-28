@@ -82,6 +82,7 @@ class AlphaMethodDesignExecutor:
             await check_lease('native_diagnosis')
             evidence_catalog = episode.diagnostic_catalog(contract.evidence_catalog)
             retained = contract.evidence_catalog.get(contract.findings_digest, {})
+            review_findings = None
             if (retained.get('schema_version') == 'method-amendment-consistency-v1'
                     and retained.get('proposal_digest') == digest(proposal)):
                 amendment_digest = contract.dependencies.get('prospective_budget_amendment')
@@ -100,12 +101,14 @@ class AlphaMethodDesignExecutor:
                             for review in retained['reviews'] for finding in review['method_verdict']['findings']]
                 if not findings:
                     raise ValueError('Review correction has no retained findings')
-                return dict(disposition='repair', work_units=1, findings=findings,
-                            evidence=contract.evidence_catalog)
+                if contract.diagnostic != 'requirements_feasibility_v1':
+                    return dict(disposition='repair', work_units=1, findings=findings,
+                                evidence=contract.evidence_catalog)
+                review_findings = findings
             # Missing fields are cheap, attributable preflight findings. Invalid
             # native values fail closed, never become invented passing receipts.
             if contract.diagnostic == 'requirements_feasibility_v1':
-                from swarm_worker.requirements_repair import diagnostic_payload, verify_ready
+                from swarm_worker.requirements_repair import diagnostic_payload, verify_ready, verify_report
                 from swarm_worker.native_diagnostic_client import referenced_catalog
                 try:
                     payload, lineage = diagnostic_payload(proposal, evidence_catalog, contract.dependencies, contract.base_ref, digest)
@@ -119,13 +122,21 @@ class AlphaMethodDesignExecutor:
                     payload=payload, catalog=referenced_catalog(payload, evidence_catalog),
                     work_limit=work, timeout=remaining)
                 report = receipt['result']
+                verify_report(report, payload, contract.base_ref, digest)
                 if report.get('status') == 'deferred' and report.get('reasons'):
-                    return dict(disposition='repair', work_units=1, evidence={digest(receipt): receipt},
+                    coverage_failure = any(reason in {
+                        'smoke:insufficient_contiguous_eligible_basket_history',
+                        'scientific:insufficient_contiguous_eligible_basket_history',
+                    } for reason in report['reasons'])
+                    # Method text cannot repair frozen coverage or authorize a new window.
+                    return dict(disposition='await_data' if coverage_failure else 'repair',
+                        work_units=1, evidence={digest(receipt): receipt},
                         findings=[dict(requirement_ref='native_requirements', evidence_digest=digest(receipt),
                             message=str(reason), verification='Resolve within approved fields or escalate with evidence; do not change data, support or experiment')
                             for reason in report['reasons']])
                 verify_ready(report, payload, contract.base_ref, digest)
-                return dict(disposition='ready', work_units=1, findings=[],
+                return dict(disposition='repair' if review_findings else 'ready',
+                            work_units=1, findings=review_findings or [],
                             evidence={**evidence_catalog, digest(receipt): receipt,
                                       **({digest(lineage): lineage} if lineage is not None else {})})
             invalid = defects(proposal['method'])
