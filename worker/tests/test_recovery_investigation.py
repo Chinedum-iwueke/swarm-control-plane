@@ -22,8 +22,13 @@ async def test_reasoning_selects_evidence_then_repairs_without_error_specific_co
             evidence={key: report}, work_units=1)
     async def propose(context, *_):
         calls.append(deepcopy(context))
+        assert context['action_capacity']['correct_then_diagnose'] is True
         if not context.get('observations'):
+            assert context['action_capacity']['inspect_then_correct_then_diagnose'] is True
+            assert context['action_capacity']['reservable_tool_calls'] == 2
             return dict(action='inspect', tool='inspect_definition', arguments={'digest': ref}, rationale='Resolve exact definition before changing implementation.')
+        assert context['action_capacity']['inspect_then_correct_then_diagnose'] is False
+        assert context['action_capacity']['reservable_tool_calls'] == 1
         observed = engine.read_evidence(context['observations'][-1]['evidence_refs'][0])
         return dict(changes={observed['definition']: observed['required']},
             addressed_findings=context['finding_digests'], rationale='Match the retained definition.')
@@ -33,13 +38,15 @@ async def test_reasoning_selects_evidence_then_repairs_without_error_specific_co
     engine = MethodEpisode(tmp_path/'episode', binding=dict(task_id='fixture', source_commit='a'*40,
         mandate_digest='b'*64, findings_digest='c'*64),
         proposal=dict(scientific_identity={'question': 'unchanged'}, support_minima={'events': 40}, method={field: None}),
-        policy=MethodEpisodePolicy(allowed_method_fields=[field], investigation_tools=['inspect_definition']),
+        policy=MethodEpisodePolicy(allowed_method_fields=[field], investigation_tools=['inspect_definition'],
+            max_model_calls=2, max_tool_calls=3, max_work_units=750000),
         diagnose=diagnose, propose=propose, investigate=investigate,
         investigation_catalog={'inspect_definition': {'read_only': True, 'source_commit': 'a'*40}},
         authorized=lambda _: True)
     state = await engine.run()
     assert state['status'] == 'ready_for_independent_review'
     assert state['model_calls'] == 2 and state['tool_calls'] == 3 and state['repairs'] == 1
+    assert state['reserved_work'] == 750000
     assert state['proposal']['method'][field] == required
     assert state['proposal']['scientific_identity'] == engine.initial['scientific_identity']
     assert state['proposal']['support_minima'] == engine.initial['support_minima']
