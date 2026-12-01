@@ -16,6 +16,8 @@ class EvidenceRetrievalScope(BaseModel):
     max_results: int = Field(default=3, ge=1, le=5)
     max_excerpt_chars: int = Field(default=2000, ge=200, le=4000)
     include_parent_context: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    scientific_types: list[Literal['section', 'paragraph', 'table', 'figure', 'equation', 'citation', 'note']] = Field(
+        default_factory=list, max_length=7, exclude_if=lambda value: not value)
 
 
 class MethodTaskContract(BaseModel):

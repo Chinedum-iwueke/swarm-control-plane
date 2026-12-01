@@ -34,12 +34,36 @@ def test_search_scope_is_explicit_and_preserves_legacy_contract(monkeypatch):
             model.model_validate(scoped)
         scoped['retrieval_scope'] = {'project':'systematic-research'}
         assert model.model_validate(scoped).retrieval_scope.max_access_class == 'public'
+        assert 'scientific_types' not in model.model_validate(scoped).model_dump(mode='json')['retrieval_scope']
+        scoped['retrieval_scope']['scientific_types'] = ['paragraph', 'equation']
+        assert model.model_validate(scoped).retrieval_scope.scientific_types == ['paragraph', 'equation']
         assert 'include_parent_context' not in model.model_validate(scoped).model_dump(mode='json')['retrieval_scope']
         scoped['retrieval_scope']['include_parent_context'] = True
         assert model.model_validate(scoped).retrieval_scope.include_parent_context is True
         scoped['retrieval_scope']['max_access_class'] = 'protected'
         with pytest.raises(ValueError):
             model.model_validate(scoped)
+
+
+@pytest.mark.parametrize('hit_type', ['paragraph', 'figure'])
+def test_scientific_type_filter_is_bound_and_enforced(monkeypatch, hit_type):
+    original = response()
+    original['hits'][0]['scientific_type'] = hit_type
+    def search(db, request, access):
+        assert request.scientific_types == ['paragraph']
+        assert access.projects == frozenset({'systematic-research'})
+        return original
+    monkeypatch.setattr(service, 'hybrid_search', search)
+    def retrieve():
+        return service.retrieve_scoped_evidence(None,
+            scope=EvidenceRetrievalScope(project='systematic-research', scientific_types=['paragraph']),
+            query='dependence', task_id=uuid4(), operation_id='c'*64)
+    if hit_type == 'figure':
+        with pytest.raises(ValueError, match='violated scope'): retrieve()
+    else:
+        result = retrieve()
+        assert result['request']['scientific_types'] == result['scope']['scientific_types'] == ['paragraph']
+        assert not result['scientific_approval']
 
 
 @pytest.mark.parametrize('defect', [None, 'missing_child', 'missing_parent', 'no_parent',

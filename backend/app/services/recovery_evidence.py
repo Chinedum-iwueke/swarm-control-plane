@@ -98,7 +98,7 @@ def search_task_evidence(db, task, agent, *, lease_token, query, operation_id):
 
 def retrieve_scoped_evidence(db, *, scope, query, task_id, operation_id):
     request = HybridRetrievalRequest(query=query, project=scope.project,
-                                    limit=scope.max_results)
+                                    limit=scope.max_results, scientific_types=scope.scientific_types)
     access = EvidenceAccessContext(actor='recovery-task:' + str(task_id),
         projects=frozenset({scope.project}), max_access_class=scope.max_access_class)
     result = hybrid_search(db, request, access)
@@ -111,7 +111,8 @@ def retrieve_scoped_evidence(db, *, scope, query, task_id, operation_id):
     allowed_access = {'public'} if scope.max_access_class == 'public' else {'public', 'internal'}
     for hit in response['hits']:
         if (hit['project'] != scope.project or hit['access_class'] not in allowed_access
-                or hit['citation']['object_id'] != hit['object_id']):
+                or hit['citation']['object_id'] != hit['object_id']
+                or (scope.scientific_types and hit['scientific_type'] not in scope.scientific_types)):
             raise ValueError('Recovery retrieval result violated scope or citation identity')
         original = hit['text']
         hits.append({**hit, 'text': original[:scope.max_excerpt_chars],
