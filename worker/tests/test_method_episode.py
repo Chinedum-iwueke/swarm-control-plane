@@ -11,6 +11,41 @@ BINDING = dict(task_id='task-1', source_commit='a'*40, mandate_digest='b'*64, fi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('models,tools,work,repairs,inspect,correct,investigate', [
+    (2, 2, 500000, 1, True, True, True),
+    (1, 2, 500000, 1, True, True, False),
+    (2, 1, 500000, 1, True, True, False),
+    (2, 2, 499999, 1, True, True, False),
+    (2, 2, 249999, 1, True, False, False),
+    (0, 2, 500000, 1, True, False, False),
+    (2, 2, 500000, 0, True, False, False),
+    (2, 2, 500000, 1, False, True, False),
+])
+async def test_action_capacity_accounts_for_every_reservation(
+        tmp_path, models, tools, work, repairs, inspect, correct, investigate):
+    async def inspect_tool(*_):
+        raise AssertionError('Context calculation must not execute a tool')
+    engine = episode(tmp_path,
+        policy=MethodEpisodePolicy(allowed_method_fields=['lag'],
+            investigation_tools=['read_evidence'] if inspect else []),
+        investigation_catalog={'read_evidence': {'description': 'Read retained evidence'}} if inspect else {},
+        investigate=inspect_tool if inspect else None)
+    await engine.run()
+    state = engine.store.load()
+    state.update(model_calls=engine.policy.max_model_calls-models,
+                 tool_calls=engine.policy.max_tool_calls-tools,
+                 reserved_work=engine.policy.max_work_units-work,
+                 repairs=engine.policy.max_repairs-repairs)
+    before = deepcopy(state)
+    capacity = engine._context(state)['action_capacity']
+    assert capacity['correct_then_diagnose'] is correct
+    assert capacity['inspect_then_correct_then_diagnose'] is investigate
+    assert capacity['reservable_tool_calls'] == min(tools, work // 250000)
+    assert capacity['scope'] == 'call_and_work_budgets_only'
+    assert state == before
+
+
+@pytest.mark.asyncio
 async def test_reasoner_context_reports_charged_capacity_without_refunds(tmp_path):
     engine = episode(tmp_path)
     await engine.run()
