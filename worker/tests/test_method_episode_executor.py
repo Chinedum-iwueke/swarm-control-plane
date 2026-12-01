@@ -170,7 +170,8 @@ def test_file_fallback_preserves_raw_and_reference_guards(context):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('tamper', [False, True])
-async def test_large_unique_correction_evidence_file_is_exact_and_bound(tmp_path, monkeypatch, tamper):
+@pytest.mark.parametrize('investigation', [False, True])
+async def test_large_unique_correction_evidence_file_is_exact_and_bound(tmp_path, monkeypatch, tamper, investigation):
     import hashlib
     from swarm_worker.engineering_episode import EpisodeIntegrityError
     from swarm_worker.review_context import canonical
@@ -178,6 +179,10 @@ async def test_large_unique_correction_evidence_file_is_exact_and_bound(tmp_path
     monkeypatch.delenv('SWARM_AGENT_TOKEN', raising=False)
     calls = []
     original = {'findings': [], 'proposal': {'unique_obligation': 'x' * 150000}}
+    if investigation:
+        from swarm_worker.recovery_investigation import catalog
+        original['investigation_tools'] = catalog(['inspect_native_source'])
+        original['evidence_refs'] = []
 
     async def model(**kwargs):
         calls.append(kwargs)
@@ -191,11 +196,16 @@ async def test_large_unique_correction_evidence_file_is_exact_and_bound(tmp_path
         assert json.loads(raw)['requirements'] == {'preserve': 'complete'}
         assert len(canonical(index).encode()) < 128000
         assert path.stat().st_mode & 0o777 == 0o400
+        if investigation:
+            assert 'read that complete file directly with read-only file tools' in kwargs['prompt']
+            assert 'Never send that artifact path to inspect_native_source' in kwargs['prompt']
         if tamper:
             path.chmod(0o600)
             path.write_bytes(b'changed')
-        (kwargs['workspace'].artifacts / 'correction.json').write_text(json.dumps(
-            {'changes_json': '{"lag":1}', 'addressed_findings': [], 'rationale': 'fixture'}))
+        correction = {'changes_json': '{"lag":1}', 'addressed_findings': [], 'rationale': 'fixture'}
+        response = (dict(action='correct', correction=correction, inspection=None, escalation=None)
+                    if investigation else correction)
+        (kwargs['workspace'].artifacts / 'correction.json').write_text(json.dumps(response))
         return step('method-proposal', kwargs['workspace'])
 
     executor._run_codex = model
