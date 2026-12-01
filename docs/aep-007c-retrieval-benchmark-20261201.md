@@ -99,6 +99,28 @@ It expires December 1 at 20:20:28 UTC. No successful outcome is assumed.
 
 ## Next acceptance conditions
 
+### Deployment finding after mandate approval
+
+Mandate `b044f4d3...c8df9b` was subsequently approved. Its campaign
+`579fa891-0b50-446c-a25d-242849b768c1` is awaiting separate activation, digest
+`cd27b1abe620902b3dfedd52be939b70ae7cf36d1215d4382b9ad23715074c24`.
+
+Investigation of the earlier manual reconciliation found a separate operational
+defect: the systemd campaign director still used a November 23 image while the
+API used the December 1 image. Its logs rejected investigation tools, retrieval
+scope, the new diagnostic and context size as an older method schema. Recreating
+the API had not recreated this `docker compose run` consumer.
+
+The already-active director was restarted, without enabling discovery. The API
+and director now both use image
+`sha256:831c6d287bb9d29fb962c35c2c437c80c74362e4edae133b5d4dcc00d1797520`.
+The read-only `scripts/check_backend_runtime_parity.py` check passed. Its five
+tests cover matching/mismatched images, stopped containers and inspection failures.
+The rollout runbook now requires consumer parity checks; a genuine automatic
+handoff must still be observed after campaign activation.
+
+### Remaining checks
+
 1. Freeze replayable, access-scoped query/object judgments for more than the
    current hypothesis: methods, economic mechanisms, exact identifiers and
    genuinely unsupported questions. Do not optimize for one bootstrap query.

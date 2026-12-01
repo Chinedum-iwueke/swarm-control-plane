@@ -36,7 +36,35 @@ docker compose run --rm api alembic current
 docker compose up -d --no-deps --force-recreate api
 ```
 
-The expected migration head is `d4e6f8a0b220`.
+`d4e6f8a0b220` was the original M12 migration. Verify `alembic current` against
+`alembic heads` for the reviewed release, not that historical revision.
+
+Recreating `api` does not update long-running containers started by systemd with
+`docker compose run`. Before commissioning, check the immutable image IDs:
+
+```bash
+sudo python3 /srv/invariance/swarm/repositories/swarm-control-plane/scripts/check_backend_runtime_parity.py
+```
+
+The default checks the API and alpha campaign director. Pass other required
+API-backed container names as positional arguments to check them as well. An
+absent, stopped or mismatched container fails the check. This is read-only and
+does not inspect credentials or enable paused lanes.
+
+If an already-authorized campaign director is stale, confirm there is no active
+reconciliation transaction, restart its service in the rollout window, then rerun
+the check and inspect its reconciliation logs:
+
+```bash
+sudo systemctl restart invariance-swarm-alpha-campaign-director.service
+sudo python3 /srv/invariance/swarm/repositories/swarm-control-plane/scripts/check_backend_runtime_parity.py
+sudo journalctl -u invariance-swarm-alpha-campaign-director.service -n 10 --no-pager
+```
+
+Do not start disabled discovery, execution or trading services merely to obtain
+image parity. Image parity is necessary here, not proof of matching configuration
+or successful end-to-end execution; validate the current contract and observe the
+next authorized handoff without manual reconciliation.
 
 ## Pilot
 
