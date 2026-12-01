@@ -113,6 +113,13 @@ def test_requirements_contract_and_api_accept_exact_planning_without_calibration
                diagnostic='requirements_feasibility_v1')
     raw['policy']['allowed_method_fields'] = ['uncertainty_procedure', 'event_support_rationale']
     assert MethodTaskContract.model_validate(raw).model_dump(mode='json') == WorkerContract.model_validate(raw).model_dump(mode='json')
+    enlarged = deepcopy(raw)
+    enlarged['policy']['max_context_bytes'] = 262144
+    assert MethodTaskContract.model_validate(enlarged).model_dump(mode='json') == WorkerContract.model_validate(enlarged).model_dump(mode='json')
+    enlarged['policy']['max_context_bytes'] = 262145
+    for contract_type in (MethodTaskContract, WorkerContract):
+        with pytest.raises(ValueError, match='max_context_bytes'):
+            contract_type.model_validate(enlarged)
     task = ready_task(raw=raw, projected=True)
     result = verified_method_result(task)
     assert result['state']['status'] == 'ready_for_independent_review'

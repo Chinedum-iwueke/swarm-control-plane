@@ -23,7 +23,7 @@ class MethodEpisodePolicy(BaseModel):
     max_work_units: int = Field(default=1000000, ge=1, le=10000000)
     tool_work_limit: int = Field(default=250000, ge=1, le=10000000)
     max_duration_seconds: int = Field(default=1800, ge=1, le=7200)
-    max_context_bytes: int = Field(default=48000, ge=1024, le=128000)
+    max_context_bytes: int = Field(default=48000, ge=1024, le=262144)
     allowed_method_fields: list[str] = Field(min_length=1, max_length=20)
     investigation_tools: list[str] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
 
