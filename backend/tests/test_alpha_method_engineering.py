@@ -65,6 +65,56 @@ def test_native_plan_custody_cannot_use_unfinished_tasks(state):
         verified_plan_evidence(db, request, packet, SimpleNamespace())
 
 
+@pytest.mark.parametrize('defect', [None, 'proposal', 'candidate', 'receipt', 'unreviewed_plan',
+    'missing_smoke', 'missing_scientific', 'extra_mode', 'wrong_source'])
+def test_engineering_consumes_verified_method_native_plan(monkeypatch, defect):
+    from app.services import alpha_method_tasks, alpha_data_prerequisites
+    from app.contracts import requirements_repair
+    from app.contracts.engineering_evidence import encode_engineering_evidence
+    template, packet, _, _, _, _ = fixture()
+    candidate_id = str(uuid4())
+    inputs = dict(discovery_candidate={'question': 'accepted corrected question'},
+        dataset_bindings=[{'catalog_id': 'fixture'}], representation_plan={}, window={})
+    report = next(iter(packet['evidence'].values()))
+    if defect == 'missing_smoke': report['validation_plans'].pop('smoke')
+    elif defect == 'missing_scientific': report['validation_plans'].pop('scientific')
+    elif defect == 'extra_mode': report['validation_plans']['other'] = deepcopy(report['validation_plans']['smoke'])
+    elif defect == 'wrong_source': report['validation_plans']['smoke']['source_commit'] = 'f'*40
+    plan_key = digest(report)
+    receipt = dict(schema_version='native-diagnostic-receipt-v1',
+        subject_digest=digest(packet['proposal']), result=report | {'input_digest': digest(inputs), 'status': 'ready'})
+    report = receipt['result']
+    plan_key = digest(report)
+    packet['evidence'] = {plan_key: report}
+    prior_packet = deepcopy(packet)
+    prior_packet['evidence'] = {digest(receipt): receipt}
+    contract = dict(candidate_id=candidate_id, candidate_digest='d'*64, base_ref=template.base_ref,
+        diagnostic='requirements_feasibility_v1', evidence_catalog={}, dependencies={})
+    planning = SimpleNamespace(status='succeeded', task_type='alpha_method_design', input_contract=deepcopy(contract))
+    current = SimpleNamespace(input_contract=contract)
+    candidate = SimpleNamespace(candidate_digest='d'*64, document={'historical_science': 'immutable'})
+    db = MagicMock()
+    db.get.side_effect = [planning, candidate]
+    monkeypatch.setattr(alpha_method_tasks, 'verified_method_result', lambda _: dict(
+        state={'status': 'ready_for_independent_review'}, review_packet=prior_packet))
+    monkeypatch.setattr(requirements_repair, 'diagnostic_payload', lambda *args: (inputs, {}))
+    monkeypatch.setattr(requirements_repair, 'verify_ready', lambda report, *args: report)
+    data_gate = MagicMock()
+    monkeypatch.setattr(alpha_data_prerequisites, 'require_data_prerequisites', data_gate)
+    template = template.model_copy(update={'evidence_context': encode_engineering_evidence(inputs)})
+    request = SimpleNamespace(feasibility_task_id=uuid4(), plan_evidence_digest=plan_key, contract=template)
+    if defect == 'proposal': prior_packet['proposal'] = {'method': {'estimand': 'different'}}
+    elif defect == 'candidate': planning.input_contract['candidate_digest'] = 'e'*64
+    elif defect == 'receipt': prior_packet['evidence'] = {}
+    elif defect == 'unreviewed_plan': packet['evidence'] = {}
+    if defect:
+        with pytest.raises(ValueError): verified_plan_evidence(db, request, packet, current)
+        data_gate.assert_not_called()
+    else:
+        assert verified_plan_evidence(db, request, packet, current) == report
+        data_gate.assert_called_once_with(db, packet, 'd'*64, inputs['dataset_bindings'])
+
+
 def test_scheduler_materializes_once_and_retains_engineering_approval(monkeypatch):
     from app.services import alpha_method_engineering as module, alpha_method_tasks, evaluator_routing
     from app.schemas.alpha_campaign import MethodEngineeringRequest

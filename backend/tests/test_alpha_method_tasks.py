@@ -22,7 +22,7 @@ def fixture():
         proposal={'scientific_identity': {'question': 'frozen'}, 'support_minima': {'rows': 100},
                   'method': {'schema_version': 'design-adequacy-contract-v1', 'estimand': 'contrast'}},
         requirements={'target': 'Retain the exact target'},
-        evidence_catalog={service.digest(evidence): evidence}, dependencies={'coverage': 'd'*64},
+        evidence_catalog={service.digest(evidence): evidence}, dependencies={'coverage': service.digest(evidence)},
         findings_digest='e'*64, policy={'allowed_method_fields': ['estimator_id']},
         diagnostic='design_adequacy_v1', authority='method_design_no_execution')).model_dump(mode='json')
     source = {'source_candidate_id': str(candidate), 'source_candidate_digest': 'b'*64, 'rank': 1}
@@ -72,6 +72,18 @@ def test_assurance_requires_explicit_v2_authority_and_frozen_obligations():
         MethodTaskContract.model_validate(request)
 
 
+def test_missing_dependency_stops_new_task_before_paid_work(monkeypatch):
+    db, campaign, source, parent, request, _, _ = fixture()
+    request['dependencies']['coverage'] = 'd'*64
+    saved = MagicMock()
+    monkeypatch.setattr(service, 'persist_new_task', saved)
+    before = deepcopy(request)
+    with pytest.raises(ValueError, match='Unresolved active method dependencies: coverage'):
+        service.materialize_method_task(db, campaign, source, parent, request)
+    saved.assert_not_called()
+    assert request == before
+
+
 def test_method_task_materialization_reuses_exact_task_and_preserves_budget(monkeypatch):
     db, campaign, source, parent, request, _, activation = fixture()
     saved = MagicMock()
@@ -86,6 +98,18 @@ def test_method_task_materialization_reuses_exact_task_and_preserves_budget(monk
     assert service.materialize_method_task(db, campaign, source, parent, request) is task
     saved.assert_called_once()
     assert campaign.specification == before
+
+
+def test_dependency_gate_preserves_existing_immutable_task_lookup(monkeypatch):
+    db, campaign, source, parent, request, _, activation = fixture()
+    request['dependencies']['coverage'] = 'd'*64
+    existing = SimpleNamespace(input_contract=deepcopy(request), parent_task_id=parent.id,
+                               task_type='alpha_method_design')
+    db.scalar.side_effect = [activation, existing]
+    saved = MagicMock()
+    monkeypatch.setattr(service, 'persist_new_task', saved)
+    assert service.materialize_method_task(db, campaign, source, parent, request) is existing
+    saved.assert_not_called()
 
 
 @pytest.mark.parametrize('lane', ['method_engineering_requests', 'method_execution_preparation_requests'])

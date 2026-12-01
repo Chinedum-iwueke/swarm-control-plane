@@ -175,6 +175,8 @@ def materialize_method_task(db, campaign, source, parent, request):
                 or existing.task_type != 'alpha_method_design'):
             raise ValueError('Method task immutable identity conflict')
         return existing
+    from app.services.method_dependency_handoff import require_dependency_closure
+    require_dependency_closure(raw)
     if (candidate_id in (campaign.specification.get('method_engineering_requests') or {})
             or candidate_id in (campaign.specification.get('method_execution_preparation_requests') or {})):
         from app.services.alpha_data_prerequisites import require_data_prerequisites

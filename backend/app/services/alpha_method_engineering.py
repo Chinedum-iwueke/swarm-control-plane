@@ -21,26 +21,54 @@ def verified_plan_evidence(db, request, packet, method_task):
 
     planning = db.get(Task, request.feasibility_task_id)
     if (planning is None or planning.status != 'succeeded'
-            or planning.task_type != 'alpha_data_admission'
+            or planning.task_type not in {'alpha_data_admission', 'alpha_method_design'}
             or planning.input_contract.get('base_ref') != packet['source_commit']):
         raise MethodPlanUnavailable('Current successful native planning task required')
-    evidence = planning.input_contract.get('feasibility_evidence')
+    method_native = planning.task_type == 'alpha_method_design'
+    if method_native:
+        from app.services.alpha_method_tasks import verified_method_result
+        from app.contracts.requirements_repair import diagnostic_payload, verify_ready
+        if (planning.input_contract.get('diagnostic') != 'requirements_feasibility_v1'
+                or any(planning.input_contract.get(key) != method_task.input_contract.get(key)
+                       for key in ('candidate_id', 'candidate_digest'))):
+            raise MethodPlanUnavailable('Native method plan candidate binding differs')
+        result = verified_method_result(planning)
+        prior = result.get('review_packet', {})
+        if (result['state']['status'] != 'ready_for_independent_review'
+                or prior.get('proposal') != packet.get('proposal')):
+            raise MethodPlanUnavailable('Native method plan belongs to another proposal')
+        evidence, _ = diagnostic_payload(prior['proposal'], planning.input_contract['evidence_catalog'],
+            planning.input_contract['dependencies'], packet['source_commit'], digest)
+        receipts = [v for v in prior['evidence'].values()
+            if v.get('schema_version') == 'native-diagnostic-receipt-v1'
+            and v.get('subject_digest') == digest(prior['proposal'])
+            and v.get('result', {}).get('input_digest') == digest(evidence)]
+        if len(receipts) != 1:
+            raise MethodPlanUnavailable('Unique verified native method plan required')
+        report = verify_ready(receipts[0]['result'], evidence, packet['source_commit'], digest)
+    else:
+        evidence = planning.input_contract.get('feasibility_evidence')
     if not isinstance(evidence, dict):
         raise MethodPlanUnavailable('Native planning inputs missing')
     candidate = db.get(AlphaDiscoveryCandidate, method_task.input_contract['candidate_id'])
     if (candidate is None or candidate.candidate_digest != method_task.input_contract['candidate_digest']
-            or evidence.get('discovery_candidate') != candidate.document):
+            or (not method_native and evidence.get('discovery_candidate') != candidate.document)):
         raise MethodPlanUnavailable('Native plans belong to another candidate')
     try:
-        report = verified_report(planning, evidence, packet['source_commit'])
+        if not method_native:
+            report = verified_report(planning, evidence, packet['source_commit'])
     except (ValueError, KeyError, TypeError) as exc:
         raise MethodPlanUnavailable('Native planning receipt failed custody verification') from exc
     if (report['status'] != 'ready' or digest(report) != request.plan_evidence_digest
             or packet['evidence'].get(request.plan_evidence_digest) != report):
         raise MethodPlanUnavailable('Reviewed evidence does not contain the exact ready native plans')
-    for mode, plan in report['validation_plans'].items():
+    plans = report.get('validation_plans')
+    if not isinstance(plans, dict) or set(plans) != {'smoke', 'scientific'}:
+        raise MethodPlanUnavailable('Both smoke and scientific native plans required')
+    for mode, plan in plans.items():
         if (plan.get('schema_version') != 'requirements-aware-validation-plan-v1'
                 or plan.get('status') != 'ready' or plan.get('reasons')
+                or plan.get('source_commit') != packet['source_commit']
                 or not plan.get('partitions') or plan.get('mode') != mode):
             raise MethodPlanUnavailable('Native plans are not ready for both validation modes')
     template_evidence = decode_engineering_evidence(request.contract.evidence_context)
