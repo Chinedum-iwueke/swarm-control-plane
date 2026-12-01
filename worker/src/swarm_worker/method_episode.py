@@ -26,6 +26,7 @@ class MethodEpisodePolicy(BaseModel):
     max_context_bytes: int = Field(default=48000, ge=1024, le=262144)
     allowed_method_fields: list[str] = Field(min_length=1, max_length=20)
     investigation_tools: list[str] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
+    reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     @field_validator("allowed_method_fields", "investigation_tools")
     @classmethod
@@ -180,6 +181,8 @@ class MethodEpisode:
         if self.investigation_catalog:
             context.update(investigation_tools=self.investigation_catalog,
                            observations=state.get('observations', []))
+        if state.get('escalation_reconsideration'):
+            context['escalation_reconsideration'] = state['escalation_reconsideration']
         return bounded(context, self.policy.max_context_bytes)
 
     def diagnostic_catalog(self, initial):
@@ -276,8 +279,27 @@ class MethodEpisode:
                         escalation = RecoveryEscalation.model_validate(raw)
                         if not set(escalation.evidence_refs) <= set(state['evidence']):
                             raise EpisodeIntegrityError('escalation cites unavailable evidence')
-                        state['escalation'] = escalation.model_dump()
-                        self._stop(state, escalation.disposition)
+                        if (self.policy.reconsider_escalation
+                                and not state.get('escalation_reconsideration')
+                                and escalation.disposition in {'await_authority_or_capacity',
+                                    'requirements_conflict', 'scientifically_infeasible', 'requires_new_question'}
+                                and state['model_calls'] < self.policy.max_model_calls):
+                            # One durable self-check, charged by the normal propose loop.
+                            state['escalation_reconsideration'] = {
+                                'proposed_escalation': escalation.model_dump(),
+                                'result_ref': reference,
+                                'instruction': 'Reconsider this proposed escalation once, not as independent review. '
+                                'Separate frozen design assumptions, empirical claims, and authority restrictions. '
+                                'Check whether retained evidence or a permitted derivation can resolve the findings. '
+                                'For a narrow no-match search, consider a focused methodological query in the SAME '
+                                'scope or contextual evidence inspection if available and within remaining budgets. '
+                                'Do not repeat completed searches, invent support, or weaken requirements. '
+                                'Choose an allowed investigation/correction or confirm escalation with the exact '
+                                'unresolved obligation and why permitted alternatives cannot resolve it. '
+                                'Confirmation is valid; additional calls or acceptance are not required.'}
+                        else:
+                            state['escalation'] = escalation.model_dump()
+                            self._stop(state, escalation.disposition)
                     elif stage == 'investigate':
                         if (set(raw) != {'evidence', 'work_units'} or type(raw['work_units']) is not int
                                 or not 0 <= raw['work_units'] <= self.policy.tool_work_limit

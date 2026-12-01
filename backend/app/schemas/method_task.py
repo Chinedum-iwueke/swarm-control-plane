@@ -27,6 +27,7 @@ class MethodEpisodePolicy(BaseModel):
     max_context_bytes: int = Field(default=48000, ge=1024, le=262144)
     allowed_method_fields: list[str] = Field(min_length=1, max_length=20)
     investigation_tools: list[str] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
+    reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
     @field_validator('allowed_method_fields', 'investigation_tools')
     @classmethod

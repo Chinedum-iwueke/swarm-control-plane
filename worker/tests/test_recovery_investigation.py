@@ -143,6 +143,91 @@ def test_default_policy_preserves_old_episode_binding(tmp_path):
     engine = episode(tmp_path)
     assert 'investigation_tools' not in engine.store.binding['policy']
     assert 'investigation_catalog' not in engine.store.binding
+    assert 'reconsider_escalation' not in engine.store.binding['policy']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled,budget,disposition,expected', [
+    (True, 3, 'await_authority_or_capacity', 2),
+    (True, 1, 'await_authority_or_capacity', 1),
+    (False, 3, 'await_authority_or_capacity', 1),
+    (True, 3, 'infrastructure_repair', 1),
+    (True, 3, 'await_data', 1),
+])
+async def test_escalation_reconsideration_is_optional_bounded_and_can_confirm(
+        tmp_path, enabled, budget, disposition, expected):
+    from test_method_episode import episode
+    contexts = []
+    async def propose(context, *_):
+        contexts.append(deepcopy(context))
+        return dict(action='escalate', disposition=disposition, owner='reviewer',
+            recovery_condition='Supply missing independently verified evidence.',
+            evidence_refs=context['evidence_refs'][:1], rationale='Evidence remains insufficient.')
+    engine = episode(tmp_path, policy=MethodEpisodePolicy(allowed_method_fields=['lag'],
+        investigation_tools=['read_log'], reconsider_escalation=enabled, max_model_calls=budget),
+        propose=propose, investigate=lambda *_: None, investigation_catalog={'read_log': {}})
+    state = await engine.run()
+    assert state['reason'] == disposition and state['status'] == 'deferred'
+    assert state['model_calls'] == expected and state['repairs'] == 0
+    assert state['proposal'] == engine.initial
+    if expected == 2:
+        check = contexts[1]['escalation_reconsideration']
+        assert check['proposed_escalation']['disposition'] == disposition
+        assert engine.read_evidence(check['result_ref']) == check['proposed_escalation']
+    assert await engine.run() == state
+    assert len(contexts) == expected
+
+
+@pytest.mark.asyncio
+async def test_reconsideration_can_choose_permitted_repair(tmp_path):
+    from test_method_episode import episode
+    async def propose(context, *_):
+        if 'escalation_reconsideration' not in context:
+            return dict(action='escalate', disposition='requirements_conflict', owner='reviewer',
+                recovery_condition='Resolve the definition.', evidence_refs=context['evidence_refs'][:1],
+                rationale='Proposed lag conflicts with the requirement.')
+        return dict(changes={'lag': 1}, addressed_findings=context['finding_digests'],
+            rationale='The method field is mutable; preserve the frozen requirement.')
+    engine = episode(tmp_path, policy=MethodEpisodePolicy(allowed_method_fields=['lag'],
+        investigation_tools=['read_log'], reconsider_escalation=True), propose=propose,
+        investigate=lambda *_: None, investigation_catalog={'read_log': {}})
+    state = await engine.run()
+    assert state['status'] == 'ready_for_independent_review'
+    assert state['model_calls'] == 2 and state['repairs'] == 1
+    assert state['proposal']['scientific_identity'] == engine.initial['scientific_identity']
+    assert state['proposal']['support_minima'] == engine.initial['support_minima']
+    assert state['scientific_approval'] is state['execution_authority'] is False
+
+
+@pytest.mark.asyncio
+async def test_reconsideration_restart_keeps_charge_and_rechecks_authority(tmp_path):
+    import asyncio
+    from test_method_episode import episode
+    calls = 0
+    allowed = True
+    async def propose(context, *_):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            assert 'escalation_reconsideration' in context
+            raise asyncio.CancelledError()
+        return dict(action='escalate', disposition='requirements_conflict', owner='reviewer',
+            recovery_condition='Resolve obligations.', evidence_refs=context['evidence_refs'][:1],
+            rationale='Definition conflict requires examination.')
+    engine = episode(tmp_path, policy=MethodEpisodePolicy(allowed_method_fields=['lag'],
+        investigation_tools=['read_log'], reconsider_escalation=True, max_model_calls=2),
+        propose=propose, investigate=lambda *_: None, investigation_catalog={'read_log': {}},
+        authorized=lambda _: allowed)
+    with pytest.raises(asyncio.CancelledError):
+        await engine.run()
+    assert engine.store.load()['model_calls'] == 2
+    allowed = False
+    state = await engine.run()
+    assert state['reason'] == 'authority' and calls == 2
+    allowed = True
+    state = await engine.run(recovery_token='new-authority-same-budget')
+    assert state['reason'] == 'repair_or_model_budget_exhausted'
+    assert state['model_calls'] == 2 and calls == 2
 
 
 @pytest.mark.asyncio

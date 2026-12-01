@@ -272,6 +272,22 @@ def verified_method_result(task):
     if (state.get('binding') != expected_binding
             or state.get('scientific_approval') is not False or state.get('execution_authority') is not False):
         raise ValueError('Method state binding mismatch')
+    reconsideration = state.get('escalation_reconsideration')
+    if reconsideration is not None:
+        retained = state.get('evidence', {})
+        if (not contract.policy.reconsider_escalation or not contract.policy.investigation_tools
+                or not isinstance(reconsideration, dict)
+                or set(reconsideration) != {'proposed_escalation', 'result_ref', 'instruction'}
+                or not isinstance(reconsideration['instruction'], str)
+                or not 1 <= len(reconsideration['instruction']) <= 4000
+                or not isinstance(reconsideration['proposed_escalation'], dict)
+                or digest(reconsideration['proposed_escalation']) != reconsideration['result_ref']
+                or retained.get(reconsideration['result_ref']) != reconsideration['proposed_escalation']
+                or reconsideration['proposed_escalation'].get('action') != 'escalate'
+                or reconsideration['proposed_escalation'].get('disposition') not in {
+                    'await_authority_or_capacity', 'requirements_conflict',
+                    'scientifically_infeasible', 'requires_new_question'}):
+            raise ValueError('Invalid evidence-bound escalation reconsideration')
     escalation = state.get('escalation')
     if escalation is not None:
         retained = state.get('evidence', {})

@@ -115,7 +115,9 @@ def test_requirements_contract_and_api_accept_exact_planning_without_calibration
     assert MethodTaskContract.model_validate(raw).model_dump(mode='json') == WorkerContract.model_validate(raw).model_dump(mode='json')
     enlarged = deepcopy(raw)
     enlarged['policy']['max_context_bytes'] = 262144
+    enlarged['policy']['reconsider_escalation'] = True
     assert MethodTaskContract.model_validate(enlarged).model_dump(mode='json') == WorkerContract.model_validate(enlarged).model_dump(mode='json')
+    assert 'reconsider_escalation' not in MethodTaskContract.model_validate(raw).model_dump(mode='json')['policy']
     enlarged['policy']['max_context_bytes'] = 262145
     for contract_type in (MethodTaskContract, WorkerContract):
         with pytest.raises(ValueError, match='max_context_bytes'):

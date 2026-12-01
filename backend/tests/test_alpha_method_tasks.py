@@ -332,7 +332,8 @@ def test_missing_read_receipt_survives_catalog_replay_without_promoting_source(m
             assert requested not in result
 
 
-def test_investigation_enabled_worker_result_publishes_with_exact_catalog(tmp_path, monkeypatch):
+@pytest.mark.parametrize('reconsider', [False, True])
+def test_investigation_enabled_worker_result_publishes_with_exact_catalog(tmp_path, monkeypatch, reconsider):
     import asyncio
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
     from swarm_worker.method_task import MethodTaskContract as WorkerContract
@@ -341,6 +342,8 @@ def test_investigation_enabled_worker_result_publishes_with_exact_catalog(tmp_pa
     from app.contracts.recovery_investigation import catalog
     task = ready_task()
     task.input_contract['policy']['investigation_tools'] = ['inspect_contract', 'read_evidence']
+    if reconsider:
+        task.input_contract['policy']['reconsider_escalation'] = True
     contract = WorkerContract.model_validate(task.input_contract)
     assert contract.model_dump(mode='json') == MethodTaskContract.model_validate(task.input_contract).model_dump(mode='json')
     assert worker_catalog(contract.policy.investigation_tools) == catalog(contract.policy.investigation_tools)
@@ -350,7 +353,7 @@ def test_investigation_enabled_worker_result_publishes_with_exact_catalog(tmp_pa
         return dict(disposition='repair', evidence={ref: retained}, findings=[dict(
             requirement_ref='parser', evidence_digest=ref, message='Fixture failure', verification='fixture')], work_units=1)
     async def propose(context, *_):
-        return dict(action='escalate', disposition='infrastructure_repair', owner='platform',
+        return dict(action='escalate', disposition='requirements_conflict' if reconsider else 'infrastructure_repair', owner='platform',
             recovery_condition='Independent shared-code review and deployment', evidence_refs=[ref],
             rationale='Candidate corrections cannot fix the parser')
     episode = MethodEpisode(tmp_path/'episode', binding=dict(task_id=str(task.id),
@@ -365,6 +368,14 @@ def test_investigation_enabled_worker_result_publishes_with_exact_catalog(tmp_pa
     result['result_digest'] = service.digest(result)
     task.result = {'summary': {'method_episode': result}}
     assert service.verified_method_result(task)['state']['escalation']['owner'] == 'platform'
+    if reconsider:
+        assert state['model_calls'] == 2
+        saved = state['escalation_reconsideration']['result_ref']
+        state['escalation_reconsideration']['result_ref'] = 'f' * 64
+        result['result_digest'] = service.digest({k: v for k, v in result.items() if k != 'result_digest'})
+        with pytest.raises(ValueError, match='escalation reconsideration'):
+            service.verified_method_result(task)
+        state['escalation_reconsideration']['result_ref'] = saved
     state['binding']['investigation_catalog']['read_evidence']['description'] = 'Changed semantics'
     result['result_digest'] = service.digest({k: v for k, v in result.items() if k != 'result_digest'})
     with pytest.raises(ValueError, match='binding mismatch'):
