@@ -93,7 +93,7 @@ def correction_schema(allowed_fields, evidence_refs, finding_refs, assurance_tem
 
 
 def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_context_bytes=48000,
-                        context_evidence=None, requirements=None):
+                        context_evidence=None, requirements=None, retrieval_scope=None):
     """Return a callback; caller must bind it to an authorized MethodEpisode.
 
     Not a task router or a reviewer. No patch is applied to the repository.
@@ -117,6 +117,8 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         boundary = requirements_correction_boundary(context)
         if boundary is not None:
             context['correction_boundary'] = boundary
+        if retrieval_scope is not None:
+            context['current_retrieval_scope'] = retrieval_scope
         prompt_context = correction_context(context, max_context_bytes, allow_file=True)
         segment = 'method-' + operation
         logs, artifacts = workspace.logs/segment, workspace.artifacts/segment
@@ -198,6 +200,11 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 'escalate await_authority_or_capacity with the retained evidence and exact unmet '
                 'verification need. Never assume a failed or unavailable tool refunds capacity. '
                 'An empty search is evidence of a retrieval gap, not proof of scientific infeasibility. '
+                'current_retrieval_scope, when present, is the current task-bound search capability. '
+                'Compare historical search receipts with that scope before treating an investigation '
+                'as redundant; filters or the authorized projection may differ. A prior no-match '
+                'does not establish the outcome of a changed query or filter. Do not assume changes '
+                'guarantee useful evidence, widen access, or repeat searches without a concrete reason. '
                 'If scope_status is empty_authorized_projection, reformulating queries cannot '
                 'supply evidence from that scope: report the evidence-access/admission blocker '
                 'and request authorized scope reconciliation, not scientific infeasibility. '

@@ -62,7 +62,8 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
     engineering, task, _, workspace = fixture(tmp_path, '1', 1)
     raw = contract(workspace.metadata.resolved_base_commit)
     spec = {key: 'Explicit synthetic specification for adapter testing only.' for key in TEXT_FIELDS}
-    candidate = {'question': 'Frozen synthetic target', 'scientific_specification': spec}
+    candidate = {'question': 'Frozen synthetic target', 'scientific_specification': spec,
+                 'scientific_requirements': {'minimum_events': 100}}
     inputs = dict(discovery_candidate=candidate, representation_plan={}, dataset_bindings=[],
                   window={}, validation_requirements={'requirements': {'minimum_events': 100}})
     if bind_clock:
@@ -74,7 +75,8 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
         inputs['validation_requirements']['coverage'] = [{'eligibility_evidence_digest': clock['evidence_digest']}]
     document = dict(schema_version='requirements-repair-inputs-v1', source_commit=raw['base_ref'], inputs=inputs)
     raw.update(diagnostic='requirements_feasibility_v1', evidence_catalog={digest(document): document},
-        proposal=dict(scientific_identity={'question': candidate['question']},
+        proposal=dict(scientific_identity={'question': candidate['question'],
+            'scientific_requirements': deepcopy(candidate['scientific_requirements'])},
             support_minima=deepcopy(inputs['validation_requirements']['requirements']), method={**spec, 'schema_version': SCHEMA,
             'planning_inputs_digest': digest(document), 'quantile_support_plan': []}))
     raw['policy']['allowed_method_fields'] = ['uncertainty_procedure']
