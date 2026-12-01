@@ -74,6 +74,10 @@ def planning_payload(proposal, catalog, source_commit, digest):
     requirements = package.get('requirements')
     if not isinstance(requirements, dict) or proposal['support_minima'] != requirements:
         raise ValueError('Requirements repair changed frozen support minima')
+    identity_requirements = identity.get('scientific_requirements', {})
+    if ({k: v for k, v in identity_requirements.items() if k != 'basis_digest'} !=
+            {k: v for k, v in requirements.items() if k != 'basis_digest'}):
+        raise ValueError('Frozen scientific requirements disagree with support minima')
     original = candidate.get('scientific_specification', {})
     for field in (TEXT_FIELDS - REPAIR_FIELDS) | {'quantile_support_plan'}:
         if revised[field] != original.get(field, [] if field == 'quantile_support_plan' else None):

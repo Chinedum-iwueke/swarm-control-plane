@@ -83,6 +83,24 @@ def test_native_payload_preserves_frozen_experiment_and_discards_old_approval(mo
     assert worker.REPAIR_FIELDS == adapter.REPAIR_FIELDS
 
 
+@pytest.mark.parametrize('field', ['rationale', 'minimum_training_bars'])
+def test_planning_rejects_conflicting_frozen_requirement_copies(monkeypatch, field):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2]/'worker/src'))
+    from swarm_worker import requirements_repair as worker
+    proposal, catalog = fixture()
+    document = deepcopy(next(iter(catalog.values())))
+    requirements = document['inputs']['validation_requirements']['requirements']
+    requirements[field] = 'Changed qualification rule' if field == 'rationale' else 12345
+    reference = digest(document)
+    proposal['method']['planning_inputs_digest'] = reference
+    proposal['support_minima'] = deepcopy(requirements)
+    before = deepcopy((proposal, document))
+    for module in (adapter, worker):
+        with pytest.raises(ValueError, match='requirements disagree'):
+            module.planning_payload(proposal, {reference: document}, 'a'*40, digest)
+    assert (proposal, document) == before
+
+
 def test_requirements_contract_and_api_accept_exact_planning_without_calibration(monkeypatch):
     from .test_alpha_method_tasks import fixture as task_fixture, ready_task
     from app.schemas.method_task import MethodTaskContract

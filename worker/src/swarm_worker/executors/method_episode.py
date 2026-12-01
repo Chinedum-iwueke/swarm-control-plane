@@ -14,6 +14,30 @@ from swarm_worker.calibration_design import design_schema, assurance_schema, COR
 from swarm_worker.review_context import canonical, review_context
 
 
+def requirements_correction_boundary(context):
+    """Expose frozen obligations without interpreting or weakening their prose."""
+    proposal = context.get('proposal', {})
+    method = proposal.get('method', {})
+    if method.get('schema_version') != 'requirements-method-repair-v1':
+        return None
+    from copy import deepcopy
+    identity = proposal['scientific_identity']
+    minima = proposal['support_minima']
+    identity_requirements = identity.get('scientific_requirements', {})
+    # The basis digest is rebound to a successor's candidate and clock; it is
+    # provenance, not permission to disagree about the scientific obligations.
+    comparable = lambda value: {k: v for k, v in value.items() if k != 'basis_digest'}
+    if comparable(identity_requirements) != comparable(minima):
+        raise EpisodeIntegrityError('Frozen scientific requirements disagree with support minima')
+    return deepcopy({
+        'schema_version': 'requirements-correction-boundary-v1',
+        'frozen_requirements': minima,
+        'repairable_method_fields': context.get('allowed_method_fields', []),
+        'planning_inputs_digest': method['planning_inputs_digest'],
+        'scientific_amendment_authority': False,
+    })
+
+
 def correction_context(context, limit, *, allow_file=False):
     """Reuse lossless subtree transport, never summarize scientific evidence."""
     if len(canonical(context).encode()) <= limit:
@@ -90,6 +114,9 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
             'current_evidence':{**(context_evidence or {}), **{
             reference: read_evidence(reference)
             for reference in sorted(observation_refs | {finding['evidence_digest'] for finding in context['findings']})}}}
+        boundary = requirements_correction_boundary(context)
+        if boundary is not None:
+            context['correction_boundary'] = boundary
         prompt_context = correction_context(context, max_context_bytes, allow_file=True)
         segment = 'method-' + operation
         logs, artifacts = workspace.logs/segment, workspace.artifacts/segment
@@ -137,6 +164,15 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
             + (CORRECTION_GUIDANCE if context.get('proposal', {}).get('method', {}).get('schema_version') != 'requirements-method-repair-v1'
                else 'This is a requirements-specification repair, not a calibration design. Do not invent calibration obligations. '
                     'Keep the target, event definition, controls, splits, data, windows and support minima frozen. '
+                    'The entire frozen_requirements record is binding, including rationale, precision criteria, '
+                    'effect-size assumptions and prescribed uncertainty procedures, not just numeric counts. '
+                    'A repairable field does not authorize contradicting a frozen obligation. Compare each '
+                    'replacement against correction_boundary and the retained planning inputs. Never describe '
+                    'an operative requirement as historical, superseded or removed without an explicitly bound '
+                    'scientific successor. If a finding cannot be resolved within this boundary, use the '
+                    'authorized escalation action rather than inventing a passing correction; explain the '
+                    'conflicting clauses and the exact amendment needed. Prior acceptance is evidence, not '
+                    'permission to ignore a contradiction. '
                     'Ground revised scientific claims in retained evidence; inability to justify them requires explicit escalation. ') +
             'If the input uses review-context-dag-v1, resolve each $review_ref through '
             'objects to recover the complete method_correction context. This is only '
