@@ -34,9 +34,69 @@ def test_search_scope_is_explicit_and_preserves_legacy_contract(monkeypatch):
             model.model_validate(scoped)
         scoped['retrieval_scope'] = {'project':'systematic-research'}
         assert model.model_validate(scoped).retrieval_scope.max_access_class == 'public'
+        assert 'include_parent_context' not in model.model_validate(scoped).model_dump(mode='json')['retrieval_scope']
+        scoped['retrieval_scope']['include_parent_context'] = True
+        assert model.model_validate(scoped).retrieval_scope.include_parent_context is True
         scoped['retrieval_scope']['max_access_class'] = 'protected'
         with pytest.raises(ValueError):
             model.model_validate(scoped)
+
+
+@pytest.mark.parametrize('defect', [None, 'missing_child', 'missing_parent', 'no_parent',
+    'child_digest', 'parent_digest', 'different_artifact', 'self_parent'])
+def test_parent_context_is_bounded_cited_and_fails_closed(monkeypatch, defect):
+    from types import SimpleNamespace
+    from app.services.evidence import canonical_payload_digest
+    hit = response()['hits'][0]
+    parent_id = uuid4()
+    artifact = str(uuid4())
+    child_payload = {'artifact_object_id': artifact, 'parent_object_id': str(parent_id)}
+    parent_payload = {'artifact_object_id': artifact, 'content_text': 'context '*100,
+        'coordinates': {'page': 2, 'line_start': 1, 'line_end': 20}}
+    if defect == 'no_parent': child_payload['parent_object_id'] = None
+    if defect == 'self_parent': child_payload['parent_object_id'] = hit['object_id']
+    if defect == 'different_artifact': parent_payload['artifact_object_id'] = str(uuid4())
+    child = SimpleNamespace(id=hit['object_id'], payload=child_payload,
+        content_digest=canonical_payload_digest(child_payload))
+    parent = SimpleNamespace(id=parent_id, payload=parent_payload,
+        content_digest=canonical_payload_digest(parent_payload))
+    hit['citation']['content_digest'] = child.content_digest
+    if defect == 'child_digest': child.content_digest = 'f'*64
+    if defect == 'parent_digest': parent.content_digest = 'f'*64
+    lookups = []
+    def load(db, ident, scope):
+        lookups.append(str(ident))
+        if str(ident) == hit['object_id']:
+            return None if defect == 'missing_child' else child
+        return None if defect == 'missing_parent' else parent
+    monkeypatch.setattr(service, '_scoped_scientific_object', load)
+    scope = EvidenceRetrievalScope(project='systematic-research', include_parent_context=True,
+        max_excerpt_chars=200)
+    if defect in {'child_digest', 'parent_digest', 'different_artifact', 'self_parent'}:
+        with pytest.raises(ValueError): service.parent_context(None, hit, scope)
+    else:
+        result = service.parent_context(None, hit, scope)
+        if defect in {'missing_child', 'missing_parent'}:
+            assert result == {'status': 'unavailable'}
+        elif defect == 'no_parent': assert result == {'status': 'not_recorded'}
+        else:
+            assert result['citation']['object_id'] == str(parent_id)
+            assert len(result['text']) == 200 and result['excerpt_truncated']
+            assert result['scientific_approval'] is result['execution_authority'] is False
+    assert len(lookups) <= 2
+
+
+def test_parent_context_lookup_enforces_scope_lifecycle_and_type():
+    from unittest.mock import MagicMock
+    db = MagicMock()
+    service._scoped_scientific_object(db, uuid4(), EvidenceRetrievalScope(project='systematic-research'))
+    query = db.scalar.call_args.args[0]
+    params = query.compile().params
+    assert ['public'] in params.values()
+    assert 'systematic-research' in params.values()
+    assert 'scientific_object' in params.values()
+    assert 'canonical-evidence-v1.0.0' in params.values()
+    assert 'evidence_lifecycle_states' in str(query)
 
 
 def test_scoped_search_retains_citation_and_marks_excerpt(monkeypatch):
@@ -56,6 +116,24 @@ def test_scoped_search_retains_citation_and_marks_excerpt(monkeypatch):
     assert len(original['hits'][0]['text']) > 200
     assert not result['scientific_approval'] and not result['execution_authority']
     assert result['scope_status'] == 'matches'
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_search_attaches_parent_only_under_explicit_scope(monkeypatch, enabled):
+    original = response()
+    monkeypatch.setattr(service, 'hybrid_search', lambda *_: original)
+    calls = []
+    def contextualize(db, hit, scope):
+        calls.append(hit['object_id'])
+        assert scope.include_parent_context
+        return {'status': 'not_recorded'}
+    monkeypatch.setattr(service, 'parent_context', contextualize)
+    result = service.retrieve_scoped_evidence(None,
+        scope=EvidenceRetrievalScope(project='systematic-research', include_parent_context=enabled),
+        query='dependence', task_id=uuid4(), operation_id='c'*64)
+    assert len(calls) == int(enabled)
+    assert ('parent_context' in result['hits'][0]) == enabled
+    assert result['hits'][0]['citation'] == original['hits'][0]['citation']
 
 
 @pytest.mark.parametrize('available', [True, False])

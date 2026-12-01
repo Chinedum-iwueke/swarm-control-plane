@@ -43,6 +43,7 @@ class EvidenceRetrievalScope(BaseModel):
     max_access_class: Literal['public', 'internal'] = 'public'
     max_results: int = Field(default=3, ge=1, le=5)
     max_excerpt_chars: int = Field(default=2000, ge=200, le=4000)
+    include_parent_context: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
 
 
 class MethodTaskContract(BaseModel):

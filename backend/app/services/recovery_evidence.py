@@ -5,6 +5,53 @@ from app.services.graph import digest_document
 from app.services.retrieval import authorized_projection_available, hybrid_search
 
 
+def _scoped_scientific_object(db, object_id, scope):
+    from uuid import UUID
+    from sqlalchemy import select
+    from app.models.evidence import CanonicalEvidenceObject
+    from app.services.lifecycle import is_active_expression
+    allowed = ['public'] if scope.max_access_class == 'public' else ['public', 'internal']
+    return db.scalar(select(CanonicalEvidenceObject).where(
+        CanonicalEvidenceObject.id == UUID(str(object_id)),
+        CanonicalEvidenceObject.object_type == 'scientific_object',
+        CanonicalEvidenceObject.object_schema_version == 'canonical-evidence-v1.0.0',
+        CanonicalEvidenceObject.project == scope.project,
+        CanonicalEvidenceObject.access_class.in_(allowed), is_active_expression()))
+
+
+def parent_context(db, hit, scope):
+    """One recorded parent, two indexed object lookups; no inferred adjacency."""
+    from app.services.evidence import canonical_payload_digest
+    from app.schemas.retrieval import RetrievalCitation
+    child = _scoped_scientific_object(db, hit['object_id'], scope)
+    if child is None:
+        return {'status': 'unavailable'}
+    if (child.content_digest != hit['citation']['content_digest']
+            or canonical_payload_digest(child.payload) != child.content_digest):
+        raise ValueError('Recovery context child custody mismatch')
+    parent_id = child.payload.get('parent_object_id')
+    if parent_id is None:
+        return {'status': 'not_recorded'}
+    if str(parent_id) == str(child.id):
+        raise ValueError('Recovery context self-parent')
+    parent = _scoped_scientific_object(db, parent_id, scope)
+    if parent is None:
+        return {'status': 'unavailable'}
+    if (not child.payload.get('artifact_object_id')
+            or parent.payload.get('artifact_object_id') != child.payload['artifact_object_id']
+            or canonical_payload_digest(parent.payload) != parent.content_digest):
+        raise ValueError('Recovery parent context custody mismatch')
+    citation = RetrievalCitation(object_id=parent.id, content_digest=parent.content_digest,
+        coordinates=parent.payload['coordinates'],
+        replay_path=f'/v1/research/retrieval/objects/{parent.id}/replay')
+    text = parent.payload['content_text']
+    return {'status': 'available', 'relationship': 'recorded_parent',
+        'text': text[:scope.max_excerpt_chars], 'excerpt_truncated': len(text) > scope.max_excerpt_chars,
+        'retrieved_text_digest': digest_document({'text': text}),
+        'citation': citation.model_dump(mode='json'),
+        'scientific_approval': False, 'execution_authority': False}
+
+
 def search_task_evidence(db, task, agent, *, lease_token, query, operation_id):
     from fastapi import HTTPException
     from sqlalchemy import select
@@ -70,6 +117,8 @@ def retrieve_scoped_evidence(db, *, scope, query, task_id, operation_id):
         hits.append({**hit, 'text': original[:scope.max_excerpt_chars],
                      'excerpt_truncated': len(original) > scope.max_excerpt_chars,
                      'retrieved_text_digest': digest_document({'text': original})})
+        if scope.include_parent_context:
+            hits[-1]['parent_context'] = parent_context(db, hit, scope)
     scope_status = ('matches' if hits else 'no_matching_evidence'
                     if authorized_projection_available(db, request, access)
                     else 'empty_authorized_projection')
