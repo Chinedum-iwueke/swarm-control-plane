@@ -609,9 +609,26 @@ No scientific text, support minimum, budget or historical checkpoint was changed
 
 Validation: 77 worker tests and 177 backend method-task tests passed, including
 mixed nested envelope restoration, tamper/cycle rejection, historical packet
-compatibility, raw bounds and exact context reconstruction. Live deployment and
-checkpoint publication are pending at this entry; no engineering or backtest
-completion is claimed.
+compatibility, raw bounds and exact context reconstruction.
+
+Repair `98d7ed6` was pushed to main and deployed. VM1's method worker is active;
+VM2 API health is healthy and API/discovery director share image
+`sha256:19a3b70972521c0d8df09ba63bd61b93a012307c1ef9ebf79c9147ba921fbd5c`.
+The broad campaign director was not restarted. One operator task resume published
+the existing blocked checkpoint as result
+`1dec4370f0da35a297f9474a05b6ad87cbb24043926bced95b38729e4c841ff4`;
+two model reservations, two tools and zero repairs remained unchanged. Task
+publication success is not method acceptance. The fifth scoped campaign reconcile
+closed the old campaign as `completed_no_candidate`; its task retains the failure.
+
+Transport successor `4b942314-8cda-4682-a761-722fe95f9cdc`, key
+`AEP-DISTINCT-DESIGN-CHOICE-TRANSPORT-20261202`, is registered awaiting activation,
+digest `3e25b08fa181c2e8c9376bc3b6d67397585052b3b53475e25016fa387fce961e`.
+API/worker contracts, dependency closure and the published parent result were
+validated. Only one author call, two tools and 500,000 work units remain; the
+original 18:09 UTC deadline, science, minima and charges are preserved. Fresh
+independent reviews remain required. Exact activation approval is pending. No
+engineering, calibration, backtest, orders or promotion is authorized or claimed.
 
 ## Intervention Ledger
 
