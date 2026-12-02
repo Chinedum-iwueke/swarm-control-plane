@@ -253,17 +253,51 @@ API and director image parity was verified at
 
 Replacement assessment-only mandate `d7e5b454-5f20-4cbd-b999-7a3fae79aa96`,
 digest `663be485e6fef29abfce9a8d57d7a7aa018dbdc57dbf93d1ab3ef9d6ade2be8c`,
-is awaiting exact approval. It explicitly adds one assessment call without
+was approved on December 2 at 11:12 UTC. It explicitly adds one assessment call without
 refunding the prior attempt or extending the December 2 18:37 UTC mandate expiry.
-Campaign activation remains separate.
+Campaign activation was separately approved for R2 campaign
+`14716d60-cd8c-4222-8a9f-86c24045cf1b`, digest
+`97431188c4edc06c9ddfd326ce592d49f8b7b5186ce2899b35efd3a47a24ab28`,
+and applied at 11:55 UTC.
 
-Remaining work: fresh retry authority and observed independent assessment. This increment
+Reviewer task `07a52259-465c-48ad-b86b-4ec093b0ea21` succeeded in 158 seconds;
+review digest `f4cd9a41d1c90ff13eac5cb4179fe0820f66d42c30aad73023f0fd68cfe90f4f`.
+Its decision was `confirm_deferral`: the retained evidence does not justify the
+frozen 0.20 standardized-effect/precision choices or the 24/48/96-bar bootstrap
+design, and the sign-only HAC alternative contradicts those obligations. This
+does not establish empirical infeasibility or exhausted capacity. The reviewer
+requires canonical evidence or an independently reviewable derivation before a
+coherent correction can proceed; it does not establish that such a correction
+will succeed. Stronger requirements remain unchanged.
+
+The director automatically recorded `method_escalation_assessed` (event digest
+`bf0c0def88b15c42d3779fcdc166ff0bf68d955dd5e17e8778c9c8f0f26e276d`),
+retained deferred attempt `59d8e4b3-cff7-4539-8a7e-fdc70f011912`, and closed the
+campaign as `completed_no_candidate`. This proves live assessment transport,
+evidence-bound publication and safe deferral, not scientific acceptance.
+
+Remaining work: a justified, separately authorized correction. This increment
 records advisory evidence and does **not** automatically execute a recommended
 repair, certify the author's scientific claim, produce an accepted method,
 authorize engineering or start a backtest. Bounded repair continuation must use
 an explicitly authorized successor and preserve prior charges and findings.
 
 ### Retrieval acceptance checklist
+
+The separately approved assessed-investigation campaign
+`a9797d65-29c6-4a36-9589-32c35be807fd` activated on December 2. Its method task
+`11e81b83-4276-4b6f-870c-78a272b520c1` retained another author deferral after one
+model call, one diagnostic and no correction or new investigation. Publication
+then failed with `Method result exceeds bounded expanded transport`.
+
+The retained diagnostic history contains nested catalog envelopes. One-level
+compaction left a 593,577-byte result; dependency-ordered compaction reduces it
+to 251,717 bytes without dropping evidence or increasing transport limits.
+Offline API custody replay reconstructed the exact real checkpoint. Regression
+coverage includes nested history, reverse transport order and cycle rejection:
+35 worker and 174 backend tests passed. This repairs publication, not the
+scientific justification or the author's failure to investigate. Deployment
+and governed checkpoint republication remain to be verified.
 
 1. Freeze replayable, access-scoped query/object judgments for more than the
    current hypothesis: methods, economic mechanisms, exact identifiers and

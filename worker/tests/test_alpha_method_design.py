@@ -31,6 +31,28 @@ def test_large_result_reuses_exact_proposal_without_mutating_audit():
     assert document == before
 
 
+def test_nested_diagnostic_history_compacts_without_dropping_documents():
+    from copy import deepcopy
+    from swarm_worker.executors.alpha_method_design import compact_method_result
+    leaf = {'synthetic': 'x' * 100000}
+    evidence = {digest(leaf): leaf}
+    for _ in range(3):
+        envelope = dict(disposition='repair', findings=[], work_units=1, evidence=deepcopy(evidence))
+        evidence[digest(envelope)] = envelope
+    state = {'proposal': {}, 'evidence': evidence}
+    document = {'schema_version': 'method-task-result-v1', 'state': state}
+    before = deepcopy(document)
+    compact = compact_method_result(document)
+    assert len(json.dumps(compact).encode()) < 110000
+    restored = deepcopy(compact['state'])
+    for key, envelope in compact['state_evidence_envelopes'].items():
+        restored['evidence'][key] = envelope | {'evidence': {
+            ref: restored['evidence'][ref] for ref in envelope['evidence']}}
+        assert digest(restored['evidence'][key]) == key
+    assert restored == state and document == before
+    assert digest(restored) == compact['audit_state_digest']
+
+
 def contract(source):
     evidence = {'kind': 'synthetic_test_assumption', 'not_market_evidence': True}
     return dict(repository='bulletproof_bt', workflow='alpha-method-design', base_ref=source,

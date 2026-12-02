@@ -253,16 +253,24 @@ def verified_method_result(task):
         if (not isinstance(envelopes, dict)
                 or not 1 <= len(envelopes) <= contract.policy.max_tool_calls):
             raise ValueError('Invalid method evidence envelope table')
-        leaves = dict(evidence)
         for key, envelope in envelopes.items():
-            if (key in leaves or not isinstance(envelope, dict)
+            if (key in evidence or not isinstance(envelope, dict)
                     or set(envelope) != {'disposition', 'evidence', 'findings', 'work_units'}
                     or not isinstance(envelope['evidence'], list)
                     or len(envelope['evidence']) > 256
-                    or any(not isinstance(ref, str) or ref not in leaves for ref in envelope['evidence'])
+                    or any(not isinstance(ref, str) or ref not in evidence and ref not in envelopes
+                           for ref in envelope['evidence'])
                     or len(set(envelope['evidence'])) != len(envelope['evidence'])):
                 raise ValueError('Invalid method evidence envelope references')
-            restored = envelope | {'evidence': {ref: leaves[ref] for ref in envelope['evidence']}}
+        pending = dict(envelopes)
+        while pending:
+            ready = [key for key, envelope in pending.items()
+                     if all(ref in evidence for ref in envelope['evidence'])]
+            if not ready:
+                raise ValueError('Cyclic method evidence envelope references')
+            key = ready[0]
+            envelope = pending.pop(key)
+            restored = envelope | {'evidence': {ref: evidence[ref] for ref in envelope['evidence']}}
             if len(json.dumps(restored, sort_keys=True, separators=(',', ':')).encode()) > 524288:
                 raise ValueError('Reconstructed method diagnostic envelope exceeds bound')
             if digest(restored) != key:

@@ -27,9 +27,17 @@ def compact_method_result(document):
         if set(value) == {'disposition', 'evidence', 'findings', 'work_units'}
         and isinstance(value['evidence'], dict)
         and all(evidence.get(ref) == doc for ref, doc in value['evidence'].items())}
-    # Only flatten envelopes whose children are leaf documents, never cycles.
-    envelopes = {key: value for key, value in envelopes.items()
-                 if not set(value['evidence']) & set(envelopes)}
+    # Flatten the acyclic diagnostic history, including envelopes from ancestors.
+    pending = dict(envelopes)
+    envelopes = {}
+    while pending:
+        ready = {key: value for key, value in pending.items()
+                 if not set(value['evidence']) & set(pending)}
+        if not ready:
+            raise ValueError('Cyclic method evidence envelopes')
+        envelopes.update(ready)
+        for key in ready:
+            del pending[key]
     if envelopes:
         result['schema_version'] = 'method-task-result-v2'
         result['audit_state_digest'] = digest(state)

@@ -601,6 +601,36 @@ def test_v2_transport_reconstructs_exact_audit_state(tamper, large_history, prop
     assert task.result == before
 
 
+@pytest.mark.parametrize('cycle', [False, True])
+def test_nested_envelopes_restore_independent_of_transport_order(cycle):
+    task = ready_task(max_tool_calls=4)
+    result = task.result['summary']['method_episode']
+    state = result['state']
+    full = deepcopy(state)
+    envelopes = {}
+    for _ in range(3):
+        envelope = dict(disposition='ready', findings=[], work_units=1,
+                        evidence=deepcopy(full['evidence']))
+        key = service.digest(envelope)
+        full['evidence'][key] = envelope
+        envelopes[key] = envelope | {'evidence': sorted(envelope['evidence'])}
+    result.update(schema_version='method-task-result-v2',
+                  audit_state_digest=service.digest(full),
+                  state_evidence_envelopes=dict(reversed(list(envelopes.items()))))
+    result['review_packet']['method_episode_digest'] = service.digest(full)
+    if cycle:
+        first, last = list(envelopes)[0], list(envelopes)[-1]
+        result['state_evidence_envelopes'][first]['evidence'].append(last)
+    result['result_digest'] = service.digest({k:v for k,v in result.items() if k != 'result_digest'})
+    before = deepcopy(task.result)
+    if cycle:
+        with pytest.raises(ValueError, match='Cyclic'):
+            service.verified_method_result(task)
+    else:
+        assert service.verified_method_result(task)['state'] == full
+    assert task.result == before
+
+
 def test_large_method_handoff_keeps_proposal_once_and_hash_bound():
     import json
     proposal = {'synthetic': 'p' * 45000}
