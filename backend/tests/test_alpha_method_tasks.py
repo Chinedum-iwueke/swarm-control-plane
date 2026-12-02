@@ -634,6 +634,39 @@ def test_nested_envelopes_restore_independent_of_transport_order(cycle, investig
     assert task.result == before
 
 
+@pytest.mark.parametrize('authorized_ancestor', [False, True])
+@pytest.mark.parametrize('tamper', [False, True])
+def test_inherited_investigation_envelope_does_not_consume_successor_tool_budget(monkeypatch, authorized_ancestor, tamper):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from swarm_worker.executors.alpha_method_design import compact_method_result
+    raw = deepcopy(fixture()[4])
+    leaf = {'synthetic': 'immutable ancestor observation'}
+    ancestor = {'evidence': {service.digest(leaf): leaf}, 'work_units': 1}
+    if authorized_ancestor:
+        raw['evidence_catalog'][service.digest(ancestor)] = ancestor
+    task = ready_task(raw=raw, max_tool_calls=1)
+    result = task.result['summary']['method_episode']
+    state = result['state']
+    state['evidence'].update({service.digest(leaf): leaf, service.digest(ancestor): ancestor})
+    envelope = dict(disposition='ready', findings=[], work_units=1,
+                    evidence=deepcopy(state['evidence']))
+    state['evidence'][service.digest(envelope)] = envelope
+    result['review_packet']['evidence'] = {k:v for k,v in state['evidence'].items()
+        if k not in (service.digest(ancestor), service.digest(envelope))}
+    result['review_packet']['method_episode_digest'] = service.digest(state)
+    full = deepcopy(state)
+    compact = compact_method_result(result)
+    if tamper:
+        compact['state_evidence_envelopes'][service.digest(ancestor)]['work_units'] += 1
+    compact['result_digest'] = service.digest({k:v for k,v in compact.items() if k != 'result_digest'})
+    task.result['summary']['method_episode'] = compact
+    if not authorized_ancestor or tamper:
+        with pytest.raises(ValueError):
+            service.verified_method_result(task)
+    else:
+        assert service.verified_method_result(task)['state'] == full
+
+
 def test_reasoning_effort_is_explicit_and_changes_contract_identity():
     task = ready_task()
     legacy = MethodTaskContract.model_validate(task.input_contract).model_dump(mode='json')

@@ -253,8 +253,13 @@ def verified_method_result(task):
                 raise ValueError('Method review packet digest mismatch')
         envelopes = result.get('state_evidence_envelopes', {})
         if (not isinstance(envelopes, dict)
-                or not 1 <= len(envelopes) <= contract.policy.max_tool_calls):
+                or not envelopes
+                or len(set(envelopes) - set(contract.evidence_catalog)) > contract.policy.max_tool_calls):
             raise ValueError('Invalid method evidence envelope table')
+        # Approved ancestor evidence is not a new tool invocation. Its content
+        # must still reconstruct to the exact contract-bound hash below.
+        inherited_envelopes = set(envelopes) & set(contract.evidence_catalog)
+        audit_limit += 524288 * len(inherited_envelopes)
         for key, envelope in envelopes.items():
             if (key in evidence or not isinstance(envelope, dict)
                     or set(envelope) not in ({'disposition', 'evidence', 'findings', 'work_units'},
@@ -278,6 +283,8 @@ def verified_method_result(task):
                 raise ValueError('Reconstructed method diagnostic envelope exceeds bound')
             if digest(restored) != key:
                 raise ValueError('Method evidence envelope digest mismatch')
+            if key in inherited_envelopes and restored != contract.evidence_catalog[key]:
+                raise ValueError('Inherited method evidence envelope differs from contract')
             evidence[key] = restored
             if len(json.dumps(result['state'], sort_keys=True, separators=(',', ':')).encode()) > audit_limit:
                 raise ValueError('Reconstructed method state exceeds bound')

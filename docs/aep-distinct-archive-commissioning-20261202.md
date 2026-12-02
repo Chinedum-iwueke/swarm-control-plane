@@ -630,6 +630,25 @@ original 18:09 UTC deadline, science, minima and charges are preserved. Fresh
 independent reviews remain required. Exact activation approval is pending. No
 engineering, calibration, backtest, orders or promotion is authorized or claimed.
 
+The founder subsequently approved the transport successor's exact digest. Activation
+was recorded at 16:59:40 UTC. Draft task `26ce050d-c357-4c1e-8ed0-30a49ee6d3e8`
+completed; method task `b7de37ee-5d78-4a2e-aac2-33d6aa8b9523` entered the author
+call with current heartbeats. Two operator-scoped reconciliations were used for
+this successor. No scientific correction was supplied by the operator; acceptance
+and eventual execution remain unproven.
+
+The transport successor completed one correction and two native tool calls, yielding
+`ready_for_independent_review` result
+`8cf7f0e0529f4ed6e46b47a4cdc291cad9fc3d190d39bd1c3b8b7c97fa506074`.
+Scientific identity and support minima compare exactly unchanged. The third scoped
+reconciliation returned HTTP 500: the verifier counted two contract-bound ancestor
+investigation envelopes against the successor's two-tool allowance, alongside its
+two actual diagnostics. A general verifier repair separates hash-bound inherited
+evidence from new envelopes without increasing current tool authority. Four new
+regression cases cover inherited/non-inherited and tampered envelopes; all 181
+method-task tests passed. Read-only replay verifies the genuine completed packet
+with the repair. Fresh independent review remains pending deployment of this fix.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
