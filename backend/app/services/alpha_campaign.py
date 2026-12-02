@@ -530,6 +530,8 @@ def activate_campaign(
             raise HTTPException(
                 403, "Weekly research mandate is absent, expired or changed."
             )
+        if mandate.specification.get('campaign_activation_policy') == 'explicit_founder':
+            raise HTTPException(403, 'This mandate requires explicit founder campaign activation.')
     campaign.status = "running"
     campaign.phase = "hypothesis"
     campaign.next_action = "compile_evidence_grounded_hypothesis"

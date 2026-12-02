@@ -2604,6 +2604,8 @@ def _portfolio_and_campaign(
             cycle,
         )
         return
+    if mandate.specification.get('campaign_activation_policy') == 'explicit_founder':
+        activate = False
     candidates = [
         DiscoveryAttentionCandidate(
             candidate_key=item.candidate_key,

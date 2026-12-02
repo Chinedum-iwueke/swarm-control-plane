@@ -136,7 +136,8 @@ def test_prepared_campaign_survives_reconciliation_without_activation():
 
 
 @pytest.mark.parametrize("activate", [False, True])
-def test_portfolio_registration_separates_activation(monkeypatch, activate):
+@pytest.mark.parametrize('activation_policy', [None, 'mandate_delegated', 'explicit_founder'])
+def test_portfolio_registration_separates_activation(monkeypatch, activate, activation_policy):
     from app.services import alpha_discovery as service
 
     db = MagicMock()
@@ -151,6 +152,8 @@ def test_portfolio_registration_separates_activation(monkeypatch, activate):
                        "execution_window_start": "2025-05-18T00:00:00Z",
                        "execution_window_end": "2026-05-18T00:00:00Z"})
     cycle = SimpleNamespace(ordinal=1)
+    if activation_policy is not None:
+        mandate.specification['campaign_activation_policy'] = activation_policy
     candidate = SimpleNamespace(id=uuid4(), candidate_key="archive-test", candidate_digest=DIGEST,
         question="Does archived price geometry predict subsequent returns?",
         document={"domain_key": "price", "cluster_key": "geometry",
@@ -174,8 +177,27 @@ def test_portfolio_registration_separates_activation(monkeypatch, activate):
     from pydantic import TypeAdapter
     from typing import Annotated
     TypeAdapter(Annotated[str, DiscoveryPortfolioCreate.model_fields["objective"]]).validate_python(objective)
-    assert activation.call_count == int(activate)
-    assert cycle.next_action == ("await_bounded_bulletproof_results" if activate else "founder_campaign_activation")
+    expected = activate and activation_policy != 'explicit_founder'
+    assert activation.call_count == int(expected)
+    assert cycle.next_action == ("await_bounded_bulletproof_results" if expected else "founder_campaign_activation")
+
+
+def test_explicit_campaign_policy_blocks_director_activation():
+    from app.services.alpha_campaign import activate_campaign
+    from app.schemas.alpha_campaign import AlphaCampaignActivation
+    from fastapi import HTTPException
+    db = MagicMock()
+    db.get.return_value = SimpleNamespace(status='active', mandate_digest=DIGEST,
+        valid_from=datetime.now(UTC)-timedelta(hours=1), valid_until=datetime.now(UTC)+timedelta(hours=1),
+        specification={'campaign_activation_policy': 'explicit_founder'})
+    campaign = SimpleNamespace(status='awaiting_activation', campaign_digest=DIGEST,
+        specification={'execution_protocol': 'alpha004-delegated-v1',
+                       'research_mandate_id': uuid4(), 'research_mandate_digest': DIGEST})
+    with pytest.raises(HTTPException) as error:
+        activate_campaign(db, campaign, AlphaCampaignActivation(expected_campaign_digest=DIGEST,
+            actor='alpha-continuous-director', reason='Attempt automatic activation under explicit policy'))
+    assert error.value.status_code == 403
+    assert campaign.status == 'awaiting_activation'
 
 
 def test_commissioning_mandate_does_not_allocate_discovery(monkeypatch):

@@ -137,6 +137,8 @@ class AlphaResearchMandateCreate(StrictModel):
     version: str = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")
     objective: str = Field(min_length=20, max_length=4000)
     discovery_enabled: bool = Field(default=True, strict=True)
+    campaign_activation_policy: Literal['explicit_founder', 'mandate_delegated'] | None = Field(
+        default=None, exclude_if=lambda value: value is None)
     valid_from: datetime
     valid_until: datetime
     bulletproof_source_commit: str = Field(pattern=_COMMIT)
