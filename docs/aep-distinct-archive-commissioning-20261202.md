@@ -804,6 +804,13 @@ work units, with the original December 2 20:05:51 UTC deadline. Exact activation
 approval remains pending. This preparation repair and cancellation are operator
 interventions; unattended end-to-end autonomy is not established.
 
+While R2 activation remains pending, the worker regression matrix now includes
+explicit source-bound correction reports alongside their retained historical
+reports. All 42 method-executor tests pass: native readiness still requires one
+author correction for pending findings; genuine coverage shortfalls defer before
+authoring; checkpoint replay does not repeat model calls. These are synthetic
+offline tests, not evidence of a successful live candidate correction or review.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

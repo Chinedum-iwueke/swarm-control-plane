@@ -92,7 +92,8 @@ def contract(source):
 @pytest.mark.parametrize('bind_clock', [False, True])
 @pytest.mark.parametrize('coverage_shortfall', [False, True])
 @pytest.mark.parametrize('initial_investigation', [False, True])
-async def test_requirements_episode_repairs_without_calibration_and_reuses_checkpoint(tmp_path, monkeypatch, bind_clock, coverage_shortfall, initial_investigation):
+@pytest.mark.parametrize('source_rebound', [False, True])
+async def test_requirements_episode_repairs_without_calibration_and_reuses_checkpoint(tmp_path, monkeypatch, bind_clock, coverage_shortfall, initial_investigation, source_rebound):
     from copy import deepcopy
     from test_engineering_episode_executor import step
     from swarm_worker.requirements_repair import TEXT_FIELDS, SCHEMA
@@ -124,6 +125,19 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
     finding = dict(schema_version='method-review-correction-v1', proposal_digest=digest(proposal),
         reviews=[{'method_verdict': {'findings': [dict(criterion='uncertainty',
             violation='Specify the frozen procedure completely.', verification='Check procedure and evidence.')]} }])
+    if source_rebound:
+        historical_document = deepcopy(document)
+        historical_document['source_commit'] = '0'*40
+        historical_proposal = deepcopy(proposal)
+        historical_proposal['method']['planning_inputs_digest'] = digest(historical_document)
+        historical_finding = deepcopy(finding)
+        historical_finding['proposal_digest'] = digest(historical_proposal)
+        raw['evidence_catalog'].update({digest(v): v for v in (historical_document, historical_finding)})
+        finding['source_binding_lineage'] = dict(parent_findings_digest=digest(historical_finding),
+            rejected_proposal_digest=digest(historical_proposal),
+            previous_planning_inputs_digest=digest(historical_document),
+            planning_inputs_digest=digest(document), source_commit=raw['base_ref'],
+            scientific_content_unchanged=True, requires_fresh_review=True)
     if initial_investigation:
         subject = dict(candidate_id=raw['candidate_id'], source_commit=raw['base_ref'],
                        review_scope='scientific_requirements')
