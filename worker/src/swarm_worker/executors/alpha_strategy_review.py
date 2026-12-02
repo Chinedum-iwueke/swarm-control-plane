@@ -32,6 +32,18 @@ from swarm_worker.workflows import WorkflowDefinition
 from swarm_worker.workspace import TaskWorkspace
 
 
+def require_explicit_review_fields(schema):
+    """Provider strict outputs require defaulted fields at every object depth too."""
+    if isinstance(schema, dict):
+        if schema.get('type') == 'object' and 'properties' in schema:
+            schema['required'] = list(schema['properties'])
+        for child in schema.values():
+            require_explicit_review_fields(child)
+    elif isinstance(schema, list):
+        for child in schema:
+            require_explicit_review_fields(child)
+
+
 class AlphaStrategyReviewExecutor:
     def __init__(self, *, codex_home: Path, codex_model: str,
                  heartbeat_interval_seconds: float, process_runner=None,
@@ -122,6 +134,7 @@ class AlphaStrategyReviewExecutor:
                 'properties': {key: {'type': 'array', 'minItems': 1, 'maxItems': 16,
                     'items': {'type': 'string', 'enum': sorted(packet['evidence'])}}
                     for key in sorted(ASSESSMENT_CHECKS)}}
+        require_explicit_review_fields(document)
         schema.write_text(json.dumps(document), encoding="utf-8")
         prompt.write_text(
             ("Assess the author's exact terminal escalation against method_escalation_packet. "

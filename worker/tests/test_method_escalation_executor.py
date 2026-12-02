@@ -67,6 +67,17 @@ async def test_assessor_is_read_only_and_never_accepts_science(tmp_path, monkeyp
             assert 'Do not weaken frozen requirements' in prompt
             assert 'Inspect the pinned native implementation' not in prompt
             schema = json.loads((workspace.artifacts/'strategy-review-schema.json').read_text())
+            def assert_strict(node):
+                if isinstance(node, dict):
+                    if node.get('type') == 'object' and 'properties' in node:
+                        assert set(node['required']) == set(node['properties'])
+                        assert node['additionalProperties'] is False
+                    for child in node.values():
+                        assert_strict(child)
+                elif isinstance(node, list):
+                    for child in node:
+                        assert_strict(child)
+            assert_strict(schema)
             properties = schema['$defs']['MethodEscalationAssessment']['properties']
             assert properties['packet_digest']['enum'] == [digest(packet)]
             assert set(properties['check_evidence']['required']) == ASSESSMENT_CHECKS
