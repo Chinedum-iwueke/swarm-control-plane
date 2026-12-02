@@ -571,10 +571,22 @@ def _navigation_excerpt(text: str) -> bool:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if lines and re.match(r"^(bibliography|index|table of contents)(?:\s+\d+)?$", lines[0], re.I):
         return True
+    # PDF extraction can collapse a bibliography into one line. Require repeated
+    # author/year records, not merely the word "references" in ordinary prose.
+    if re.match(r"^\s*references\b", text, re.I) and len(re.findall(
+        r"\b[A-Z][A-Za-z'-]+,\s+(?:[A-Z]\.\s*)+\(\d{4}[a-z]?\)", text
+    )) >= 3:
+        return True
     if len(lines) < 6:
         return False
     index_lines = sum(bool(re.search(r",\s*\d+(?:[\s,\d\u2013\u2014-]*)$", line)) for line in lines)
     if index_lines >= 6 and index_lines / len(lines) >= 0.5:
+        return True
+    page_entries = sum(bool(re.fullmatch(
+        r"[^.!?=]{2,80}\s+\d+(?:[\s,\d\u2013\u2014-]*)", line
+    )) and len(line.split()) <= 12 for line in lines)
+    cross_references = sum(bool(re.match(r"^see(?:\s+also)?\b", line, re.I)) for line in lines)
+    if page_entries >= 6 and cross_references >= 2 and (page_entries + cross_references) / len(lines) >= 0.4:
         return True
     return (sum(line.lower() == "further reading" for line in lines) >= 2
             and sum(len(line) < 90 for line in lines) / len(lines) >= 0.9)

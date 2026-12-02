@@ -1318,6 +1318,28 @@ def test_navigation_excerpts_are_not_method_support():
     assert not _navigation_excerpt("\n".join(f"The experiment has {n} observations." for n in range(10)))
 
 
+def test_navigation_filter_handles_wrapped_indexes_and_flattened_references():
+    from app.services.alpha_discovery import _navigation_excerpt
+    index = "\n".join([
+        "equilibrium models 64, 216–18", "see also Capital Asset Pricing", "Model",
+        "concepts 216–18", "definition 216", "examples 216", "equity options 8–9, 367–8",
+        "see also option...", "expected returns 4, 22, 55–7", "market price of risk 208–11",
+        "European options 11, 27–8", "134–5, 137, 138–9", "exotic options", "see also Asian...",
+    ])
+    bibliography = ("References Rosenblatt, M. (1956). A central limit theorem. "
+                    "Ross, S. (1996). Stochastic Processes. "
+                    "Rubin, D. (1974). Estimating causal effects.")
+    assert _navigation_excerpt(index)
+    assert _navigation_excerpt(bibliography)
+    assert not _navigation_excerpt("References to Rubin, D. (1974) explain the estimand. "
+                                   "The method uses conditional randomization and reports uncertainty.")
+    assert not _navigation_excerpt("\n".join([
+        "At lag one the variance is 12", "At lag two the variance is 14",
+        "At lag three the variance is 16", "At lag four the variance is 18",
+        "At lag five the variance is 20", "At lag six the variance is 22",
+    ]))
+
+
 def test_recovery_queries_rotate_without_expanding_field_authority():
     mandate = SimpleNamespace(objective="Feasibility", cycle_count=0,
         specification={"dataset_bindings": [{"output_columns": ["close", "high", "low", "volume"]}]})

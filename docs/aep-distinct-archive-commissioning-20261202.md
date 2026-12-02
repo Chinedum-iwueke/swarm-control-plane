@@ -290,6 +290,20 @@ Further work must improve query specificity and passage relevance, and distingui
 normative design objectives from claims requiring empirical/literature support.
 Do not spend another review simply to reassert the author's acknowledged omission.
 
+### Navigation-Quality Regression
+
+Local navigation filtering now recognizes wrapped page-reference indexes with
+cross-references and flattened bibliographies with repeated author/year records.
+It does not reject ordinary prose merely for citing an author or listing numeric
+observations. Read-only replay against receipt
+`4593ba492af5f64664ebf48fc08f11c1e43d12edf774bb646cc98301e3629d31`
+correctly excludes index object `0296e2a3-665c-5fa7-9e95-0d1fd90686f6` and
+reference object `02ca3acd-4fdf-52e7-9d90-019ab2738dad`, while retaining the two
+prose passages. Historical receipts are unchanged. This repair passed 180 focused
+discovery/method-evidence tests and remains local, not deployed. It addresses
+navigation noise only; the surviving prose is not thereby relevant or sufficient
+scientific justification, and no new paid correction was launched.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
