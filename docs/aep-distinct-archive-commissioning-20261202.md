@@ -712,6 +712,42 @@ only one remaining author call, three tools and 750,000 work units under the act
 mandate and original 18:09 UTC deadline. Historical reservations stay charged.
 No additional method call, engineering or execution was launched by preparation.
 
+The founder approved read-repair activation at 17:24:37 UTC. Draft
+`570ae696-35bd-438b-9896-8e99b3c6f36c` completed and method task
+`8415528a-d2cf-4933-b592-85d69186a406` published result
+`cc22ce1b240b90e4fd52cbb3af7f9e01ed6ca4bdc86b96531631ba0db261b407`.
+It used one model call and one diagnostic, made zero corrections and explicitly
+deferred `await_authority_or_capacity`. The reasoning distinguishes repairable
+method defects from infeasibility: the reviewers require exact SHA-256/PRNG replay
+vectors, but authorized tools cannot compute them, and fabricating values would
+not be verification. The agent states that allowed fields can supply the missing
+definitions without changing the frozen experiment. This is an evidenced capability
+gap, not scientific acceptance or a completed end-to-end experiment.
+
+### Prospective reproducibility fixture capability
+
+A general opt-in tool is prepared locally: `compute_reproducibility_fixtures`
+dispatches the fixed native `reproducibility_fixtures_v1` command at the exact task
+source. It accepts at most 16 explicit UTF-8 seed preimages with bounded SHA-256
+seed conversion and PCG64/PCG64DXSM integer draws. All cases validate before
+generation; no arbitrary code, file paths, network, lake inputs, calibration or
+scientific approval are supported. Receipts bind source, subject, inputs,
+implementation hashes, NumPy version and exact output stream digests. The tool
+does not choose the experiment's conventions. Existing task catalogs do not gain
+this capability implicitly.
+
+Focused validation passed: 34 native tests, 61 worker tests and 181 backend tests.
+A clean release worktree at `8d72171393f06efa96489a2bd28f3fb59b162bec`, based
+directly on approved `b9b19c2`, excludes unrelated local constituent-validation
+commits. The actual worker client executed a synthetic `abc` fixture through its
+fixed-command native transport and verified receipt
+`13c9e135346343352e9c7861aa1860d4bcad8e845a61c6c5e6d2ae75dab52447`.
+This is an offline software test, not candidate fixture evidence or calibration.
+The full native suite on the exact release worktree is running; a redundant suite
+on the unrelated branch was deliberately stopped and is not claimed as passed.
+Source release, deployment, re-attestation and exact live tool commissioning are
+not yet authorized or complete.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

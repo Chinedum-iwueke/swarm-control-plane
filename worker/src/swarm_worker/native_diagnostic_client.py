@@ -11,7 +11,8 @@ from swarm_worker.method_episode import bounded
 
 
 TOOLS = frozenset({'design_adequacy_v1', 'event_support_v1',
-                   'requirements_feasibility_v1', 'residual_calibration_v1'})
+                   'requirements_feasibility_v1', 'residual_calibration_v1',
+                   'reproducibility_fixtures_v1'})
 
 
 def referenced_catalog(payload, catalog):
@@ -48,6 +49,10 @@ class NativeDiagnosticClient:
             declared = payload.get('design', {}).get('calibration', {}).get('max_work_units')
             if type(declared) is not int or declared > work_limit:
                 raise EpisodeIntegrityError('calibration exceeds episode reservation')
+        if tool == 'reproducibility_fixtures_v1':
+            declared = payload.get('max_work_units')
+            if type(declared) is not int or not 1 <= declared <= work_limit:
+                raise EpisodeIntegrityError('fixture computation exceeds episode reservation')
         request = dict(schema_version='native-diagnostic-request-v1', tool=tool,
             source_commit=self.source, subject_digest=subject_digest, payload=payload)
         if tool == 'design_adequacy_v1':

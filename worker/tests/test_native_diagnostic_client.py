@@ -53,3 +53,7 @@ async def test_unregistered_command_or_overbudget_calibration_not_started(tmp_pa
     with pytest.raises(EpisodeIntegrityError, match='reservation'):
         await c.run(tool='residual_calibration_v1', subject_digest='b'*64,
             payload={'design':{'calibration':{'max_work_units':100}}}, catalog={}, work_limit=10, timeout=1)
+    for invalid in (None, True, -1, 11):
+        with pytest.raises(EpisodeIntegrityError, match='reservation'):
+            await c.run(tool='reproducibility_fixtures_v1', subject_digest='b'*64,
+                payload={'cases': [], 'max_work_units': invalid}, catalog={}, work_limit=10, timeout=1)

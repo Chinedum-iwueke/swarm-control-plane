@@ -373,6 +373,7 @@ def test_method_role_and_workflow_are_digest_verified():
     ('inspect_native_source', False), ('reproduce_diagnostic', False),
     ('inspect_contract', True),
     ('search_evidence', True),
+    ('compute_reproducibility_fixtures', False),
 ])
 async def test_investigation_adapter_carries_observation_through_native_review_handoff(tmp_path, monkeypatch, tool, cite_observation):
     from test_engineering_episode_executor import step
@@ -389,6 +390,13 @@ async def test_investigation_adapter_carries_observation_through_native_review_h
     calls, native_calls, progress = [], [], []
     async def native(self, **kwargs):
         native_calls.append(kwargs)
+        if kwargs['tool'] == 'reproducibility_fixtures_v1':
+            assert kwargs['catalog'] == {} and kwargs['subject_digest'] == digest(task.input_contract['proposal'])
+            assert kwargs['payload']['max_work_units'] == kwargs['work_limit'] == 250000
+            assert kwargs['timeout'] <= 60
+            return {'schema_version': 'native-diagnostic-receipt-v1',
+                    'result': {'status': 'synthetic_fixture_only', 'work_units': 11},
+                    'execution_authority': False, 'scientific_certification': False, 'market_data_used': False}
         repaired = kwargs['payload']['dependence_assumptions'] == 'Completed prior bars only'
         if repaired and cite_observation:
             refs = kwargs['payload']['meaningful_effect']['evidence_digests']
@@ -408,7 +416,10 @@ async def test_investigation_adapter_carries_observation_through_native_review_h
         if len(calls) == 1:
             arguments = ({'path': 'src/bt/missing_fixture.py'} if tool == 'inspect_native_source' else
                          {'digest': next(iter(task.input_contract['evidence_catalog']))} if tool == 'read_evidence' else
-                         {'query': 'synthetic evidence fixture'} if tool == 'search_evidence' else {})
+                         {'query': 'synthetic evidence fixture'} if tool == 'search_evidence' else
+                         {'cases': [{'preimage_utf8':'abc', 'seed_bytes':8, 'byte_order':'big',
+                                     'generator':'PCG64DXSM', 'integer_high':17, 'draw_count':8}]}
+                         if tool == 'compute_reproducibility_fixtures' else {})
             envelope['inspection'] = dict(tool=tool, arguments_json=json.dumps(arguments), rationale='Inspect the recorded constraint before repair')
         else:
             observation = context['observations'][-1]
@@ -448,7 +459,7 @@ async def test_investigation_adapter_carries_observation_through_native_review_h
         assert state['scientific_approval'] is state['execution_authority'] is False
         assert 'review_packet' in document
         assert state['observations'][0]['request']['tool'] == tool
-    assert len(calls) == 2 and len(native_calls) == (3 if tool == 'reproduce_diagnostic' else 2)
+    assert len(calls) == 2 and len(native_calls) == (3 if tool in {'reproduce_diagnostic', 'compute_reproducibility_fixtures'} else 2)
     assert len(searches) == (1 if tool == 'search_evidence' else 0)
     assert any(item.get('stage') == 'method_investigation' for item in progress)
 

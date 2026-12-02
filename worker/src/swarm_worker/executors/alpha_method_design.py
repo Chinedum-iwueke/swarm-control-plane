@@ -221,6 +221,15 @@ class AlphaMethodDesignExecutor:
         async def investigate(request, proposal, operation, work, remaining):
             await check_lease('method_investigation')
             tool, arguments = request['tool'], request['arguments']
+            if tool == 'compute_reproducibility_fixtures' and set(arguments) == {'cases'}:
+                receipt = await client.run(tool='reproducibility_fixtures_v1',
+                    subject_digest=digest(proposal),
+                    payload={'cases': arguments['cases'], 'max_work_units': work},
+                    catalog={}, work_limit=work, timeout=min(remaining, 60))
+                used = receipt.get('result', {}).get('work_units', 1)
+                if type(used) is not int or not 0 <= used <= work:
+                    raise ValueError('Fixture computation exceeded its reservation')
+                return {'evidence': {digest(receipt): receipt}, 'work_units': used}
             if tool == 'search_evidence' and set(arguments) == {'query'}:
                 from swarm_worker.recovery_tools import search_evidence
                 if contract.retrieval_scope is None:

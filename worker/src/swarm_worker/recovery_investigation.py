@@ -3,6 +3,9 @@ from copy import deepcopy
 import re
 
 TOOLS = {
+    'compute_reproducibility_fixtures': {
+        'description': 'Compute bounded synthetic SHA-256 seed and NumPy integer-stream fixtures at the pinned native source. No arbitrary code, market data, calibration or scientific acceptance. Choose explicit preimages and parameters; the tool does not choose scientific conventions.',
+        'arguments': {'cases': '1 to 16 objects: preimage_utf8 (1..4096 UTF-8 bytes), seed_bytes (1..32), byte_order (big/little), generator (PCG64/PCG64DXSM), integer_high (1..2147483648, exclusive), draw_count (1..256). No other fields.'}},
     'search_evidence': {
         'description': 'Search canonical evidence within the exact task retrieval scope. Results retain provenance and are not scientific approval.',
         'arguments': {'query': '2 to 1000 characters; no model-selected project or access scope'}},
