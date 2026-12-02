@@ -258,6 +258,38 @@ This implementation remains local and has not been live commissioned. The curren
 candidate and its unactivated campaign remain unchanged; future activation alone
 would not retroactively rebuild their frozen intelligence input.
 
+### Evidence Handoff Release
+
+Release `4bc56e6` passed 313 backend tests (including campaign regressions) and
+50 worker tests, then was pushed to GitHub main and deployed. Receipts additionally
+bind the original context digest and reject cross-context reuse. VM2 API health
+is healthy, and API/discovery director use the same image:
+`sha256:fa6a6efa7b4e72ce5b8724202a526ef2090fecf3560237c0bc125e83381df59f`.
+The VM1 intelligence worker was restarted after checking for running/leased tasks;
+none were present. The broad campaign director remains stopped.
+
+Founder-approved mandate `095f4228-70e6-4454-811f-435d05c84f9c`, digest
+`9c37197b54d8b5afc695f55499ff4751a23507e650ac1a310f62b0efa021a90d`,
+was activated through its exact-digest approval API. Seed `2f0aa8ec-f36e-4d76-9c94-6b60a8014fb9`
+is queued before approval. It binds the retained reviewed rejection rather than
+rewriting the unactivated successor's completed intelligence context. This is an
+additional proposed cycle, not unspent old authority. No new live inference or
+scientific acceptance is established by deployment. All historic charges and
+interventions remain counted; successor activation remains separate.
+
+Live commissioning observed intelligence task
+`594e368c-92c8-4fd3-aff4-eaced533f3ef` proposing four finding-bound queries.
+Hypothesis task `1b334313-6993-46cf-976e-7e2b14c4414b` received the controller's
+supplemental receipt; representation `4bd351f8-50c9-47f8-9fd4-16c0bb130b93`
+then completed without manual stage transitions. This proves the live handoff,
+not evidence relevance: retrieved passages were weak/tangential, and an index
+and reference passage escaped the existing navigation filter. The author correctly
+retained the missing domain justification for the numerical objectives rather
+than claiming that retrieval resolved it. No engineering or backtest is proved.
+Further work must improve query specificity and passage relevance, and distinguish
+normative design objectives from claims requiring empirical/literature support.
+Do not spend another review simply to reassert the author's acknowledged omission.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
