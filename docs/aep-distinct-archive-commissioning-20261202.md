@@ -649,6 +649,28 @@ regression cases cover inherited/non-inherited and tampered envelopes; all 181
 method-task tests passed. Read-only replay verifies the genuine completed packet
 with the repair. Fresh independent review remains pending deployment of this fix.
 
+Repair `9d9651d` was pushed to main and deployed. The healthy API image is
+`sha256:c3eea4e8cbd97ec614a04dc378e18a7f784d6514a89cfed36c60879fcc58de2d`.
+The fourth scoped reconcile successfully routed fresh reviews to
+`e5e52244-492a-46e3-bfc4-cc7168963c69` (specification) and
+`9cf644f4-a655-4457-89c2-e9fcba5e41a6` (causality/leakage).
+Both rejected: remaining exact replay definitions, an interval labeled Holm-closure
+but using a per-variant Bonferroni predicate, and incomplete decision records for
+operative choices. They acknowledge repairs to earlier matching, support,
+stochastic bounds and smoke separation; none of this constitutes acceptance.
+The fifth scoped reconcile closed the campaign without a candidate after its
+author/tool allowance was exhausted. Historical outcomes remain immutable.
+
+Fresh method-only mandate `e7034bcf-30f8-45db-a3b9-b6122ed318a0`, key
+`ALPHA004-AEP-DESIGN-CHOICE-REVIEWED-20261202`, is awaiting founder approval of
+digest `1fb63474279dc2f34a5fd4107f4626ef351c02d59e2fb798f8761bb0eea9d183`.
+The prospective contract was checked against both worker/API schemas and dependency
+closure; both complete review receipts validate against the exact packet. The
+request permits three additional author calls, six tools, two corrections and
+1,500,000 work units, retaining the original 18:09 UTC method deadline. No new
+campaign is activated, no scientific correction supplied in chat, and no allowance
+is silently replenished. Engineering and execution remain unauthorized.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
