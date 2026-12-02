@@ -233,11 +233,31 @@ The founder approved assessment-only mandate
 `f016568093180e23995da0e30fba209ebc22f2e2c14fc5260f335aa3294a96fa`.
 Campaign `fcfb228a-afa3-4d98-b436-27ada1724fd0`, digest
 `ed8f9cf155153bcf3ddb72724324feb84765899e5072d5bfd5db23a03c19b19c`,
-is registered awaiting separate activation, with an assessment deadline of
+was activated after exact founder approval, with an assessment deadline of
 December 2 at 12:42 UTC. It allows one independent read-only assessment call,
 not new drafting, authoring, corrections, diagnostics or execution.
 
-Remaining work: exact campaign activation and observed independent assessment. This increment
+The automatic reviewer task `450e59fe-e3af-4cb5-95cd-84b8d641b318` failed before
+producing an assessment: the provider rejected its nested output schema because
+defaulted `schema_version` was not included in `required`. Repair `20e855a`
+requires explicit properties recursively for all independent-review output
+schemas; 44 worker tests passed with 12 conditional skips, and the reviewer was
+restarted with the repair. This is a transport failure, not a scientific finding.
+The attempt stays charged; it was not automatically retried.
+
+The live director, on failure-handling repair `3533276`, recorded
+`needs_attention / repair_method_escalation_assessment`, retained the exact failed
+task and route, and did not stall indefinitely or invent an independent receipt.
+API and director image parity was verified at
+`sha256:ebfefa409ba7fe0f83f4e88dafb8d28138b0e5bb7b37fed54661669eece441d1`.
+
+Replacement assessment-only mandate `d7e5b454-5f20-4cbd-b999-7a3fae79aa96`,
+digest `663be485e6fef29abfce9a8d57d7a7aa018dbdc57dbf93d1ab3ef9d6ade2be8c`,
+is awaiting exact approval. It explicitly adds one assessment call without
+refunding the prior attempt or extending the December 2 18:37 UTC mandate expiry.
+Campaign activation remains separate.
+
+Remaining work: fresh retry authority and observed independent assessment. This increment
 records advisory evidence and does **not** automatically execute a recommended
 repair, certify the author's scientific claim, produce an accepted method,
 authorize engineering or start a backtest. Bounded repair continuation must use
