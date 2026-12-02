@@ -140,6 +140,33 @@ def assess_escalation(db, campaign, task):
     reviews = validated_alpha_strategy_reviews(db, route, subject_digest=digest(subject),
         producer_agent_id=identity['agent_id'], required_review_kinds=('method_escalation_assessment',))
     if reviews is None:
+        failed = db.scalars(select(Task).where(
+            Task.task_type == 'alpha_strategy_review',
+            Task.input_contract['route_id'].astext == str(route.id),
+            Task.input_contract['subject_digest'].astext == digest(subject),
+            Task.status.in_(['failed', 'cancelled', 'succeeded']),
+        )).all()
+        if failed or route.status == 'completed':
+            # A terminal task without a validated receipt is not a live wait and
+            # is not an independent opinion on the author's scientific claim.
+            detail = {'route_id': str(route.id), 'source_task_id': str(task.id),
+                'packet_digest': digest(packet), 'owner': 'independent_method_reviewer',
+                'terminal_tasks': [{'task_id': str(item.id), 'status': item.status,
+                    'failure_digest': digest(item.failure or {})} for item in sorted(failed, key=lambda item: str(item.id))],
+                'recovery_condition': 'Restore a valid retained review receipt or obtain fresh bounded retry authority.',
+                'scientific_approval': False, 'execution_authority': False}
+            campaign.status = 'needs_attention'
+            campaign.next_action = 'repair_method_escalation_assessment'
+            campaign.terminal_reason = {'category': 'method_escalation_assessment_failed', 'detail': detail}
+            prior = db.scalar(select(AlphaCampaignEvent).where(
+                AlphaCampaignEvent.campaign_id == campaign.id,
+                AlphaCampaignEvent.event_type == 'method_escalation_assessment_blocked',
+                AlphaCampaignEvent.payload['route_id'].astext == str(route.id)))
+            if prior is None:
+                _append_event(db, campaign, 'method_escalation_assessment_blocked', 'alpha-campaign-director', detail)
+            elif prior.payload != detail:
+                raise ValueError('Recorded assessment failure changed')
+            return {'pending': True}
         campaign.phase = 'independent_method_review'
         campaign.next_action = ('restore_method_escalation_routing' if route.status == 'blocked'
                                 else 'await_independent_method_escalation_assessment')

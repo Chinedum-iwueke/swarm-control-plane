@@ -129,6 +129,7 @@ def test_independent_route_is_opt_in_idempotent_and_advisory(monkeypatch):
     monkeypatch.setattr(alpha_campaign, '_append_event', lambda *args: events.append(args[-1]))
     db = MagicMock()
     db.scalar.return_value = None
+    db.scalars.return_value.all.return_value = []
     assert service.assess_escalation(db, campaign, task) == {'pending': True}
     assert campaign.next_action == 'await_independent_method_escalation_assessment'
     payload = create.call_args.args[1]
@@ -168,6 +169,39 @@ def test_expired_assessment_authority_cannot_create_route(monkeypatch):
             SimpleNamespace(input_contract={'candidate_id': str(uuid4())},
                 approval_policy={'campaign_digest': 'c'*64}))
     prepare.assert_not_called()
+
+
+@pytest.mark.parametrize('status', ['failed', 'cancelled', 'succeeded'])
+def test_terminal_review_without_valid_receipt_is_not_an_indefinite_wait(monkeypatch, status):
+    from app.services import method_escalation_assessment as service
+    from app.services import alpha_campaign, evaluator_routing
+    packet, _ = fixture()
+    campaign = SimpleNamespace(id=uuid4(), campaign_digest='c'*64, status='running',
+        specification={'method_escalation_policy': 'independent_once'})
+    task = SimpleNamespace(id=uuid4(), input_contract={'candidate_id': str(uuid4())})
+    producer = dict(agent_id=str(uuid4()), machine='vm1-developer', provider='codex',
+        model_family='fixture', runtime='fixture', context_group=str(uuid4()), package_digest='a'*64)
+    route = SimpleNamespace(id=uuid4(), status='assigned')
+    reviewer = SimpleNamespace(id=uuid4(), status=status, failure={'reason': 'synthetic transport failure'})
+    monkeypatch.setattr(service, 'require_assessment_authority', lambda *_: packet)
+    monkeypatch.setattr(evaluator_routing, 'task_producer_identity', lambda *_: producer)
+    monkeypatch.setattr(evaluator_routing, 'create_route', lambda *_: route)
+    monkeypatch.setattr(evaluator_routing, 'validated_alpha_strategy_reviews', lambda *_, **__: None)
+    monkeypatch.setattr(alpha_campaign, '_materialize_strategy_review_tasks', lambda *_: None)
+    events = []
+    monkeypatch.setattr(alpha_campaign, '_append_event', lambda *args: events.append((args[2], args[-1])))
+    db = MagicMock()
+    db.scalar.return_value = None
+    db.scalars.return_value.all.return_value = [reviewer]
+    assert service.assess_escalation(db, campaign, task) == {'pending': True}
+    assert campaign.status == 'needs_attention'
+    assert campaign.next_action == 'repair_method_escalation_assessment'
+    detail = campaign.terminal_reason['detail']
+    assert detail['source_task_id'] == str(task.id)
+    assert detail['terminal_tasks'][0]['failure_digest'] == digest(reviewer.failure)
+    assert detail['execution_authority'] is detail['scientific_approval'] is False
+    assert events[-1] == ('method_escalation_assessment_blocked', detail)
+    assert 'review' not in detail
 
 
 def test_assessment_review_parsers_match_and_reject_approval(monkeypatch):
