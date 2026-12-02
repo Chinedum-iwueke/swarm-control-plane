@@ -695,6 +695,23 @@ retained diagnostic, rejects an oversized document and checks reservation counts
 Validation: 86 worker tests and 181 backend method-task tests passed. Deployment
 and a successor using only the remaining allowance are pending at this entry.
 
+Repair `500bd94` was subsequently pushed and deployed to the VM1 method worker
+and healthy VM2 API image
+`sha256:6ffdf99a87f58f20f065c2b332beaba42b56490a6cbf9f16ea979e6ee2a57c97`.
+The third scoped reconcile closed the reviewed-correction campaign without a
+candidate; the blocked result is
+`21b0f3265ba5fc6c2570eeb68f9898737ed17d7f649b032e794c8f21efad84af`.
+No scientific proposal changes were made in that episode.
+
+Read-repair successor `6cf5bc83-0ab5-4f7a-8cc1-ba8fdcddf758`, key
+`AEP-DISTINCT-DESIGN-CHOICE-READ-REPAIR-20261202`, was registered after custody,
+worker/API contract and dependency checks. Exact digest
+`bdd9fb59d526a3e5b71ea000b0d6da1747225f3a1a9bb7a0322e93bd2e43db23`
+awaits activation approval. It retains the completed inspection evidence and uses
+only one remaining author call, three tools and 750,000 work units under the active
+mandate and original 18:09 UTC deadline. Historical reservations stay charged.
+No additional method call, engineering or execution was launched by preparation.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
