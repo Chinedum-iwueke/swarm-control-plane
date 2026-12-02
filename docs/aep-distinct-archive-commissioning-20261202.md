@@ -485,6 +485,29 @@ The broad campaign director was observed failed/inactive, not restarted; do not
 describe it as a healthy running orchestrator. Discovery director was restarted
 after API health verification using the rebuilt image.
 
+### Upstream Freeze Boundary Investigation
+
+`alpha_candidate_recovery.validate_method_revision` preserves or increases every
+prior `minimum_event_support` entry and partition minimum without distinguishing
+founder constraints from model-originated, independently unaccepted proposals.
+The worker's representation schema mirrors this rule by encoding prior counts
+as numeric minima. Consequently, the representation-generated effective-pair
+minimum becomes a lower bound on future ordinary corrections even though the
+method was rejected. This is not evidence that rejection itself established
+scientific validity. Separately, commissioning scope explicitly preserved the
+effect/precision assumptions; they cannot now be changed silently merely because
+the generic revision validator does not parse numeric thresholds in prose.
+
+A design-direction question is pending: prepare a separately approved successor
+allowing justified revision of model-proposed effect/precision assumptions while
+preserving the question, data, minimum support and independent review, or retain
+all numeric assumptions frozen. Preparing authority is not activating it. No
+candidate changes or repeated model calls were made during this investigation.
+The broader architectural follow-up is provenance-aware constraint freezing:
+distinguish authorized invariants, unaccepted design proposals and independently
+accepted method choices before applying monotonic recovery rules. This remains
+unimplemented and must not be advertised as automatic upstream prevention.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
