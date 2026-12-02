@@ -151,6 +151,8 @@ def require_current_method_authority(db, task):
 def materialize_method_task(db, campaign, source, parent, request):
     contract = MethodTaskContract.model_validate(request)
     raw = contract.model_dump(mode='json')
+    from app.services.method_initial_investigation import require_registered_initial_reviews
+    require_registered_initial_reviews(db, raw)
     # Serialize duplicate delivery through the existing campaign ownership lock.
     db.execute(select(AlphaCampaign.id).where(AlphaCampaign.id == campaign.id).with_for_update())
     mandate = db.get(AlphaResearchMandate, contract.mandate_id)

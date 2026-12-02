@@ -88,7 +88,8 @@ def contract(source):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('bind_clock', [False, True])
 @pytest.mark.parametrize('coverage_shortfall', [False, True])
-async def test_requirements_episode_repairs_without_calibration_and_reuses_checkpoint(tmp_path, monkeypatch, bind_clock, coverage_shortfall):
+@pytest.mark.parametrize('initial_investigation', [False, True])
+async def test_requirements_episode_repairs_without_calibration_and_reuses_checkpoint(tmp_path, monkeypatch, bind_clock, coverage_shortfall, initial_investigation):
     from copy import deepcopy
     from test_engineering_episode_executor import step
     from swarm_worker.requirements_repair import TEXT_FIELDS, SCHEMA
@@ -120,6 +121,18 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
     finding = dict(schema_version='method-review-correction-v1', proposal_digest=digest(proposal),
         reviews=[{'method_verdict': {'findings': [dict(criterion='uncertainty',
             violation='Specify the frozen procedure completely.', verification='Check procedure and evidence.')]} }])
+    if initial_investigation:
+        subject = dict(candidate_id=raw['candidate_id'], source_commit=raw['base_ref'],
+                       review_scope='scientific_requirements')
+        review = dict(subject_digest=digest(subject), verdict='reject',
+                      blockers=['Specify the frozen procedure completely.'])
+        raw['evidence_catalog'].update({digest(v): v for v in (subject, review)})
+        finding = dict(schema_version='method-initial-investigation-v1',
+            candidate_id=raw['candidate_id'], candidate_digest=raw['candidate_digest'],
+            source_commit=raw['base_ref'], proposal_digest=digest(proposal),
+            scientific_approval=False, execution_authority=False,
+            findings=[dict(review_digest=digest(review), subject_digest=digest(subject),
+                blocker_index=0, requirement_ref='design', verification='Check procedure and evidence.')])
     raw['findings_digest'] = digest(finding)
     raw['evidence_catalog'][digest(finding)] = finding
     task.input_contract = raw

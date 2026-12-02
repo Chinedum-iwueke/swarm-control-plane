@@ -348,6 +348,9 @@ def validate_real_data_bindings(
 
 
 def register_campaign(db: Session, payload: AlphaCampaignCreate) -> AlphaCampaign:
+    from app.services.method_initial_investigation import require_registered_initial_reviews
+    for request in (payload.method_design_requests or {}).values():
+        require_registered_initial_reviews(db, request.model_dump(mode='json'))
     portfolio = db.get(DiscoveryPortfolio, payload.discovery_portfolio_id)
     if (
         portfolio is None

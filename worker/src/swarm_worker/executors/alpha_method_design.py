@@ -90,7 +90,11 @@ class AlphaMethodDesignExecutor:
             await check_lease('native_diagnosis')
             evidence_catalog = episode.diagnostic_catalog(contract.evidence_catalog)
             retained = contract.evidence_catalog.get(contract.findings_digest, {})
-            review_findings = None
+            from swarm_worker.method_initial_investigation import initial_findings
+            review_findings = initial_findings(contract_document, digest, proposal) or None
+            if review_findings and contract.diagnostic != 'requirements_feasibility_v1':
+                return dict(disposition='repair', work_units=1,
+                            findings=review_findings, evidence=contract.evidence_catalog)
             if (retained.get('schema_version') == 'method-amendment-consistency-v1'
                     and retained.get('proposal_digest') == digest(proposal)):
                 amendment_digest = contract.dependencies.get('prospective_budget_amendment')

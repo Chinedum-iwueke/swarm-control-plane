@@ -304,6 +304,174 @@ discovery/method-evidence tests and remains local, not deployed. It addresses
 navigation noise only; the surviving prose is not thereby relevant or sufficient
 scientific justification, and no new paid correction was launched.
 
+Navigation repair `ef797b4` subsequently passed the broader 314-test backend
+suite, was pushed to main, and deployed. API is healthy and the discovery director
+is running the matching image
+`sha256:ba2ef9870591daa750f37ca8b9fca0a8f0295304f2c6fcd79fee4d54c14ea191`.
+The broad campaign director remains stopped. Existing candidate records and
+retrieval receipts were not rewritten.
+
+Investigation of the next recovery route: `build_assessment_packet` requires a
+verified terminal method-session escalation, so the discovery representation
+cannot be relabeled as such. The existing `requirements_feasibility_v1` method
+session does support bounded `search_evidence`, retrieval scopes, parent context,
+and corrections to estimator/uncertainty/support-rationale fields while freezing
+the experiment. Preparing that exact source-bound session from retained native
+planning inputs is preferable to another full discovery retry. It is not yet
+prepared or authorized at that investigation point; no assessment/author call had
+been made under that route.
+
+### Bounded Method-Session Registration
+
+The founder subsequently approved mandate
+`3b6e76c3-c3eb-4a91-93ac-74da3d05a5c2`, exact digest
+`ebe67b59dfcb1c1978f87415e1d1fac4240fb95033e9317081139722e42a1a2c`.
+The approval endpoint confirmed it active, expiring December 2 at 21:15:28 UTC.
+Campaign `682631b0-5304-4de8-8b40-f3b0fdb604e0`, exact digest
+`bfede0887a23c3383e1709d6b2aea264a35a2bc398373aaef6e70a909479b097`,
+is registered but awaiting separate founder activation. Its method deadline is
+December 2 at 16:23:31 UTC; registration does not authorize execution.
+
+The retained proposal digest is
+`ca02ef4e2f5bf8455a926fee137dcb639f210fc80c8de1281c6df2821230552f`;
+the evidence catalog digest is
+`fcf5607702e31e7ff74f78b8e8735971aa4d5f0902c460dba5660c7d84d9d605`.
+API and worker contract validation, dependency closure and planning-payload
+validation passed. This is transport/contract evidence, not scientific acceptance.
+The session preserves the question, frozen experiment, support minima and prior
+charges, with the retained coverage-selected window for static planning only.
+Limits are four model calls, six investigative/static tools, two corrections and
+1,500,000 work units, followed by fresh independent reviews. It permits no
+discovery, engineering, calibration, market-data backtests, orders or promotion.
+Preparing this packet is an operator handoff, not proof of autonomous recovery.
+
+### Activated Session and Assumption Provenance
+
+Founder activation was recorded at 15:33:42 UTC on December 2 for the exact
+campaign digest above, before its 16:23:31 UTC deadline. Two operator-scoped
+reconciliations advanced materialization and review; the broad director remains
+stopped. Count these interventions rather than claiming unattended orchestration.
+Draft `80a94ca4-d8a7-4221-a2e6-ab64ef5bfe7f` succeeded. Method task
+`e5729542-1aec-4218-98ed-6333b1026792` reported ready for independent review
+after one static diagnostic, zero model calls and zero repairs. Its proposal
+digest remained unchanged. This does not demonstrate an investigative session:
+retained scientific rejection evidence did not itself trigger reasoning when
+the native diagnostic passed. Fresh reviews were materialized as
+`cd19d189-62e5-419a-ae3c-dae58b335a47` and
+`b923b653-e212-4d38-9f16-419914be8e67`; review-driven recovery remains to be observed.
+
+Tracing the original and first correction I/H/R outputs identifies representation
+task `1a506639-cc1c-436c-90f6-8f2b760bda8f` (`A4-17845e15-001-R`) as the
+first of those outputs introducing the 0.40 meaningful-effect assumption,
+80-effective-pair gates, sensitivity-information halving and 0.70 interval-width
+ceiling. Its preceding hypothesis task `8e40f635-99a3-486c-a017-c8084d1a4437`
+did not contain those assumptions. The representation input contained neither
+the 0.40 value nor an effective-pair gate; a substring match for 0.70 was an
+unrelated surveillance empirical p-value of 0.701, not a width instruction.
+The representation output explicitly called these prospective design assumptions,
+not empirical findings. They were model-proposed method choices, not independently
+justified scientific facts or founder-originated numeric requirements. Subsequent
+approvals preserved them; their provenance does not authorize weakening them now.
+No scientific proposal was manually edited during this trace.
+
+### Observed Investigative Recovery Outcome
+
+Both fresh reviews rejected the unchanged method. The third operator-scoped
+reconciliation invoked the existing controller, which created correction task
+`05f6f8ba-8e1b-448d-b7e5-f007f36c5cb0` without a new mandate or manual method
+edits. The worker completed its episode with result digest
+`bd0caf15c8189a27f436495f0219e4cb93d2383a518359d409881a3e78d04a31`.
+It used three model calls, three tool calls (one diagnostic and two evidence
+searches), and zero corrections. Reported model time was approximately 71.7
+seconds; token usage was absent for all three calls, so cost is unknown rather
+than zero.
+
+The agent first searched for economically meaningful downside-risk effect
+thresholds, then reformulated toward methodological justification of smallest
+effects of interest and confidence-interval precision. It recognized that the
+retrieved passages did not justify the frozen numbers and escalated rather than
+fabricating support. The retained escalation identifies the statistical-design
+and evidence-admission owners and requires a pre-outcome justified design receipt
+or explicit scientific-amendment authority. It acknowledges that the mechanical
+definition, bootstrap-termination and smoke-separation defects are repairable,
+but does not claim to have repaired them.
+
+The disposition is recorded as `await_data`; its rationale concerns missing
+methodological evidence, NOT missing market-data coverage. Whether that typed
+classification is appropriate remains unverified. Preserve the original record;
+do not present it as waiting solely for a lake refresh or as independently
+certified deferral accuracy. No independent assessment of this final escalation
+was authorized or performed. The fourth scoped reconciliation closed the campaign
+as `completed_no_candidate` / `selected_research_queue_exhausted`.
+
+This establishes bounded investigative tool selection and non-fabrication on this
+case, not autonomous repair success, scientific acceptance, engineering or BT-009.
+The next general upstream issue is provenance-aware promotion of model-proposed
+numeric choices into frozen requirements: proposed normative objectives,
+conditional calculations and empirical assumptions need distinct justification
+obligations before freezing. The current immutable question cannot be loosened
+by relabeling its origin. Also retain the initial static-pass/duplicate-review
+behavior as an efficiency regression case: archived rejection evidence should
+not be mistaken for resolved findings merely because arithmetic passes.
+
+### Recovery Handoff Root Cause and Next Boundary
+
+Inspection of `worker/src/swarm_worker/executors/alpha_method_design.py::diagnose`
+shows that actionable retained findings use `method-review-correction-v1` and
+must match the current proposal digest. The initial commissioning packet instead
+used `method-session-retained-review-findings-v1`, which the adapter retains as
+evidence but does not convert into active correction findings. Hence native
+readiness led to another review pass; it did not establish that old findings were
+resolved. After fresh method reviews, the controller's existing correction
+constructor supplied the supported proposal-bound record and reasoning ran.
+
+Six focused worker tests passed on December 2:
+`test_requirements_episode_repairs_without_calibration_and_reuses_checkpoint`
+and `test_review_successor_repairs_once_then_requires_fresh_review` (including
+parameterized cases). They verify the supported route, not automatic conversion
+of arbitrary historical evidence or scientific correctness of a repair.
+
+The next handoff increment should validate an explicit initial-investigation
+binding: exact original reviewed subject and receipts, exact current proposal,
+retained finding text and permitted correction scope. Scientific-requirements
+reviews must retain their original kind; do not relabel them as method verdicts
+or silently reinterpret unrelated history. The new binding should trigger bounded
+investigation even if structural diagnostics pass, and still require fresh
+independent method review. It needs negative tests for stale proposal bindings,
+missing receipts, unrelated subjects and duplicate delivery. This is a proposed
+general repair, not shipped behavior and not permission to restart the closed
+campaign or change frozen requirements.
+
+Local implementation now adds the explicit `method-initial-investigation-v1`
+binding in mirrored API/worker contracts. It references content-addressed original
+scientific-requirements review and subject documents, exact blocker indexes and
+declared verification obligations; it binds candidate, source and initial proposal.
+The adapter merges those findings into a repair disposition after passing native
+feasibility, rather than treating structural readiness as resolution. Once the
+proposal changes, that initial rejection no longer acts as a verdict on the new
+proposal; native checks and fresh independent review remain mandatory. Historical
+evidence formats retain their previous interpretation and immutable serialization.
+
+Validation: 95 worker tests (binding rejection cases, adapter correction/checkpoint
+behavior and episode controller), 18 backend recovery tests, and clean diff
+whitespace checks. Tests exercise both mirrored binding validators. This is local,
+not deployed or live commissioned. Future registration must obtain original
+review/subject documents from verified canonical receipts; digest consistency
+alone is not proof of reviewer authenticity. No existing campaign binding was
+rewritten and no additional model call was commissioned by this code change.
+
+Canonical receipt custody is now checked locally at campaign registration and
+method-task materialization, not merely delegated to an operator. Each referenced
+review must match a completed evaluator assignment, its routed subject digest,
+and the exact review content, assignment and actor in an `evaluation_completed`
+event. Missing, forged, cross-subject or actor-mismatched receipts fail closed.
+Legacy contracts incur no new lookup. Backend custody/recovery/task tests passed
+201 cases. A read-only API replay bound seven blockers from the two genuine
+scientific-requirements reviews into the new contract shape and passed local
+schema validation; it did not register or activate a successor, and did not test
+the database custody query against production. New registration/activation still
+requires explicit authority. These changes remain local pending release checks.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

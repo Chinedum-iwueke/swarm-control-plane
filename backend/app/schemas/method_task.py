@@ -84,6 +84,8 @@ class MethodTaskContract(BaseModel):
             raise ValueError('proposal sections must be objects')
         if any(canonical_digest(v) != k for k, v in self.evidence_catalog.items()):
             raise ValueError('evidence catalog digest mismatch')
+        from app.contracts.method_initial_investigation import initial_findings
+        initial_findings(self.model_dump(mode='json'), canonical_digest)
         import re
         if any(not re.fullmatch('[a-f0-9]{64}', v) for v in self.dependencies.values()):
             raise ValueError('dependencies must be immutable digests')
