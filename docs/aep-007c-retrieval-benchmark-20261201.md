@@ -284,6 +284,37 @@ an explicitly authorized successor and preserve prior charges and findings.
 
 ### Retrieval acceptance checklist
 
+### Explicit reasoning comparison, December 2
+
+Optional task-bound reasoning effort shipped in `0b3fd09`. Omission preserves
+legacy serialization; an explicit value changes the approved contract digest.
+Tests: 57 worker and 175 backend passed. Campaign
+`fcac0fec-7ae5-40f3-abff-3f44b09ee8a9` was separately approved and activated with
+`high`; the Codex runtime banner confirmed that setting. This is not proof that
+earlier unset calls performed no reasoning, or a controlled causal benchmark.
+
+Task `2180cf36-b5b2-4d8c-8e6e-38bf4956393f` performed a scoped periodicity search,
+one correction and native diagnostics with two model calls and three tools.
+Verified result: `21052d4c3601945c56c4e145db740f9a934bdd18a0176cc444b55011cf77d86b`.
+The director automatically routed independent specification and causality
+reviews (`4b41f7a2-e771-4255-8bf7-87ae6a63acdb` and
+`12e5355f-c170-42fa-b7d6-fab6639a4f98`). Both rejected scientific justification;
+they differed on whether the revised packet preserved the frozen obligations.
+That disagreement requires evidence-level checking, not automatic dismissal of
+either review or automatic acceptance of every claim.
+
+Automatic post-review correction task `35e65949-db02-4126-8848-9f7711d48632`
+inherited `high` and only remaining budgets. It deferred after one model call
+and one diagnostic; verified result
+`f3e791ea03f5da33298ed16b3946331f1ca484ae44188878a76977967e2cd1c4`.
+The campaign closed `completed_no_candidate`. Total across these two method
+tasks: three author calls, four tools and one repair. Separate reviewer calls
+are additional, not included in those author counters. No engineering,
+calibration or backtest occurred. The observed autonomous segment is
+investigation -> correction -> native diagnostics -> independent reviews ->
+bounded post-review correction -> retained deferral, not scientific acceptance
+or end-to-end discovery-to-results certification.
+
 The separately approved assessed-investigation campaign
 `a9797d65-29c6-4a36-9589-32c35be807fd` activated on December 2. Its method task
 `11e81b83-4276-4b6f-870c-78a272b520c1` retained another author deferral after one

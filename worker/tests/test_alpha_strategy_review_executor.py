@@ -71,6 +71,22 @@ def test_review_cannot_approve_unresolved_findings():
                               rationale="The causal timing remains unverifiable.", blockers=["future join"])
 
 
+def test_method_review_focus_does_not_select_historical_proposals():
+    from copy import deepcopy
+    from swarm_worker.executors.alpha_strategy_review import method_review_focus
+    current = {'method': {'estimator': 'Retain frozen effect and precision thresholds.'}}
+    packet = {'proposal': current, 'evidence': {'old': {
+        'proposal': {'method': {'estimator': 'Remove effect and precision thresholds.'}}}}}
+    before = deepcopy(packet)
+    focus = method_review_focus(packet)
+    assert focus['current_proposal_digest'] == review_digest(current)
+    assert focus['current_method_field_digests']['estimator'] == review_digest(current['method']['estimator'])
+    assert focus['packet_digest'] == review_digest(packet)
+    assert 'not automatic precedence' in focus['boundary']
+    assert 'restoration alone cannot earn acceptance' in focus['boundary']
+    assert packet == before
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verdict", ["approve", "reject"])
 @pytest.mark.parametrize("scope", [None, "scientific_requirements", "method_design", "large_method"])
@@ -85,7 +101,9 @@ async def test_read_only_reviewer_retains_real_verdict_without_execution_authori
         scope = "method_design"
     if scope == "method_design":
         evidence = {"kind": "synthetic evidence"}
-        packet = {"requirements": {"target": "Exact target"}, "evidence": {review_digest(evidence): evidence}}
+        packet = {"requirements": {"target": "Exact target"}, "evidence": {review_digest(evidence): evidence},
+                  "proposal": {"scientific_identity": {"target": "Exact target"},
+                               "support_minima": {}, "method": {"estimator": "Synthetic estimator"}}}
         if large:
             packet["native_plan"] = {"details": "unique plan evidence" * 6000}
         payload["qualification"]["artifact_bundle"] = {"method_review_packet": packet}
@@ -114,6 +132,9 @@ async def test_read_only_reviewer_retains_real_verdict_without_execution_authori
                 assert "evidence_coverage" in prompt
             if scope == "method_design":
                 assert "every requirement key checked exactly once" in prompt
+                assert review_digest(packet['proposal']) in prompt
+                assert 'current_method_field_digests' in prompt
+                assert 'Historical proposals and prior rejection receipts remain evidence' in prompt
                 assert "Inspect the pinned native implementation" not in prompt
                 schema = json.loads((workspace.artifacts / 'strategy-review-schema.json').read_text())
                 checks = schema['$defs']['MethodVerdict']['properties']['checks']

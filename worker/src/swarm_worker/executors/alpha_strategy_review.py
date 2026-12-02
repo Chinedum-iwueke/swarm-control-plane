@@ -44,6 +44,25 @@ def require_explicit_review_fields(schema):
             require_explicit_review_fields(child)
 
 
+def method_review_focus(packet):
+    proposal = packet.get('proposal')
+    if not isinstance(proposal, dict) or not isinstance(proposal.get('method'), dict):
+        raise ValueError('Method review requires an explicit current proposal and method')
+    return {
+        'current_proposal_path': 'qualification.artifact_bundle.method_review_packet.proposal',
+        'current_proposal_digest': review_digest(proposal),
+        'current_method_field_digests': {
+            key: review_digest(value) for key, value in proposal['method'].items()},
+        'packet_digest': review_digest(packet),
+        'boundary': 'Current proposal is the object being evaluated, not automatic precedence over '
+            'frozen requirements or bound dependencies. Historical proposals and prior rejection '
+            'receipts remain evidence, not substitutes for reading the current proposal. '
+            'Before claiming a current field omits or removes a requirement, inspect that field '
+            'at the current proposal path. Identify its exact current text and the conflicting '
+            'bound obligation in the finding. Distinguish restoration of a requirement from '
+            'scientific justification of that requirement; restoration alone cannot earn acceptance.'}
+
+
 class AlphaStrategyReviewExecutor:
     def __init__(self, *, codex_home: Path, codex_model: str,
                  heartbeat_interval_seconds: float, process_runner=None,
@@ -159,6 +178,8 @@ class AlphaStrategyReviewExecutor:
              "validity. Outer verdict MUST remain reject; this is not scientific acceptance.\n"
              if adjudication_scope else
              "Review the exact method_review_packet, NOT a finished strategy or observed result. "
+             + "Current-proposal identity and reading guide: " + json.dumps(method_review_focus(
+                 contract.qualification['artifact_bundle']['method_review_packet'])) + "\n" +
              "Return method_verdict with the packet digest and every requirement key checked exactly once. "
              "method_verdict.checks contains only exact keys, without explanations or suffixes; "
              "put explanations in rationale or findings. "
