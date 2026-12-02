@@ -73,6 +73,97 @@ existing immutable mandate is not silently modified. A replacement mandate must
 explicitly select the new policy. No language-model interpretation of objective
 prose is used as an authorization mechanism.
 
+Repair `25a98dd` passed 295 discovery/campaign tests and was deployed. API health
+was healthy; API and restarted discovery director use image
+`sha256:17af6b2eaed0c548922810ee59489b50739bb46b4ed6912982eed579d035989f`.
+The campaign director remains stopped.
+
+## Reviewed Correction
+
+Both retained reviews reject statistical-design/matching/inference completeness;
+their task success is not scientific acceptance. The schema-v3 reviewed-successor
+path can increase partition minima while prohibiting reduced support or a changed
+question. It is used here instead of manually editing the candidate.
+
+Founder-approved mandate `17845e15-0bbb-4154-b0e1-33f3807b1d73`, digest
+`1b6e935eb9a83ef6166d6f33396deb8acde43e9e4bad237252d840870960a022`,
+explicitly sets `campaign_activation_policy=explicit_founder` and retains the
+21:15 UTC expiry. Recovery seed `ac9f2281-b491-42e6-8093-eaa200799065` binds
+candidate `d0705d7c-5784-40a1-8c67-644b463ea161` and rejection publication 71298.
+It was prepared before approval; synthesis task
+`5e6eb0eb-4297-4422-9c59-9384e4c320bb` was subsequently observed queued.
+
+This adds one authority approval, one operator recovery seed and another
+discovery-director start to the ledger. It does not count as intervention-free
+recovery. No candidate scientific content was manually changed. Successor
+activation, engineering and execution remain separately gated.
+
+### Observed Correction Handoff
+
+Synthesis `5e6eb0eb-4297-4422-9c59-9384e4c320bb`, hypothesis generation
+`8e40f635-99a3-486c-a017-c8084d1a4437`, representation correction
+`1a506639-cc1c-436c-90f6-8f2b760bda8f` and admission
+`4c5df693-0087-4801-960a-3fa388340800` succeeded. The question was retained;
+the worker proposed longer partitions and explicit matching/inference rules.
+These are unaccepted scientific proposals, not empirical support or proof of power.
+
+Successor `1196f692-79eb-4b85-9a8e-3a00ebfe287a` was observed at
+`awaiting_activation` with `activated_at=null`: the deployed explicit-activation
+boundary held. The founder subsequently approved its exact digest
+`cd67644ea23a95eff13641dbeb08324b3c406a7da8ad8f42d547222c23debe29`.
+Activation was applied through the governed API, not a database write.
+
+The broad campaign director remains stopped. Two operator-scoped reconciliation
+calls advanced this approved campaign: drafting task
+`d25dd00b-86de-427f-a362-f3c01eaec33d` and native feasibility task
+`957feb08-0940-4d82-b758-3cc0e115c3c3` succeeded, followed by
+`await_independent_scientific_requirements_review`. Count these two calls as
+operator orchestration interventions and the activation as another authority
+approval. No scientific artifact was manually edited. Engineering and market-data
+execution remain unauthorized; reviewer acceptance and BT-009 are not established.
+
+Both fresh reviews subsequently rejected the proposal:
+
+- Strategy specification task `97f10f07-514f-4def-864b-9bd21086e84a`, receipt
+  `a0a0a9da392eb2bfaa639d2021c827d2308ebe55146d0e1b5991056f5c616ccc`.
+- Causality task `a0c9a56f-32b8-4fb9-9775-b80afbb00e5d`, receipt
+  `28bacd82b8e07aba3bb87822cab1ad13a8c1c3275922d20974e02c9ad05a432f`.
+
+Both recognize consistent successor coverage accounting (24,815 hourly bars),
+but reject unsupported effect/precision/dependence assumptions and the undefined
+effective-pair support algorithm. Specification review also identifies unbounded
+sampling of empty bootstrap intervals; causality review asks for explicit
+construction-only smoke applicability. Unobserved post-construction checks are
+not themselves pre-authoring failures and must not be conflated with these defects.
+
+A third scoped reconciliation call published the terminal campaign state:
+`completed_no_candidate`, `selected_research_queue_exhausted`. No engineering or
+backtest occurred. The one-cycle mandate does not authorize another correction
+cycle. The reusable recovery gap illustrated here is that a correction can add
+new undefined validity gates or unsupported numerical assumptions; fresh review
+caught these, but deterministic completeness and author investigation have not
+yet prevented them. Preserve this case rather than retrying unchanged evidence.
+
+### Shared Authoring Guidance Follow-up
+
+The local discovery-worker correction instructions now require explicit input,
+algorithm, units, rationale, ownership and evidence stage for every new or retained
+validity gate; finite bounds and failure behavior for nested stochastic/iterative
+procedures; and separate scientific justification from conditional power arithmetic.
+Synthesis must identify actual support and missing evidence. Smoke applicability
+and future execution receipts are explicitly distinguished from pre-authoring
+requirements. No candidate-specific numerical answer or receipt was supplied.
+
+Validation: `worker/.venv/bin/python -m pytest
+worker/tests/test_alpha_discovery_contract.py -q` passed 49 tests. Existing
+parameterized checks cover multiple stages, recovery kinds and asset selections,
+preserve complete recovery context and enforce unchanged schema-bound minima.
+These tests prove prompt delivery and contract preservation, not scientific
+adequacy, deterministic validation of free-text mathematics or autonomous repair.
+This follow-up is local and not deployed; another model call requires fresh
+bounded authority. The remaining proof is an independently accepted correction
+followed by separately authorized engineering and execution, not this prompt test.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

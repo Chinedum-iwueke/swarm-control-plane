@@ -1037,6 +1037,9 @@ def _correction_stage_instructions(stage: str) -> str:
         return native + (
             "For scientific_method_correction, synthesize the retained rejection and evidence "
             "in research_brief. Identify conflicting assumptions and unresolved checks. "
+            "Separate scientific justification from arithmetic: identify which available evidence "
+            "supports each proposed effect, precision or dependence assumption, and explicitly "
+            "identify missing support rather than inventing citations or numerical replacements. "
             "You do not emit corrected method documents or approve their adequacy; "
             "the representation stage owns those typed documents."
         )
@@ -1066,6 +1069,27 @@ Specify the estimand, training-fitted parameters, causally updated feature state
 held-out parameters, rival equations, bootstrap statistic and reproducible multiplicity rule.
 Give an outcome-independent precision or power rationale with assumptions and sensitivity;
 nominal tail mass is capacity only, not observed support or proof of adequate precision.
+Changing an unsupported number to another plausible number is not a correction. Distinguish
+the domain-relevant effect or precision objective, its scientific justification, the assumed
+data-generating/dependence model, and the calculation conditional on those assumptions.
+Use actual supplied evidence or a transparent outcome-independent derivation; never fabricate
+a reference, receipt, observed variance or effective sample size. If available evidence cannot
+justify a requirement, retain that limitation for independent review rather than claiming resolution.
+For every retained or newly proposed validity gate, specify its input observations, exact
+formula or algorithm, units, threshold rationale, missing/degenerate-input behavior, owner,
+verification stage and future receipt contents. A label such as effective sample size or
+effective blocks is not an algorithm. Follow definition dependencies through to computable
+inputs; do not define a support gate in terms of an undefined support or precision estimate.
+For iterative fitting, rejection sampling, resampling and interval inversion, specify finite
+iteration/draw/expansion caps, deterministic failure outcomes and worst-case work accounting,
+including nested loops, empty selections and nonconvergence. A random seed alone does not
+bound runtime. Do not silently change the statistical law to ensure termination.
+Explicitly separate construction-only smoke checks from scientific validation/test gates:
+smoke cannot satisfy, revise or preview scientific support, power, precision or acceptance.
+Classify each review obligation by when its evidence can exist. A future execution receipt
+is not a pre-authoring omission if its producing algorithm, owner and fail-closed contract
+are complete. Preserve such observations as pending; do not manufacture them or discard
+the review. Explain evidence-supported disputes alongside genuine corrections.
 Keep original feature definitions consistent across transformations, controls and falsification.
 Preserve every prior support minimum, warmup, split gap, duration, research clock and horizon;
 do not expand the variant budget. If obligations cannot coexist, report that explicitly.

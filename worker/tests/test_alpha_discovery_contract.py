@@ -80,9 +80,19 @@ def test_correction_stage_owns_only_its_output_and_retains_recovery_context(stag
             no_structured_constants(schema)
         assert "post-construction gates" in instructions
         assert "never fabricate" in instructions
+        assert "Changing an unsupported number" in instructions
+        assert "every retained or newly proposed validity gate" in instructions
+        assert "Follow definition dependencies" in instructions
+        assert "iteration/draw/expansion caps" in instructions
+        assert "including nested loops, empty selections and nonconvergence" in instructions
+        assert "Do not silently change the statistical law" in instructions
+        assert "construction-only smoke checks" in instructions
+        assert "future execution receipt" in instructions
     else:
         assert list(schema["properties"]) == ["research_brief"]
         assert "do not emit corrected method documents" in instructions
+        assert "Separate scientific justification from arithmetic" in instructions
+        assert "explicitly identify missing support" in instructions
 
 
 def test_hypothesis_empty_output_requires_explanation_not_synthetic_candidate():
