@@ -286,6 +286,24 @@ an explicitly authorized successor and preserve prior charges and findings.
 
 ### Explicit reasoning comparison, December 2
 
+Follow-up assessment campaign `5081d17d-8753-4568-a1e6-31fd5a851407`
+was separately approved. Assessment task `ba58df99-4e67-40d6-8ab6-86ee86a003c1`
+published review `f7189a1fd29868b4e6200b6a952d6bfd97f9fc5d3e073a3c3c5db3e33a72fa47`
+with `confirm_deferral`. Its description of the current proposal as HAC/sign-only
+is contradicted by the retained current proposal
+`2c8149662f1c7d32c273b87762b9439324ae27cdded4ab9bff2e15a55fac9862`,
+which retains the bootstrap and 0.20 thresholds. Recovery preserved this proposal;
+the erroneous interpretation is not evidence of a proposal rollback. Scientific
+justification remains separately contested. Neither this observation nor the
+assessment grants scientific acceptance or execution authority.
+
+The earlier current-proposal guide covered method review, not escalation
+assessment. The follow-up repair applies it to assessment as well and places the
+exact current proposal beside its digest in the prompt. Full historical evidence
+remains available. Regression tests check prompt content and authority boundaries;
+they do not establish that a future model will interpret evidence correctly.
+The assessment allowance is consumed; no automatic paid retry is authorized.
+
 Optional task-bound reasoning effort shipped in `0b3fd09`. Omission preserves
 legacy serialization; an explicit value changes the approved contract digest.
 Tests: 57 worker and 175 backend passed. Campaign

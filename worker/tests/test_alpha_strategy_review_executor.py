@@ -82,6 +82,7 @@ def test_method_review_focus_does_not_select_historical_proposals():
     assert focus['current_proposal_digest'] == review_digest(current)
     assert focus['current_method_field_digests']['estimator'] == review_digest(current['method']['estimator'])
     assert focus['packet_digest'] == review_digest(packet)
+    assert focus['current_proposal'] == current
     assert 'not automatic precedence' in focus['boundary']
     assert 'restoration alone cannot earn acceptance' in focus['boundary']
     assert packet == before

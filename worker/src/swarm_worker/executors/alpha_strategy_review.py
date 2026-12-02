@@ -44,12 +44,15 @@ def require_explicit_review_fields(schema):
             require_explicit_review_fields(child)
 
 
-def method_review_focus(packet):
+def method_review_focus(packet, *, packet_name='method_review_packet'):
+    if packet_name not in {'method_review_packet', 'method_escalation_packet'}:
+        raise ValueError('Unknown method review packet location')
     proposal = packet.get('proposal')
     if not isinstance(proposal, dict) or not isinstance(proposal.get('method'), dict):
         raise ValueError('Method review requires an explicit current proposal and method')
     return {
-        'current_proposal_path': 'qualification.artifact_bundle.method_review_packet.proposal',
+        'current_proposal_path': f'qualification.artifact_bundle.{packet_name}.proposal',
+        'current_proposal': proposal,
         'current_proposal_digest': review_digest(proposal),
         'current_method_field_digests': {
             key: review_digest(value) for key, value in proposal['method'].items()},
@@ -157,6 +160,9 @@ class AlphaStrategyReviewExecutor:
         schema.write_text(json.dumps(document), encoding="utf-8")
         prompt.write_text(
             ("Assess the author's exact terminal escalation against method_escalation_packet. "
+             + "Current-proposal identity and reading guide: " + json.dumps(method_review_focus(
+                 contract.qualification['artifact_bundle']['method_escalation_packet'],
+                 packet_name='method_escalation_packet')) + "\n" +
              "An author claim is not an independently established finding. Check authority_boundary, "
              "remaining_capacity, scientific_support and permitted_alternatives, citing retained evidence "
              "for each. Distinguish a genuine data or scientific blocker from a missing justification, "

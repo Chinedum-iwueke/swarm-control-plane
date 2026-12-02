@@ -17,7 +17,9 @@ def assessment_contract(*, large=False):
         evidence['retained_text'] = 'x'*110000
     packet = dict(schema_version='method-escalation-assessment-packet-v1',
         task_id='fixture', result_digest='a'*64, source_commit=raw['base_ref'],
-        proposal={'frozen_requirement': 40}, escalation={'action': 'escalate'},
+        proposal={'scientific_identity': {}, 'support_minima': {'frozen_requirement': 40},
+                  'method': {'estimator': 'Current bootstrap estimator, not historical HAC.'}},
+        escalation={'action': 'escalate'},
         requirements={'target': 'Frozen target'}, dependencies={'source': digest(evidence)},
         findings=[], policy={'max_model_calls': 4}, accounting={'model_calls': 1},
         evidence={digest(evidence): evidence}, scientific_approval=False, execution_authority=False)
@@ -65,6 +67,10 @@ async def test_assessor_is_read_only_and_never_accepts_science(tmp_path, monkeyp
             prompt = kwargs['stdin'].read().decode()
             assert 'An author claim is not an independently established finding' in prompt
             assert 'Do not weaken frozen requirements' in prompt
+            assert 'qualification.artifact_bundle.method_escalation_packet.proposal' in prompt
+            assert 'Current bootstrap estimator, not historical HAC.' in prompt
+            assert digest(packet['proposal']) in prompt
+            assert 'restoration alone cannot earn acceptance' in prompt
             assert 'Inspect the pinned native implementation' not in prompt
             schema = json.loads((workspace.artifacts/'strategy-review-schema.json').read_text())
             def assert_strict(node):
