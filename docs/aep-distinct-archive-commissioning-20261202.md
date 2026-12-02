@@ -160,9 +160,41 @@ parameterized checks cover multiple stages, recovery kinds and asset selections,
 preserve complete recovery context and enforce unchanged schema-bound minima.
 These tests prove prompt delivery and contract preservation, not scientific
 adequacy, deterministic validation of free-text mathematics or autonomous repair.
-This follow-up is local and not deployed; another model call requires fresh
-bounded authority. The remaining proof is an independently accepted correction
+This follow-up shipped as `365bbae` to GitHub main. Both affected VM1 services
+(`alpha004-intelligence` and `alpha004-representation`) restarted successfully
+at 13:43:56 UTC after an API check found no running or leased tasks. No API or
+Bulletproof source change was needed. The remaining proof is an independently accepted correction
 followed by separately authorized engineering and execution, not this prompt test.
+
+Founder-approved successor mandate `451445f6-0dc6-4010-9446-81df2020ffa9`, digest
+`a047d7daa42117f417679e25362fb6e5e221ac667c426df010a0b004b3019ca6`, retains
+the 21:15 UTC deadline and explicit founder activation policy. Recovery seed
+`45285392-a4b1-459d-ad9e-27ff03f63366` binds candidate
+`23173f31-2709-4cc8-8629-f7ba3e7b0864` and rejection event 71304, subject
+`84bca27c982f71bf2beb5bcf66892d0737f7344365f0f94f92973fcb89deb456`.
+It was queued before approval. The discovery director then allocated synthesis
+`e33bec87-f246-4082-a695-905c425738af`, observed running without a manual
+stage transition. Count another operator seed, authority approval and targeted
+worker rollout; do not reset the intervention ledger. The broad campaign director
+remains stopped. Engineering, calibration and market-data execution remain barred.
+
+The successor advanced automatically through hypothesis task
+`8ae4cdbb-1f5f-417f-85b3-380d6a439a13` and representation task
+`ce85fa18-e3f5-4f63-bd2e-6e999ee98f56`, both succeeded. The representation now
+defines a bin-count effective-support formula, bounded bootstrap draws and bounded
+interval expansion, with explicit construction-only smoke rules. These proposed
+algorithms have not been independently accepted; an explicit formula is not proof
+that it estimates inferential effective sample size correctly.
+
+Crucially, the author explicitly retains the lack of domain justification for
+the 0.40 effect, information assumptions and 0.70 width ceiling, and states that
+the design remains invalid without that justification. This is honest unresolved
+evidence, not repair success. Cycle `3ba41883-1c9e-4dd4-8b9f-68eb516f5367`
+prepared campaign `92488025-f006-4351-a71a-667660f41dd8` and stopped at
+`founder_campaign_activation`. It has not been activated. Another review merely
+to rediscover the acknowledged omission would not establish progress. Investigate
+the method-evidence acquisition/justification path before further review spend;
+do not treat disclosure as approval or lower the retained requirements.
 
 ## Intervention Ledger
 
