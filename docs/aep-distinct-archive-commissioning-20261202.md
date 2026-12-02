@@ -196,6 +196,68 @@ to rediscover the acknowledged omission would not establish progress. Investigat
 the method-evidence acquisition/justification path before further review spend;
 do not treat disclosure as approval or lower the retained requirements.
 
+### Method Evidence Retrieval Investigation
+
+Source inspection found that `_new_cycle` built `_bounded_context` before attaching
+the selected founder recovery seed. `_discovery_corpus` therefore searched generic
+discovery facets and could not use that seed's actual review findings. A local
+repair passes the retained recovery scope into grounding and adds at most four
+finding-bound hybrid searches, preserving query and rejection-subject provenance.
+Method searches do not require novel mechanism evidence: an existing methodological
+reference may still be applicable. Retrieval never establishes scientific acceptance.
+
+A read-only live probe of the four bounded queries against corpus digest
+`fbbc55eeb63513df80cf7c74c41bae5bd5637dc8ba1ac9c143dae4d843abdae7`
+returned `abstained=true` and no hits for every query. No author call or candidate
+mutation occurred. The routing repair alone is therefore insufficient evidence
+of usable method grounding. It remains local, pending investigation of query
+formulation and corpus coverage; the prepared campaign remains unactivated.
+
+Follow-up read-only probes returned hits for `effective sample size`, `statistical
+power sample size` and `block bootstrap`. Some hits are fragments or navigation,
+so these results do not establish adequate evidence or justify the candidate's
+numbers. Inspection of `retrieval.explicit_anchor_terms` and
+`retrieval.calibrated_rankings` shows why full findings are poor queries: all numeric
+tokens become mandatory anchors and confidence includes coverage across the entire
+query vocabulary. Do not weaken these shared retrieval checks to accommodate
+administrative review prose.
+
+Preferred next increment: add bounded finding-linked evidence requests to the
+existing intelligence output for reviewed corrections, execute those read-only
+queries at the intelligence-to-hypothesis handoff, and persist the request/result
+receipts with the downstream context. Keep the original intelligence task context
+immutable. Validate requested finding digests against the retained worklist,
+enforce query/count bounds, check a single corpus epoch, filter navigation, and
+ensure idempotent reuse after retry. An empty result must remain explicit; no new
+model call, scientific acceptance, source release or execution authority follows
+from requesting or retrieving evidence. The local raw-finding query prototype
+must be replaced or constrained before deployment; its passing routing tests do
+not justify shipping it as an effective correction-evidence solution.
+
+### Implemented Intelligence Query Handoff (Local)
+
+The raw-finding query prototype has now been replaced. For reviewed method
+corrections, the existing intelligence schema requests at most four concise
+queries, each bound to a retained finding digest. The API validates all bindings
+and bounds before searching, filters navigation, rejects mixed corpus epochs and
+records empty results explicitly. It strips any model-supplied retrieval receipt.
+Only the controller creates the digest-bound supplemental receipt.
+
+The supplement is stored in `cycle.research_brief`, leaving the original cycle
+context and intelligence task untouched. Hypothesis and representation tasks get
+the supplemented context; candidate citation validation recognizes those evidence
+identities. Reconciliation reuses the recorded receipt instead of searching again.
+No added inference call, scientific acceptance or execution authority is implied.
+
+Tests: 188 backend discovery/correction/method-evidence tests and 50 worker
+discovery-contract tests passed. The reconciliation test verifies single retrieval,
+single hypothesis-task creation, immutable original context and receipt reuse on
+the next pass. Additional tests cover unknown findings, oversized requests, query
+deduplication, empty/navigation-only evidence, tampering and corpus epoch changes.
+This implementation remains local and has not been live commissioned. The current
+candidate and its unactivated campaign remain unchanged; future activation alone
+would not retroactively rebuild their frozen intelligence input.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

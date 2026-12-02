@@ -69,6 +69,7 @@ from app.services.evidence import ORCHESTRATOR_ACCESS
 from app.services.graph import digest_document
 from app.services.quantitative_receipt import lake_inventory_summary
 from app.services.retrieval import hybrid_search
+from app.services.alpha_method_evidence import retrieve_method_evidence, method_evidence_context
 from app.services.tasks import build_task, persist_new_task
 
 CLAIM_BOUNDARY = (
@@ -1954,7 +1955,7 @@ def _candidate_reasons(
         reasons.append("not_explicitly_predictive")
     if len(words) < 10:
         reasons.append("vague_or_underspecified")
-    evidence = cycle.context.get("research_intelligence", {}).get("citations", [])
+    evidence = method_evidence_context(cycle.context, getattr(cycle, "research_brief", None)).get("research_intelligence", {}).get("citations", [])
     allowed_pairs = {(item["object_id"], item["content_digest"]) for item in evidence}
     citation_text = {
         (item["object_id"], item["content_digest"]): item.get("text", "")
@@ -2263,7 +2264,7 @@ def _normalize_candidate_input(
     changes: list[str] = []
     allowed_pairs = {
         (str(item["object_id"]), item["content_digest"])
-        for item in cycle.context.get("research_intelligence", {}).get("citations", [])
+        for item in method_evidence_context(cycle.context, getattr(cycle, "research_brief", None)).get("research_intelligence", {}).get("citations", [])
     }
     object_ids = normalized.get("evidence_object_ids")
     digests = normalized.get("evidence_digests")
@@ -3447,10 +3448,31 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         cycle.status = "needs_attention"
         cycle.next_action = "review_invalid_intelligence_output"
         return
+    brief = {k: v for k, v in brief.items() if k != "method_evidence_handoff"}
+    saved = (getattr(cycle, "research_brief", None) or {}).get("method_evidence_handoff")
+    if saved:
+        brief = {**brief, "method_evidence_handoff": saved}
+    elif brief.get("method_evidence_requests") and cycle.hypothesis_task_id is None:
+        try:
+            receipt = retrieve_method_evidence(cycle.context, brief,
+                lambda request: hybrid_search(db, request, ORCHESTRATOR_ACCESS), _navigation_excerpt)
+        except (ValueError, HTTPException) as exc:
+            cycle.status = "needs_attention"
+            cycle.next_action = "resolve_method_evidence_handoff"
+            _event(db, mandate, "method_evidence_handoff_deferred", {
+                "reason": str(exc), "scientific_approval": False,
+                "execution_authority": False}, cycle)
+            return
+        brief = {**brief, "method_evidence_handoff": receipt}
+        _event(db, mandate, "method_evidence_handoff_recorded", {
+            "receipt_digest": receipt["receipt_digest"],
+            "query_count": len(receipt["query_receipts"]),
+            "citation_count": len(receipt["citations"]),
+            "abstained": receipt["abstained"], "scientific_approval": False}, cycle)
     cycle.research_brief = brief
     if cycle.hypothesis_task_id is None:
         task = _task(
-            db, mandate, cycle, "hypothesis", {**cycle.context, "research_brief": brief}
+            db, mandate, cycle, "hypothesis", {**method_evidence_context(cycle.context, brief), "research_brief": brief}
         )
         cycle.hypothesis_task_id = task.id
         cycle.phase = "hypothesis_generation"
@@ -3515,7 +3537,7 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
             cycle,
             "representation",
             {
-                **cycle.context,
+                **method_evidence_context(cycle.context, brief),
                 "research_brief": brief,
                 "raw_candidates": raw,
                 "outcome_data_available": False,

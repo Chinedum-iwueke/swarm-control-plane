@@ -95,6 +95,22 @@ def test_correction_stage_owns_only_its_output_and_retains_recovery_context(stag
         assert "explicitly identify missing support" in instructions
 
 
+def test_intelligence_query_schema_binds_only_retained_findings():
+    import hashlib
+    import json
+    finding = "Define uncertainty without inventing observed support."
+    digest = hashlib.sha256(json.dumps(finding, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    context = {"founder_research_idea": {"constraints": {"retained_candidate_recovery": {
+        "recovery_kind": "scientific_method_correction", "review_blockers": [finding]}}}}
+    brief = _schema("intelligence", context=context)["properties"]["research_brief"]
+    query = brief["properties"]["method_evidence_requests"]
+    assert query["maxItems"] == 4
+    assert query["items"]["properties"]["finding_digest"]["enum"] == [digest]
+    assert query["items"]["properties"]["query"]["maxLength"] == 200
+    assert "method_evidence_requests" in brief["required"]
+    assert "method_evidence_requests" not in _schema("intelligence", context={})["properties"]["research_brief"]["properties"]
+
+
 def test_hypothesis_empty_output_requires_explanation_not_synthetic_candidate():
     with pytest.raises(AlphaDiscoveryError, match="abstention"):
         _normalize_output("hypothesis", {"candidates": []})

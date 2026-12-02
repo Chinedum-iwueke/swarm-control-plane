@@ -379,7 +379,7 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                     }} for oid, digest in pairs]}
             else:
                 evidence_pairs["maxItems"] = 0
-        return {
+        result = {
             "type": "object",
             "additionalProperties": False,
             "required": ["research_brief"],
@@ -406,6 +406,21 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                 }
             },
         }
+        scope = (context or {}).get("founder_research_idea", {}).get("constraints", {}).get("retained_candidate_recovery", {})
+        if scope.get("recovery_kind") == "scientific_method_correction":
+            from hashlib import sha256
+            findings = sorted({sha256(json.dumps(f, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+                               for f in scope.get("review_blockers", [])})
+            # The API validates these bindings again before any retrieval call.
+            requests = {"type": "array", "maxItems": 4 if findings else 0,
+                "items": {"type": "object", "additionalProperties": False,
+                    "required": ["finding_digest", "query"], "properties": {
+                        "finding_digest": {"type": "string", **({"enum": findings} if findings else {"pattern": "^[0-9a-f]{64}$"})},
+                        "query": {"type": "string", "minLength": 2, "maxLength": 200}}}}
+            brief = result["properties"]["research_brief"]
+            brief["required"].append("method_evidence_requests")
+            brief["properties"]["method_evidence_requests"] = requests
+        return result
     if stage == "representation":
         specification_fields = {name: {"type": "string", "minLength": 20, "maxLength": 4000}
             for name in ("target_equation", "estimator", "threshold_rule", "control_rule",
@@ -1040,6 +1055,12 @@ def _correction_stage_instructions(stage: str) -> str:
             "Separate scientific justification from arithmetic: identify which available evidence "
             "supports each proposed effect, precision or dependence assumption, and explicitly "
             "identify missing support rather than inventing citations or numerical replacements. "
+            "Use method_evidence_requests for up to four concise literature queries tied to "
+            "the supplied finding digests. Prefer methodological concepts over full rejection "
+            "prose, task identifiers or candidate-specific numerical thresholds. Request evidence "
+            "needed to resolve the objection, not just documents agreeing with the proposed method. "
+            "Return an empty list if no additional search is warranted. The controller will search "
+            "after this stage; do not invent search results or claim the requests establish support. "
             "You do not emit corrected method documents or approve their adequacy; "
             "the representation stage owns those typed documents."
         )

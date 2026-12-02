@@ -1909,6 +1909,53 @@ def test_discovery_navigation_filter_retains_audit_receipts(monkeypatch, include
                for receipt in corpus["query_receipts"])
 
 
+def test_method_evidence_handoff_is_recorded_once_before_hypothesis(monkeypatch):
+    import app.services.alpha_discovery as service
+    from app.services.graph import digest_document
+    from copy import deepcopy
+    finding = "Define uncertainty under dependence."
+    context = {"research_intelligence": {"citations": []}, "founder_research_idea": {
+        "constraints": {"retained_candidate_recovery": {
+            "recovery_kind": "scientific_method_correction", "review_blockers": [finding],
+            "rejection_subject_digest": DIGEST}}}}
+    original = deepcopy(context)
+    brief = {"method_evidence_requests": [{"finding_digest": digest_document(finding), "query": "block bootstrap"}],
+             "method_evidence_handoff": {"forged": True}}
+    cycle = SimpleNamespace(id=uuid4(), status="running", campaign_id=None,
+        intelligence_task_id=uuid4(), hypothesis_task_id=None, representation_task_id=None,
+        context=context, research_brief={})
+    mandate = SimpleNamespace(id=uuid4(), status="active", valid_until=datetime.now(UTC) + timedelta(days=1))
+    intelligence = SimpleNamespace(status="succeeded", result={"summary": {
+        "alpha_discovery_output": {"research_brief": brief}}})
+    db = MagicMock()
+    db.scalar.return_value = cycle
+    db.get.return_value = intelligence
+    for name in ("_recover_premature_cycle_completion", "_retire_superseded_discovery_stalls", "_recover_resumed_stage"):
+        monkeypatch.setattr(service, name, lambda *args: None)
+    monkeypatch.setattr(service, "_reconcile_campaign_cycles", lambda *args: set())
+    monkeypatch.setattr(service, "_question_pipeline_state", lambda *args: (0, 0))
+    monkeypatch.setattr(service, "_reconcile_data_admissions", lambda *args: False)
+    search = MagicMock(return_value={"corpus_digest": DIGEST, "abstained": False, "hits": [{
+        "object_id": uuid4(), "text": "A methodological passage about dependent observations and resampling.",
+        "confidence": 0.8, "citation": {"content_digest": DIGEST, "coordinates": {"page": 1}}}]})
+    monkeypatch.setattr(service, "hybrid_search", search)
+    create = MagicMock(return_value=SimpleNamespace(id=uuid4()))
+    monkeypatch.setattr(service, "_task", create)
+    monkeypatch.setattr(service, "_event", MagicMock())
+    reconcile_mandate(db, mandate)
+    assert search.call_count == 1
+    assert cycle.context == original
+    assert brief["method_evidence_handoff"] == {"forged": True}
+    receipt = cycle.research_brief["method_evidence_handoff"]
+    assert "forged" not in receipt
+    assert create.call_args.args[4]["research_intelligence"]["citations"] == receipt["citations"]
+    db.get.side_effect = [intelligence, SimpleNamespace(status="running")]
+    reconcile_mandate(db, mandate)
+    assert search.call_count == 1
+    assert create.call_count == 1
+    assert cycle.research_brief["method_evidence_handoff"] == receipt
+
+
 def test_discovery_grounding_rejects_mixed_corpus_epochs(monkeypatch):
     mandate = SimpleNamespace(
         objective="Discover mechanisms.",
