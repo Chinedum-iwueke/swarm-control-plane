@@ -296,8 +296,15 @@ to 251,717 bytes without dropping evidence or increasing transport limits.
 Offline API custody replay reconstructed the exact real checkpoint. Regression
 coverage includes nested history, reverse transport order and cycle rejection:
 35 worker and 174 backend tests passed. This repairs publication, not the
-scientific justification or the author's failure to investigate. Deployment
-and governed checkpoint republication remain to be verified.
+scientific justification or the author's failure to investigate. Repair
+`b4c35bd` was deployed to the API, director and method worker. API/director image
+parity passed at `sha256:957516034919589e2af42b6e7ded74a8fa6631d0d04684535ec5fddb628e1c38`.
+Governed recovery under the unchanged, unexpired contract republished the exact
+terminal checkpoint on attempt two, without another model or diagnostic call.
+Verified result digest:
+`81986c598a4db0365f51239becf3dbdd2987765690cd2751b23da3ea03db69f7`.
+The director retained the deferral and closed `completed_no_candidate`. No
+scientific acceptance, engineering completion or backtest is implied.
 
 1. Freeze replayable, access-scoped query/object judgments for more than the
    current hypothesis: methods, economic mechanisms, exact identifiers and

@@ -93,12 +93,15 @@ def correction_schema(allowed_fields, evidence_refs, finding_refs, assurance_tem
 
 
 def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_context_bytes=48000,
-                        context_evidence=None, requirements=None, retrieval_scope=None):
+                        context_evidence=None, requirements=None, retrieval_scope=None,
+                        reasoning_effort=None):
     """Return a callback; caller must bind it to an authorized MethodEpisode.
 
     Not a task router or a reviewer. No patch is applied to the repository.
     Operation-specific logs persist under the existing task workspace.
     """
+    if reasoning_effort not in {None, 'low', 'medium', 'high', 'xhigh'}:
+        raise ValueError('Unsupported method reasoning effort')
     async def propose(context, operation, remaining):
         if not re.fullmatch(r'[a-f0-9]{64}', operation):
             raise EpisodeIntegrityError('invalid method operation ID')
@@ -250,6 +253,8 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         args = ['codex','exec','--ignore-user-config','--ephemeral','--sandbox','read-only',
             '--model',executor._codex_model,'--output-schema',str(schema),
             '--output-last-message',str(output),'-']
+        if reasoning_effort is not None:
+            args[-1:-1] = ['-c', 'model_reasoning_effort=' + json.dumps(reasoning_effort)]
         environment = executor._codex_environment()
         step = await executor._run_codex(name='method-proposal',
             args=args, prompt=prompt,

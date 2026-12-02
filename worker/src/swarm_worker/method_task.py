@@ -37,6 +37,8 @@ class MethodTaskContract(BaseModel):
     findings_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
     policy: MethodEpisodePolicy
     retrieval_scope: EvidenceRetrievalScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    reasoning_effort: Literal['low', 'medium', 'high', 'xhigh'] | None = Field(
+        default=None, exclude_if=lambda value: value is None)
     diagnostic: Literal['design_adequacy_v1', 'requirements_feasibility_v1']
     authority: Literal['method_design_no_execution']
 

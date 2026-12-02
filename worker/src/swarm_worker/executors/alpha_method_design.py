@@ -262,6 +262,7 @@ class AlphaMethodDesignExecutor:
         adapter = correction_proposer(self.engineering, workspace, heartbeat,
             read_evidence=episode.read_evidence, max_context_bytes=contract.policy.max_context_bytes,
             context_evidence=contract.evidence_catalog, requirements=contract.requirements,
+            reasoning_effort=contract.reasoning_effort,
             retrieval_scope=(contract.retrieval_scope.model_dump(mode='json')
                              if contract.retrieval_scope is not None else None))
         permit = await model_capacity_permit()
@@ -307,6 +308,12 @@ class AlphaMethodDesignExecutor:
         path.chmod(0o600)
         capacity = state['status'] == 'deferred' and state.get('reason') == 'capacity'
         summary = {'method_episode': document}
+        if contract.reasoning_effort is not None:
+            summary['method_inference_request'] = {
+                'model': self.engineering._codex_model,
+                'reasoning_effort': contract.reasoning_effort,
+                'contract_digest': binding['contract_digest'],
+                'provider_execution_verified': False}
         if capacity:
             summary['provider_capacity'] = {'provider': provider_key(),
                 'failure_summary': 'Method episode awaits provider recovery', 'retry_after_seconds': 21600}

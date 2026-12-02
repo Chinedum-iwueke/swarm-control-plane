@@ -631,6 +631,19 @@ def test_nested_envelopes_restore_independent_of_transport_order(cycle):
     assert task.result == before
 
 
+def test_reasoning_effort_is_explicit_and_changes_contract_identity():
+    task = ready_task()
+    legacy = MethodTaskContract.model_validate(task.input_contract).model_dump(mode='json')
+    assert 'reasoning_effort' not in legacy
+    explicit_null = MethodTaskContract.model_validate({**legacy, 'reasoning_effort': None}).model_dump(mode='json')
+    assert explicit_null == legacy
+    high = MethodTaskContract.model_validate({**legacy, 'reasoning_effort': 'high'}).model_dump(mode='json')
+    assert high['reasoning_effort'] == 'high'
+    assert service.digest(high) != service.digest(legacy)
+    with pytest.raises(ValueError):
+        MethodTaskContract.model_validate({**legacy, 'reasoning_effort': 'ultra'})
+
+
 def test_large_method_handoff_keeps_proposal_once_and_hash_bound():
     import json
     proposal = {'synthetic': 'p' * 45000}

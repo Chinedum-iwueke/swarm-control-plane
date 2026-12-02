@@ -53,6 +53,17 @@ def test_nested_diagnostic_history_compacts_without_dropping_documents():
     assert digest(restored) == compact['audit_state_digest']
 
 
+def test_task_reasoning_effort_preserves_legacy_serialization():
+    value = contract('a' * 40)
+    legacy = MethodTaskContract.model_validate(value).model_dump(mode='json')
+    assert 'reasoning_effort' not in legacy
+    assert MethodTaskContract.model_validate({**value, 'reasoning_effort': None}).model_dump(mode='json') == legacy
+    high = MethodTaskContract.model_validate({**value, 'reasoning_effort': 'high'}).model_dump(mode='json')
+    assert high['reasoning_effort'] == 'high' and digest(high) != digest(legacy)
+    with pytest.raises(ValueError):
+        MethodTaskContract.model_validate({**value, 'reasoning_effort': 'ultra'})
+
+
 def contract(source):
     evidence = {'kind': 'synthetic_test_assumption', 'not_market_evidence': True}
     return dict(repository='bulletproof_bt', workflow='alpha-method-design', base_ref=source,
