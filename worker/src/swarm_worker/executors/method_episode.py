@@ -44,7 +44,8 @@ def correction_context(context, limit, *, allow_file=False):
         return bounded(context, limit)
     try:
         packed = review_context({'subject': {'review_scope': 'method_design'},
-                                 'method_correction': context}, context_limit=limit)
+                                 'method_correction': context}, context_limit=limit,
+                                retained_history=True)
     except ValueError as exc:
         # Only the post-deduplication size failure permits a file fallback.
         # Raw-size, invalid-reference and invalid-limit failures remain closed.

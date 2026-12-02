@@ -31,13 +31,16 @@ def test_large_result_reuses_exact_proposal_without_mutating_audit():
     assert document == before
 
 
-def test_nested_diagnostic_history_compacts_without_dropping_documents():
+@pytest.mark.parametrize('investigation', [False, True])
+def test_nested_diagnostic_history_compacts_without_dropping_documents(investigation):
     from copy import deepcopy
     from swarm_worker.executors.alpha_method_design import compact_method_result
     leaf = {'synthetic': 'x' * 100000}
     evidence = {digest(leaf): leaf}
     for _ in range(3):
         envelope = dict(disposition='repair', findings=[], work_units=1, evidence=deepcopy(evidence))
+        if investigation and _ % 2 == 0:
+            envelope = {key: envelope[key] for key in ('evidence', 'work_units')}
         evidence[digest(envelope)] = envelope
     state = {'proposal': {}, 'evidence': evidence}
     document = {'schema_version': 'method-task-result-v1', 'state': state}

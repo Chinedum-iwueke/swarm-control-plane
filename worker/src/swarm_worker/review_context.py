@@ -12,14 +12,19 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def review_context(value, *, context_limit=CONTEXT_LIMIT):
+def review_context(value, *, context_limit=CONTEXT_LIMIT, retained_history=False):
     """Bound original evidence, then replace exact repeated subtrees with hash refs."""
     method = value.get("subject", {}).get("review_scope") in {
         "method_design", "method_adjudication", "method_escalation_assessment"}
     if type(context_limit) is not int or not 1024 <= context_limit <= (262144 if method else 128000):
         raise ValueError("Invalid context transport bound")
     raw = canonical(value)
-    if len(raw.encode()) > (2 * RAW_LIMIT if method else CONTEXT_LIMIT):
+    ordinary_bound = 2 * RAW_LIMIT if method else CONTEXT_LIMIT
+    # Episode history may repeat retained documents. Larger inputs may only
+    # leave this function as an inline DAG within the unchanged context limit.
+    if retained_history and not method:
+        raise ValueError("Retained history requires method scope")
+    if len(raw.encode()) > (3000000 if retained_history else ordinary_bound):
         raise ValueError("Review evidence exceeds the bounded contract")
     if len(raw.encode()) <= context_limit:
         return value
@@ -56,6 +61,8 @@ def review_context(value, *, context_limit=CONTEXT_LIMIT):
               "original_digest": hashlib.sha256(raw.encode()).hexdigest(),
               "root": root, "objects": objects}
     if len(canonical(result).encode()) > context_limit:
+        if len(raw.encode()) > ordinary_bound:
+            raise ValueError("Review evidence exceeds the bounded contract")
         bundle = value.get("qualification", {}).get("artifact_bundle", {})
         if value.get('subject', {}).get('review_scope') == 'method_escalation_assessment':
             packet = bundle.get('method_escalation_packet', {})

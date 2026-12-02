@@ -140,11 +140,12 @@ async def test_investigation_model_adapter_preserves_observations_and_routes_act
         assert result['action'] == action
 
 
-def test_large_correction_context_is_lossless_and_bounded():
+@pytest.mark.parametrize('copies', [2, 12])
+def test_large_correction_context_is_lossless_and_bounded(copies):
     from swarm_worker.executors.method_episode import correction_context
     from swarm_worker.review_context import canonical
     repeated = {'obligation': 'Preserve every scientific requirement. ' * 1500}
-    context = {'proposal': repeated, 'evidence': [repeated, repeated]}
+    context = {'proposal': repeated, 'evidence': [repeated] * copies}
     packed = correction_context(context, 100000)
     assert packed['schema_version'] == 'review-context-dag-v1'
     def expand(value):

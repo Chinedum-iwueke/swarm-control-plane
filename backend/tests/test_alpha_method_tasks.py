@@ -602,7 +602,8 @@ def test_v2_transport_reconstructs_exact_audit_state(tamper, large_history, prop
 
 
 @pytest.mark.parametrize('cycle', [False, True])
-def test_nested_envelopes_restore_independent_of_transport_order(cycle):
+@pytest.mark.parametrize('investigation', [False, True])
+def test_nested_envelopes_restore_independent_of_transport_order(cycle, investigation):
     task = ready_task(max_tool_calls=4)
     result = task.result['summary']['method_episode']
     state = result['state']
@@ -611,6 +612,8 @@ def test_nested_envelopes_restore_independent_of_transport_order(cycle):
     for _ in range(3):
         envelope = dict(disposition='ready', findings=[], work_units=1,
                         evidence=deepcopy(full['evidence']))
+        if investigation and _ % 2 == 0:
+            envelope = {key: envelope[key] for key in ('evidence', 'work_units')}
         key = service.digest(envelope)
         full['evidence'][key] = envelope
         envelopes[key] = envelope | {'evidence': sorted(envelope['evidence'])}

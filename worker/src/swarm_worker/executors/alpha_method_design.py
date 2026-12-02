@@ -24,7 +24,8 @@ def compact_method_result(document):
     state = result['state']
     evidence = state['evidence']
     envelopes = {key: value for key, value in evidence.items()
-        if set(value) == {'disposition', 'evidence', 'findings', 'work_units'}
+        if set(value) in ({'disposition', 'evidence', 'findings', 'work_units'},
+                          {'evidence', 'work_units'})
         and isinstance(value['evidence'], dict)
         and all(evidence.get(ref) == doc for ref, doc in value['evidence'].items())}
     # Flatten the acyclic diagnostic history, including envelopes from ancestors.
@@ -296,7 +297,8 @@ class AlphaMethodDesignExecutor:
             # Diagnostic return envelopes duplicate the catalog. Retain them in
             # the audit state, but give reviewers each underlying document once.
             evidence = {k: v for k, v in state['evidence'].items()
-                if not (set(v) == {'disposition', 'evidence', 'findings', 'work_units'}
+                if not (set(v) in ({'disposition', 'evidence', 'findings', 'work_units'},
+                                  {'evidence', 'work_units'})
                     and isinstance(v['evidence'], dict)
                     and all(state['evidence'].get(ref) == doc
                             for ref, doc in v['evidence'].items()))}

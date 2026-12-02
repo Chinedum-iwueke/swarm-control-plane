@@ -508,6 +508,111 @@ distinguish authorized invariants, unaccepted design proposals and independently
 accepted method choices before applying monotonic recovery rules. This remains
 unimplemented and must not be advertised as automatic upstream prevention.
 
+### Prospective Design-Choice Authority Prepared
+
+The founder requested preparation of a bounded successor allowing justified
+revisions to model-proposed effect/precision assumptions. Mandate
+`47076669-46ad-4622-8fe2-d19d8bf19de4`
+(`ALPHA004-AEP-DESIGN-CHOICE-20261202`), exact digest
+`11df412b9bd7cb711a2d1e98eb33a988ce04280c102fd72ffc07a2d88111a567`,
+is registered awaiting exact approval, expiring December 2 at 21:15:28 UTC.
+Preparation is not activation. A separate campaign has not been registered.
+
+The prospective amendment explicitly separates the historical 0.40 effect,
+0.70 precision and halved-information sensitivity choices from frozen numeric
+support. Only inherited rationale metadata is prospectively replaced; all prior
+documents remain retained and every numeric support count, window and frozen
+experiment field remains unchanged. No replacement effect or precision value was
+selected by the operator. Local schema and planning-payload validation passed:
+proposal `6b148506098b448a352a34f2cf9af7e2fb298155c3104cd9cdf124e05eeb8e4a`,
+evidence catalog `c8537ca3687b2056203d6e3d14f08e69db07beb218c0c9c8c147cb2d893f4cba`,
+amendment `04323dbe9e02ddc1d8d3c5ef58feec1e372007683e4c090a8deae8b57c07ae9c`.
+Seven original findings are explicitly bound through the new investigation
+contract. Prospective allowance: six model calls, eight tools, three corrections,
+2,000,000 work units over at most two hours, then fresh independent reviews.
+No engineering, calibration, backtests, orders or promotion is authorized.
+
+This is commissioning of bounded agent discretion, not a system-wide policy
+change. The desired general behavior is for the agent to investigate, compare and
+propose changes to unaccepted design choices within explicit authority, while
+founder constraints and accepted scientific contracts retain their own amendment
+rules. Independent verification remains external to the author. Successful
+commissioning and cross-question tests are still required before enabling that
+policy unattended.
+
+The founder subsequently approved mandate digest
+`11df412b9bd7cb711a2d1e98eb33a988ce04280c102fd72ffc07a2d88111a567`;
+the approval endpoint confirmed it active. The separate campaign
+`378fe310-f143-4aef-b7eb-ef10b4df30d6`
+(`AEP-DISTINCT-DESIGN-CHOICE-20261202`), digest
+`49ace4619396c1e35cfb1b9ae8d57e44348e81f8b3d3a2788600543ddc1d916e`,
+was registered after API/worker contract validation, dependency closure and
+canonical receipt checks. Its exact method deadline is December 2 at
+18:09:00 UTC. It remains awaiting founder activation, with no model work launched.
+The earlier statement that no separate campaign was registered describes the
+pre-approval preparation point, not this later state.
+
+Exact campaign activation was subsequently approved by the founder and recorded
+at 16:13:40 UTC. Draft `4e752343-9566-4c54-9b61-5cdacd8098ba` succeeded;
+method task `f3897b6f-70f7-4e75-a7ad-66bdcfaebca0` started at 16:14:35 UTC.
+Its live heartbeat reached `method_correction` directly, without another initial
+unchanged-proposal review pass. This is operational evidence that the initial
+finding binding triggers the reasoning path, not evidence of scientific repair
+success. Two operator-scoped reconciliations were used; retain them in the
+intervention count. No scientific edits were supplied in chat after activation.
+
+The method session then produced result
+`608c842ac004b61168ff04c671497e0e90eaa5539fb7fd8fd6e90f554372ee89`,
+with one correction, three model calls and four tool calls, reaching native
+readiness for independent review. The frozen scientific-identity and support
+objects compare equal before/after. Reported model time was about 155.4 seconds;
+usage was absent for all three model calls, so token cost is unknown.
+
+The agent proposed removing unsupported effect-size/width objectives and limiting
+conclusions to directional inference rather than economic materiality, supplied
+an explicit separated-anchor effective-pair definition and working dependence
+assumption, bounded bootstrap/inversion work, and separated smoke from scientific
+checks. These choices are not independently accepted; review must examine their
+scientific meaning and whether they comply with the exact amendment. Directional
+inference is not proof of alpha or economic value. The third operator-scoped
+reconciliation routed fresh reviews to tasks
+`f63d0d9a-8fc0-4862-a39d-d4a40bf779cb` and
+`e34e3d7e-6cd3-41cf-a3fd-180e79c3e0de`, both observed running.
+
+Both reviews subsequently rejected the first correction: decision provenance was
+incomplete for numerical/algorithmic choices, and bootstrap p-values, inversion,
+training-standard-error calculation and replicate indexing lacked exact replay
+definitions. The fourth scoped reconciliation created correction task
+`431d8cb8-b431-4594-86aa-4498207de951` using remaining authority. No new mandate,
+manual scientific correction or unchanged discovery cycle was used. This verifies
+review-driven successor creation, not eventual scientific acceptance or removal
+of the operator reconciliation dependency.
+
+### Investigation transport failure and lossless repair
+
+Correction task `431d8cb8-b431-4594-86aa-4498207de951` stopped before its
+second reserved model call could launch: reading a retained diagnostic repeated
+the evidence catalog in the next context, exceeding the raw review transport
+bound. Its checkpoint is `blocked / invalid_stage_result`, with two model
+reservations, two tool reservations and zero corrections. Reservations remain
+charged; this is not a scientific rejection. Publication then failed because
+investigation envelopes were not compacted like diagnostic envelopes.
+
+The general repair compacts both envelope shapes with digest-verified restoration.
+It also allows bounded retained history (at most the existing 3 MB episode evidence
+bound) through lossless DAG deduplication only when the resulting inline prompt
+fits the existing context limit. It does not enlarge model contexts or permit
+oversized unique evidence/file fallback. Legacy review paths keep their old bounds.
+Retained-data replay reduced the result to 291,666 bytes (97,340 compressed wire
+bytes), and the 557,472-byte prompt to 204,010 bytes, with exact reconstruction.
+No scientific text, support minimum, budget or historical checkpoint was changed.
+
+Validation: 77 worker tests and 177 backend method-task tests passed, including
+mixed nested envelope restoration, tamper/cycle rejection, historical packet
+compatibility, raw bounds and exact context reconstruction. Live deployment and
+checkpoint publication are pending at this entry; no engineering or backtest
+completion is claimed.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

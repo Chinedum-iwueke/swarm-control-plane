@@ -257,7 +257,8 @@ def verified_method_result(task):
             raise ValueError('Invalid method evidence envelope table')
         for key, envelope in envelopes.items():
             if (key in evidence or not isinstance(envelope, dict)
-                    or set(envelope) != {'disposition', 'evidence', 'findings', 'work_units'}
+                    or set(envelope) not in ({'disposition', 'evidence', 'findings', 'work_units'},
+                                            {'evidence', 'work_units'})
                     or not isinstance(envelope['evidence'], list)
                     or len(envelope['evidence']) > 256
                     or any(not isinstance(ref, str) or ref not in evidence and ref not in envelopes
@@ -357,12 +358,16 @@ def verified_method_result(task):
             if not (set(v) == {'disposition', 'evidence', 'findings', 'work_units'}
                 and isinstance(v['evidence'], dict)
                 and all(retained.get(ref) == doc for ref, doc in v['evidence'].items()))}
+        investigation_compact_evidence = {k: v for k, v in review_evidence.items()
+            if not (set(v) == {'evidence', 'work_units'}
+                and isinstance(v['evidence'], dict)
+                and all(retained.get(ref) == doc for ref, doc in v['evidence'].items()))}
         if (packet.get('method_episode_digest') != digest(state)
                 or packet.get('source_commit') != contract.base_ref
                 or packet.get('proposal') != state.get('proposal')
                 or packet.get('requirements') != contract.requirements
                 or packet.get('dependencies') != contract.dependencies
-                or packet.get('evidence') not in (retained, review_evidence)
+                or packet.get('evidence') not in (retained, review_evidence, investigation_compact_evidence)
                 or any(digest(v) != k for k, v in retained.items())
                 or not packet.get('evidence')
                 or any(digest(v) != k for k, v in packet['evidence'].items())):

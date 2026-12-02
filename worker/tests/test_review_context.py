@@ -70,3 +70,21 @@ def test_reserved_reference_cannot_masquerade_as_evidence():
 def test_small_legacy_context_is_unchanged():
     value = {'subject': {}, 'text': 'original'}
     assert review_context(value) == value
+
+
+def test_retained_history_requires_bounded_inline_deduplication():
+    value = payload()
+    value['history'] = [value['card']] * 15
+    with pytest.raises(ValueError):
+        review_context(value)
+    packed = review_context(value, retained_history=True)
+    assert restore(packed) == value
+    assert len(canonical(packed).encode()) <= 100000
+    value['history'] = [value['card']] * 70
+    with pytest.raises(ValueError):
+        review_context(value, retained_history=True)
+    with pytest.raises(ValueError):
+        review_context({'subject': {}, 'text': 'fixture'}, retained_history=True)
+    with pytest.raises(ValueError):
+        review_context({'subject': {'review_scope': 'method_design'},
+                        'text': 'x' * 530000}, retained_history=True)
