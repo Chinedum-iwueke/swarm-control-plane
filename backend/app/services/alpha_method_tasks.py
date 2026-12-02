@@ -229,7 +229,7 @@ def verified_method_result(task):
         result = deepcopy(result)
         # Transport and individual documents stay bounded. Expanded history
         # repeats the same immutable catalog once per authorized tool call.
-        audit_limit = 524288 * (1 + contract.policy.max_tool_calls)
+        audit_limit = 528384 * (1 + contract.policy.max_tool_calls)
         if len(json.dumps(result['state'], sort_keys=True, separators=(',', ':')).encode()) > 524288:
             raise ValueError('Compact method state exceeds bound')
         evidence = result['state']['evidence']
@@ -259,7 +259,7 @@ def verified_method_result(task):
         # Approved ancestor evidence is not a new tool invocation. Its content
         # must still reconstruct to the exact contract-bound hash below.
         inherited_envelopes = set(envelopes) & set(contract.evidence_catalog)
-        audit_limit += 524288 * len(inherited_envelopes)
+        audit_limit += 528384 * len(inherited_envelopes)
         for key, envelope in envelopes.items():
             if (key in evidence or not isinstance(envelope, dict)
                     or set(envelope) not in ({'disposition', 'evidence', 'findings', 'work_units'},
@@ -279,7 +279,8 @@ def verified_method_result(task):
             key = ready[0]
             envelope = pending.pop(key)
             restored = envelope | {'evidence': {ref: evidence[ref] for ref in envelope['evidence']}}
-            if len(json.dumps(restored, sort_keys=True, separators=(',', ':')).encode()) > 524288:
+            envelope_limit = 528384 if set(restored) == {'evidence', 'work_units'} else 524288
+            if len(json.dumps(restored, sort_keys=True, separators=(',', ':')).encode()) > envelope_limit:
                 raise ValueError('Reconstructed method diagnostic envelope exceeds bound')
             if digest(restored) != key:
                 raise ValueError('Method evidence envelope digest mismatch')

@@ -278,7 +278,10 @@ class MethodEpisode:
                     else:
                         raw = await asyncio.wait_for(self.diagnose(deepcopy(context), operation,
                             self.policy.tool_work_limit, remaining), timeout=remaining)
-                    reference = self._retain(state, raw, 524288 if stage == 'diagnose' else 262144)
+                    # Reading a retained diagnostic must accept its existing
+                    # document bound plus the small investigation receipt wrapper.
+                    reference = self._retain(state, raw,
+                        528384 if stage == 'investigate' else 524288 if stage == 'diagnose' else 262144)
                     if not isinstance(raw, dict):
                         raise EpisodeIntegrityError('episode result must be an object')
                     if stage == 'propose' and self.investigation_catalog and raw.get('action') == 'inspect':
@@ -322,7 +325,7 @@ class MethodEpisode:
                                 or not isinstance(raw['evidence'], dict) or not 1 <= len(raw['evidence']) <= 16):
                             raise EpisodeIntegrityError('invalid investigation receipt')
                         for digest, document in raw['evidence'].items():
-                            if self._retain(state, document) != digest:
+                            if self._retain(state, document, 524288) != digest:
                                 raise EpisodeIntegrityError('investigation evidence digest mismatch')
                         state.setdefault('observations', []).append({
                             'request': state['inspection'], 'evidence_refs': list(raw['evidence']),

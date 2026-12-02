@@ -671,6 +671,30 @@ request permits three additional author calls, six tools, two corrections and
 campaign is activated, no scientific correction supplied in chat, and no allowance
 is silently replenished. Engineering and execution remain unauthorized.
 
+The founder approved the reviewed-correction mandate at 17:12:16 UTC, then
+separately approved campaign `3fe8e32a-723a-4de7-80e1-29800fbf9758`, key
+`AEP-DISTINCT-DESIGN-CHOICE-REVIEWED-20261202`, exact digest
+`9690681808bea811a25c3f8684d816c99ae8170aabc7f1bd53f72a4dded3ba98`.
+Activation was recorded at 17:13:27 UTC. Draft
+`1baf9dd6-db11-4029-8a8e-5dcc1fb83b9f` completed; method task
+`e37dd923-9f52-4936-802b-97a24d0a34a9` was materialized after two scoped operator
+reconciliations. The session receives complete retained findings rather than
+operator-written method changes. Outcome remains pending.
+
+The reviewed-correction task published a blocked episode: two model calls, three
+tool reservations and zero repairs. Its first action inspected the frozen contract;
+its second requested a retained 269,848-byte diagnostic. The investigation adapter
+returned a valid 269,945-byte wrapper, but episode retention incorrectly used the
+256 KB generic result bound rather than the diagnostic's existing 512 KB document
+bound. This is a shared inspection-transport failure, not a methodological deferral.
+The failed reservation remains charged. The general repair allows investigation
+documents up to 512 KB and only 4 KB additional receipt-wrapper overhead, with
+matching verifier bounds; model context, compressed wire and execution budgets
+stay unchanged. Regression coverage exercises read-before-correct on a large
+retained diagnostic, rejects an oversized document and checks reservation counts.
+Validation: 86 worker tests and 181 backend method-task tests passed. Deployment
+and a successor using only the remaining allowance are pending at this entry.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

@@ -110,6 +110,38 @@ async def test_large_diagnostic_envelope_keeps_individual_document_bounds(tmp_pa
     assert all(state['evidence'][k] == v for k,v in catalog.items())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('oversize', [False, True])
+async def test_investigation_can_read_large_retained_diagnostic_with_bounded_wrapper(tmp_path, oversize):
+    docs = [{'ordinal':i, 'evidence':'x'*9000} for i in range(32)]
+    catalog = {canonical_digest(v):v for v in docs}
+    async def large(proposal, *_):
+        return diagnosis(proposal) | {'evidence': catalog | diagnosis(proposal)['evidence']}
+    async def choose(context, *_):
+        if not context.get('observations'):
+            state = engine.store.load()
+            ref = next(k for k,v in state['evidence'].items() if 'disposition' in v)
+            return dict(action='inspect', tool='read_evidence', arguments={'digest':ref},
+                        rationale='Read the complete retained diagnostic before correction.')
+        return await propose(context)
+    async def inspect(request, *_):
+        document = engine.read_evidence(request['arguments']['digest'])
+        if oversize:
+            document = {'oversize': 'x'*524289}
+        return {'evidence': {canonical_digest(document):document}, 'work_units':1}
+    engine = episode(tmp_path, diagnose=large, propose=choose, investigate=inspect,
+        policy=MethodEpisodePolicy(allowed_method_fields=['lag'], investigation_tools=['read_evidence']),
+        investigation_catalog={'read_evidence': {'description':'Read retained evidence'}})
+    state = await engine.run()
+    if oversize:
+        assert state['status']=='blocked' and state['reason']=='invalid_stage_result'
+        assert state['tool_calls']==2 and state['repairs']==0
+    else:
+        assert state['status']=='ready_for_independent_review'
+        assert state['tool_calls']==3 and state['model_calls']==2 and state['repairs']==1
+        assert state['observations'][0]['evidence_refs']
+
+
 def diagnosis(proposal, disposition=None):
     evidence = {'source_commit': BINDING['source_commit'], 'proposal_digest': canonical_digest(proposal),
                 'observed': proposal['method'].get('lag', 0)}
