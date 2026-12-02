@@ -748,6 +748,31 @@ on the unrelated branch was deliberately stopped and is not claimed as passed.
 Source release, deployment, re-attestation and exact live tool commissioning are
 not yet authorized or complete.
 
+The founder subsequently approved release of exact source `8d72171393f06efa96489a2bd28f3fb59b162bec`
+conditional on full validation, adapter deployment and source-bound successor
+preparation, but not campaign activation or execution. The clean release suite
+completed with **2,255 passed, 37 skipped, 17 warnings**, in 1,518.44 seconds.
+Bulletproof `main` now contains that exact release; control-plane adapter
+`0409c73` was pushed to `main` and deployed. VM1's method worker is active;
+VM2's API is healthy and its running discovery director uses matching image
+`sha256:349b3046f8abaabf42163c86c57cd3a885966769b1a2665c0fc02f9c44722847`.
+The prior read-repair campaign is `completed_no_candidate`; no retry is active.
+
+Source-bound admission receipt `a5019b1c-5653-4c6d-acbf-7ba13f31b212`
+re-attests identical BTC dataset bytes. Proposed method-only mandate
+`b0e67c1f-16da-42e8-ad94-5ea2c8c21911`, key
+`ALPHA004-AEP-DESIGN-CHOICE-FIXTURES-20261202`, exact digest
+`3d8574f8fed9180a45ed3298dca60438b059a746e48d2273fca7ffad9e106ab3`,
+awaits approval and expires December 3 at 02:00:51 UTC. It proposes a separately
+activated two-hour method session with three new model calls, six tools, two
+corrections and 1,500,000 work units, including the explicit fixture capability.
+It retains the question, frozen experiment, support minima, windows and historical
+charges, and requires fresh independent reviews. This is new prospective authority,
+not a refund or extension of the old episode. No campaign was activated, no paid
+candidate call was launched, and no engineering, calibration, backtest, order or
+promotion authority was granted. The shared capability is software-validated;
+candidate-level autonomous recovery and end-to-end certification remain unproven.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
