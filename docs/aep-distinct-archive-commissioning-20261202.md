@@ -472,6 +472,19 @@ schema validation; it did not register or activate a successor, and did not test
 the database custody query against production. New registration/activation still
 requires explicit authority. These changes remain local pending release checks.
 
+Release `dd0ea1f` was subsequently committed and pushed to main. VM2 was
+fast-forwarded from a clean worktree, its API image rebuilt and API health
+verified. VM1's method designer restarted from the repaired repository. A
+read-only replay inside the deployed API used the canonical database assignment,
+route and completion-event records for both real reviews: seven bound findings
+passed custody validation, with no ORM mutations and an explicit rollback.
+Backend campaign regression tests additionally passed 125 cases (326 backend
+tests total for this increment). Deployment is not scientific commissioning;
+the closed campaign remains unchanged and no new model call was authorized.
+The broad campaign director was observed failed/inactive, not restarted; do not
+describe it as a healthy running orchestrator. Discovery director was restarted
+after API health verification using the rebuilt image.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
