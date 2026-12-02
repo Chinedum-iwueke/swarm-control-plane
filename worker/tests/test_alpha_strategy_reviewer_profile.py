@@ -82,3 +82,26 @@ def test_rejects_conflicting_profile_without_rotation(key, value):
         pytest.raises(RuntimeError, match="differs"),
     ):
         MODULE.ensure_profile(client, STATE, "spec", "openai", "codex")
+
+
+def test_assessment_reuses_method_identity_with_explicit_profile_revision():
+    state = {**STATE, 'slug': 'vm1-alpha-method-reviewer'}
+    expected = {**profile(), 'profile_version': '1.0.2',
+        'context_group': 'alpha-independent-method-reviewer-v1',
+        'review_kinds': ['method_adjudication', 'method_escalation_assessment'],
+        'capabilities': ['alpha-strategy-review-method_adjudication',
+                         'alpha-strategy-review-method_escalation_assessment']}
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, json=[])
+        payload = json.loads(request.content)
+        assert payload['agent_id'] == STATE['agent_id']
+        assert payload['review_kinds'] == expected['review_kinds']
+        assert payload['capabilities'] == expected['capabilities']
+        return httpx.Response(201, json=expected)
+    with httpx.Client(base_url='http://test', transport=httpx.MockTransport(handler)) as client:
+        assert MODULE.ensure_profile(client, state, 'method', 'openai', 'codex', '1.0.2',
+            include_escalation_assessment=True) == expected
+        with pytest.raises(ValueError, match='independent method reviewer'):
+            MODULE.ensure_profile(client, STATE, 'spec', 'openai', 'codex',
+                include_escalation_assessment=True)

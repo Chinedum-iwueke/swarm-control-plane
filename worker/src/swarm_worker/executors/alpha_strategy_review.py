@@ -25,6 +25,7 @@ from swarm_worker.strategy_review_contract import (
     StrategyReviewVerdict,
     MethodStrategyReview,
     MethodAdjudicationReview,
+    MethodEscalationReview,
     review_digest,
 )
 from swarm_worker.workflows import WorkflowDefinition
@@ -54,8 +55,10 @@ class AlphaStrategyReviewExecutor:
         schema = workspace.artifacts / "strategy-review-schema.json"
         prompt = workspace.artifacts / "strategy-review-prompt.txt"
         adjudication_scope = contract.subject.get('review_scope') == 'method_adjudication'
-        method_scope = contract.subject.get("review_scope") in {"method_design", "method_adjudication"}
-        verdict_type = MethodAdjudicationReview if adjudication_scope else MethodStrategyReview if method_scope else StrategyReviewVerdict
+        assessment_scope = contract.subject.get('review_scope') == 'method_escalation_assessment'
+        method_scope = contract.subject.get("review_scope") in {"method_design", "method_adjudication", "method_escalation_assessment"}
+        verdict_type = (MethodEscalationReview if assessment_scope else MethodAdjudicationReview
+                        if adjudication_scope else MethodStrategyReview if method_scope else StrategyReviewVerdict)
         context = review_context(contract.model_dump(mode="json"))
         evidence_path = None
         coverage = None
@@ -82,7 +85,7 @@ class AlphaStrategyReviewExecutor:
             document["properties"]["evidence_coverage"] = coverage_schema(context)
             document["required"].append("evidence_coverage")
         document["properties"]["subject_digest"]["enum"] = [contract.subject_digest]
-        if method_scope and not adjudication_scope:
+        if method_scope and not adjudication_scope and not assessment_scope:
             packet = contract.qualification['artifact_bundle']['method_review_packet']
             keys = sorted(packet['requirements'])
             document['$defs']['MethodVerdict']['properties']['checks'] = {
@@ -107,9 +110,33 @@ class AlphaStrategyReviewExecutor:
                 'properties': {key: {'type': 'array', 'minItems': 1, 'maxItems': 16,
                     'items': {'type': 'string', 'enum': sorted(packet['evidence'])}}
                     for key in findings}}
+        if assessment_scope:
+            from swarm_worker.method_escalation_assessment import ASSESSMENT_CHECKS
+            packet = contract.qualification['artifact_bundle']['method_escalation_packet']
+            decision = document['$defs']['MethodEscalationAssessment']['properties']
+            decision['packet_digest']['enum'] = [review_digest(packet)]
+            decision['escalation_digest']['enum'] = [review_digest(packet['escalation'])]
+            decision['check_evidence'] = {
+                'type': 'object', 'additionalProperties': False,
+                'required': sorted(ASSESSMENT_CHECKS),
+                'properties': {key: {'type': 'array', 'minItems': 1, 'maxItems': 16,
+                    'items': {'type': 'string', 'enum': sorted(packet['evidence'])}}
+                    for key in sorted(ASSESSMENT_CHECKS)}}
         schema.write_text(json.dumps(document), encoding="utf-8")
         prompt.write_text(
-            ("Adjudicate only the exact rejected_reviews against method_review_packet. "
+            ("Assess the author's exact terminal escalation against method_escalation_packet. "
+             "An author claim is not an independently established finding. Check authority_boundary, "
+             "remaining_capacity, scientific_support and permitted_alternatives, citing retained evidence "
+             "for each. Distinguish a genuine data or scientific blocker from a missing justification, "
+             "an untried permitted investigation, and a budget or authorization limit. Unspent capacity "
+             "does not prove a repair exists. General literature does not prove asset-specific thresholds. "
+             "Consider justified design assumptions and derivations without inventing observed results. "
+             "Confirm deferral only when supported; identify a concrete permitted repair path when supported; "
+             "otherwise report insufficient_evidence. Do not weaken frozen requirements. The result is "
+             "advisory: never restart work, approve science or issue execution authority. Outer verdict "
+             "MUST remain reject, even when a repair path is identified.\n"
+             if assessment_scope else
+             "Adjudicate only the exact rejected_reviews against method_review_packet. "
              "You are independent of the producer and original reviewers. Return method_adjudication "
              "with exact packet and reviews digests; finding_evidence maps every rejected finding's "
              "canonical digest to retained evidence digests. Choose repair for substantiated defects, "
@@ -172,7 +199,7 @@ class AlphaStrategyReviewExecutor:
                "measurements to fill a terminal record. Synthetic fixture-injected receipts or rewritten "
                "contracts do not establish production readiness. Ground each implementation blocker "
                "in file/symbol evidence and the violated contract, identifying its owning stage. "
-               if contract.subject.get("review_scope") not in {"coverage_window_successor", "scientific_requirements", "method_design", "method_adjudication"} else "")
+               if contract.subject.get("review_scope") not in {"coverage_window_successor", "scientific_requirements", "method_design", "method_adjudication", "method_escalation_assessment"} else "")
             + "Do not infer empirical profitability or mathematical qualification from prose.\n"
             + "If schema_version is review-context-dag-v1, root is the complete contract. "
               "Each $review_ref refers to an exact value in objects keyed by its canonical SHA256. "
@@ -181,7 +208,8 @@ class AlphaStrategyReviewExecutor:
             + ("The complete unmodified contract is in " + str(evidence_path) + ". "
                "Read it using read-only file tools, selecting JSON sections in bounded chunks. "
                "Do not rely on this index alone. Inspect qualification.artifact_bundle and the "
-               "method_review_packet, including all native plans and original/successor bindings. "
+               "assigned method packet (method_review_packet or method_escalation_packet), including "
+               "all native plans and original/successor bindings. "
                "Compare target equations, clocks, feature history, smoke/scientific windows and "
                "calibration assumptions across sections. Return evidence_coverage mapping EVERY "
                "requirement to the retained evidence digests you evaluated. This mapping reports "
@@ -292,7 +320,11 @@ class AlphaStrategyReviewExecutor:
                 coverage = raw_result.pop("evidence_coverage", None)
                 validate_coverage(coverage, context)
             result = verdict_type.model_validate(raw_result)
-            if adjudication_scope:
+            if assessment_scope:
+                from swarm_worker.method_escalation_assessment import validate_escalation_assessment
+                validate_escalation_assessment(result.method_escalation_assessment,
+                    contract.qualification['artifact_bundle']['method_escalation_packet'], review_digest)
+            elif adjudication_scope:
                 from swarm_worker.method_adjudication_contract import validate_adjudication
                 validate_adjudication(result, contract.qualification['artifact_bundle'], review_digest)
             elif method_scope:

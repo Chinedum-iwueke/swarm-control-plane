@@ -1,7 +1,7 @@
 schema_version: 1
 name: vm1-alpha-method-reviewer
-version: 1.0.0
-role: Independent method dispute adjudicator
+version: 1.1.0
+role: Independent method dispute and author-escalation reviewer
 task_types:
 - alpha_strategy_review
 workflows:
@@ -10,6 +10,7 @@ workflows:
   sha256: d7eec154e311de0247c1046f18f1cb31543372c10a44002460846674b5f1cf60
 required_capabilities:
 - alpha-strategy-review-method_adjudication
+- alpha-strategy-review-method_escalation_assessment
 allowed_machines:
 - vm1-developer
 risk_ceiling: 0

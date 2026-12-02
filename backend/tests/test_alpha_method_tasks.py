@@ -181,6 +181,77 @@ def test_cached_method_authority_is_checked_again():
         service.require_current_method_authority(db, task)
 
 
+@pytest.mark.parametrize('fault', [None, 'expired', 'revoked', 'policy', 'packet', 'kind'])
+def test_escalation_review_rechecks_exact_current_parent_authority(monkeypatch, fault):
+    from app.services import method_escalation_assessment
+    from app.models.task import Task
+    from app.models.alpha_campaign import AlphaCampaign
+    from fastapi import HTTPException
+    db, campaign, _, _, request, mandate, _ = fixture()
+    db.scalar.side_effect = None
+    db.scalar.return_value = campaign
+    parent = SimpleNamespace(id=uuid4(), task_type='alpha_method_design', input_contract=request,
+        approval_policy={'campaign_digest': campaign.campaign_digest})
+    campaign.specification['method_escalation_policy'] = 'independent_once'
+    packet = {'retained': True}
+    monkeypatch.setattr(method_escalation_assessment, 'build_assessment_packet', lambda _: packet)
+    db.get.side_effect = lambda model, key: parent if model is Task else campaign if model is AlphaCampaign else mandate
+    review = SimpleNamespace(task_type='alpha_strategy_review', input_contract={
+        'subject': {'review_scope': 'method_escalation_assessment', 'producer_task_id': str(parent.id),
+            'assessment_campaign_id': str(campaign.id), 'assessment_campaign_digest': campaign.campaign_digest},
+        'review_kind': 'method_escalation_assessment',
+        'qualification': {'artifact_bundle': {'method_escalation_packet': deepcopy(packet)}}})
+    if fault == 'expired':
+        mandate.valid_until = datetime.now(timezone.utc)-timedelta(seconds=1)
+    elif fault == 'revoked':
+        campaign.status = 'cancelled'
+    elif fault == 'policy':
+        campaign.specification.pop('method_escalation_policy')
+    elif fault == 'packet':
+        review.input_contract['qualification']['artifact_bundle']['method_escalation_packet'] = {}
+    elif fault == 'kind':
+        review.input_contract['review_kind'] = 'strategy_spec'
+    if fault:
+        with pytest.raises(HTTPException):
+            service.require_current_method_authority(db, review)
+    else:
+        service.require_current_method_authority(db, review)
+
+
+@pytest.mark.parametrize('pending', [True, False])
+def test_author_deferral_waits_for_assessment_without_accepting_or_restarting(monkeypatch, pending):
+    from app.services import method_escalation_assessment, alpha_method_recovery, alpha_campaign
+    from app.services.alpha_requirements_handoff import RequirementsPending
+    db, campaign, source, parent, request, _, _ = fixture()
+    task = SimpleNamespace(id=uuid4(), status='succeeded', input_contract=request)
+    result = {'state': {'status': 'deferred', 'reason': 'await_authority_or_capacity',
+        'escalation': {'action': 'escalate'}}, 'result_digest': 'a'*64}
+    receipt = {'schema_version': 'method-escalation-assessment-receipt-v1',
+        'scientific_approval': False, 'execution_authority': False}
+    monkeypatch.setattr(service, 'materialize_method_task', lambda *_: task)
+    monkeypatch.setattr(alpha_method_recovery, 'recorded_successor', lambda *_: None)
+    monkeypatch.setattr(service, 'verified_method_result', lambda _: result)
+    monkeypatch.setattr(method_escalation_assessment, 'assess_escalation',
+                        lambda *_: {'pending': True} if pending else receipt)
+    ordinary_review = MagicMock()
+    monkeypatch.setattr(service, 'route_method_review', ordinary_review)
+    events = []
+    monkeypatch.setattr(alpha_campaign, '_append_event', lambda *args: events.append(args[-1]))
+    db.scalar.side_effect = None
+    db.scalar.return_value = None
+    if pending:
+        assert service.advance_method_task(db, campaign, source, parent, request) is task
+        assert campaign.status == 'running'
+        assert not events
+    else:
+        with pytest.raises(RequirementsPending):
+            service.advance_method_task(db, campaign, source, parent, request)
+        assert campaign.status == 'needs_attention'
+        assert campaign.terminal_reason['detail']['independent_assessment'] == receipt
+        assert len(events) == 1
+    ordinary_review.assert_not_called()
+
+
 def ready_task(*, structured=False, consistency=None, projected=False, max_tool_calls=4, observed=False, raw=None):
     raw = deepcopy(raw) if raw is not None else fixture()[4]
     raw['policy']['max_tool_calls'] = max_tool_calls

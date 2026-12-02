@@ -327,6 +327,36 @@ def test_adjudication_requires_explicit_lane_and_cannot_approve_science():
     assert reviews[0].method_adjudication.decision == 'repair'
 
 
+def test_escalation_assessment_requires_dedicated_lane_and_cannot_approve_science():
+    from app.schemas.evaluator_routing import MethodEscalationReview
+    from app.schemas.method_escalation_assessment import ASSESSMENT_CHECKS
+    db, record, receipt, assignments, events = alpha_review_fixture()
+    assignments.pop()
+    events.pop()
+    item = assignments[0]
+    item.review_kind = 'method_escalation_assessment'
+    record.policy['required_review_kinds'] = [item.review_kind]
+    review = MethodEscalationReview(subject_digest=DIGEST, checks=sorted(ASSESSMENT_CHECKS),
+        rationale='An independent advisory assessment, not scientific acceptance.',
+        method_escalation_assessment=dict(packet_digest='a'*64, escalation_digest='b'*64,
+            decision='repair_path_identified', check_evidence={key: ['c'*64] for key in ASSESSMENT_CHECKS},
+            rationale='The evidence supports a possible bounded correction path.',
+            recommended_next_action='A separately authorized correction must pass fresh review.'
+        )).model_dump(mode='json')
+    item.review_digest = digest(review)
+    events[0].payload.update(review_digest=item.review_digest, alpha_strategy_review=review)
+    receipt.assertion['assignments'] = receipt.assertion['assignments'][:1]
+    receipt.assertion['assignments'][0].update(review_kind=item.review_kind,
+        review_digest=item.review_digest, alpha_strategy_review=review)
+    receipt.receipt_digest = digest(receipt.assertion)
+    assert not alpha_strategy_reviews_approved(db, record, subject_digest=DIGEST, producer_agent_id=ONE)
+    reviews = validated_alpha_strategy_reviews(db, record, subject_digest=DIGEST,
+        producer_agent_id=ONE, required_review_kinds=('method_escalation_assessment',))
+    assert reviews is not None
+    assert reviews[0].method_escalation_assessment.decision == 'repair_path_identified'
+    assert reviews[0].verdict == 'reject'
+
+
 def test_original_drafter_cannot_review_on_another_executor_slot():
     db, record, _, _, _ = alpha_review_fixture()
     assert not alpha_strategy_reviews_approved(

@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.method_verdict import MethodVerdict
 from app.schemas.method_adjudication import MethodAdjudication
+from app.schemas.method_escalation_assessment import MethodEscalationAssessment
 
 
 class EvaluatorProfileCreate(BaseModel):
@@ -85,8 +86,14 @@ class MethodAdjudicationReview(AlphaStrategyReview):
     method_adjudication: MethodAdjudication
 
 
+class MethodEscalationReview(AlphaStrategyReview):
+    verdict: Literal['reject'] = 'reject'
+    method_escalation_assessment: MethodEscalationAssessment
+
+
 def parse_strategy_review(value):
-    cls = (MethodAdjudicationReview if isinstance(value, dict) and 'method_adjudication' in value
+    cls = (MethodEscalationReview if isinstance(value, dict) and 'method_escalation_assessment' in value
+           else MethodAdjudicationReview if isinstance(value, dict) and 'method_adjudication' in value
            else MethodStrategyReview if isinstance(value, dict) and "method_verdict" in value else AlphaStrategyReview)
     return cls.model_validate(value)
 
@@ -95,7 +102,7 @@ class EvaluatorAssignmentComplete(BaseModel):
     evaluator_agent_id: uuid.UUID
     review_id: str = Field(min_length=1, max_length=150)
     review_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    alpha_strategy_review: MethodAdjudicationReview | MethodStrategyReview | AlphaStrategyReview | None = None
+    alpha_strategy_review: MethodEscalationReview | MethodAdjudicationReview | MethodStrategyReview | AlphaStrategyReview | None = None
 
 
 class EvaluatorProfileResponse(BaseModel):

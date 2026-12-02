@@ -511,7 +511,8 @@ def activate_campaign(
         raise HTTPException(409, "Only an awaiting campaign can be activated.")
     if campaign.campaign_digest != payload.expected_campaign_digest:
         raise HTTPException(409, "Campaign digest changed before activation.")
-    if campaign.specification.get('method_design_requests') and payload.actor != 'founder-operator':
+    if (campaign.specification.get('method_design_requests') or
+            campaign.specification.get('method_escalation_assessment_requests')) and payload.actor != 'founder-operator':
         raise HTTPException(403, 'Method episode commissioning requires explicit campaign activation.')
     if payload.actor == "alpha-continuous-director":
         if campaign.specification.get("execution_protocol") != "alpha004-delegated-v1":
@@ -1779,7 +1780,7 @@ def _materialize_strategy_review_tasks(
                 objective="Review the exact frozen native card/implementation; retain explicit findings without execution authority.",
                 risk_level=0,
                 created_by="alpha-campaign-director",
-                max_attempts=1 if subject.get("review_scope") in {"method_design", "method_adjudication"} else 2,
+                max_attempts=1 if subject.get("review_scope") in {"method_design", "method_adjudication", "method_escalation_assessment"} else 2,
                 required_capabilities=[
                     f"alpha-strategy-review-{assignment.review_kind}"
                 ],
@@ -2200,6 +2201,10 @@ def _advance_governed_pipeline_ready(db: Session, campaign: AlphaCampaign) -> Ta
         return None
     source = queue[campaign.hypothesis_count]
     campaign.terminal_reason = {}
+    candidate_key = str(source.get('discovery_candidate_id', source['source_candidate_id']))
+    if candidate_key in (campaign.specification.get('method_escalation_assessment_requests') or {}):
+        from app.services.method_escalation_assessment import advance_assessment_request
+        return advance_assessment_request(db, campaign, candidate_key)
     draft = db.scalar(
         select(Task).where(
             Task.task_number == _stage_task_number(campaign, source, "D")

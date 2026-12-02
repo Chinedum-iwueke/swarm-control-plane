@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from swarm_worker.method_verdict_contract import MethodVerdict
 from swarm_worker.method_adjudication_contract import MethodAdjudication
+from swarm_worker.method_escalation_assessment import MethodEscalationAssessment
 from swarm_worker.review_context import review_context
 
 
@@ -40,6 +41,11 @@ class MethodAdjudicationReview(StrategyReviewVerdict):
     method_adjudication: MethodAdjudication
 
 
+class MethodEscalationReview(StrategyReviewVerdict):
+    verdict: Literal['reject'] = 'reject'
+    method_escalation_assessment: MethodEscalationAssessment
+
+
 class AlphaStrategyReviewContract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -51,7 +57,7 @@ class AlphaStrategyReviewContract(BaseModel):
     evaluator_agent_id: UUID
     evaluator_profile_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     evaluator_package_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    review_kind: Literal["strategy_spec", "causality_leakage", "method_adjudication"]
+    review_kind: Literal["strategy_spec", "causality_leakage", "method_adjudication", "method_escalation_assessment"]
     subject_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     subject: dict[str, Any]
     qualification: dict[str, Any]
@@ -60,6 +66,8 @@ class AlphaStrategyReviewContract(BaseModel):
 
     @model_validator(mode="after")
     def exact_subject(self):
+        if (self.review_kind == 'method_escalation_assessment') != (self.subject.get('review_scope') == 'method_escalation_assessment'):
+            raise ValueError('Escalation assessment requires its dedicated review kind')
         if (self.review_kind == 'method_adjudication') != (self.subject.get('review_scope') == 'method_adjudication'):
             raise ValueError('Adjudication requires its dedicated review kind')
         review_context(self.model_dump(mode="json"))
@@ -72,6 +80,12 @@ class AlphaStrategyReviewContract(BaseModel):
                 review_digest(self.qualification[field]) != self.subject.get(binding)
             ):
                 raise ValueError("Review artifacts differ from the routed subject")
+        if self.review_kind == 'method_escalation_assessment':
+            packet = self.qualification['artifact_bundle'].get('method_escalation_packet', {})
+            if (packet.get('source_commit') != self.base_ref
+                    or self.subject.get('packet_digest') != review_digest(packet)
+                    or self.qualification['card'] != packet.get('proposal')):
+                raise ValueError('Escalation packet differs from the exact routed source/proposal')
         if str(self.evaluator_agent_id) in self.subject.get("producer_agent_ids", []):
             raise ValueError("Producer cannot review its own strategy")
         return self

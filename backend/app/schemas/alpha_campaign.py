@@ -40,6 +40,19 @@ class MethodExecutionPreparationRequest(StrictModel):
     allow_smoke_execution: bool = False
 
 
+class MethodEscalationAssessmentRequest(StrictModel):
+    task_id: uuid.UUID
+    result_digest: str = Field(pattern=_DIGEST)
+    packet_digest: str = Field(pattern=_DIGEST)
+    valid_until: datetime
+
+    @model_validator(mode='after')
+    def timezone_required(self):
+        if self.valid_until.tzinfo is None:
+            raise ValueError('Assessment expiry must include a timezone')
+        return self
+
+
 class AlphaCampaignBudget(StrictModel):
     max_hypotheses: int = Field(ge=1, le=100)
     max_total_trials: int = Field(ge=1, le=10_000)
@@ -95,6 +108,8 @@ class AlphaCampaignCreate(StrictModel):
     research_mandate_digest: str | None = Field(default=None, pattern=_DIGEST)
     method_design_requests: dict[str, MethodTaskContract] | None = Field(default=None, max_length=100)
     method_dispute_policy: Literal['independent_once'] | None = None
+    method_escalation_policy: Literal['independent_once'] | None = None
+    method_escalation_assessment_requests: dict[str, MethodEscalationAssessmentRequest] | None = Field(default=None, max_length=100)
     method_engineering_requests: dict[str, MethodEngineeringRequest] | None = Field(default=None, max_length=100)
     method_execution_preparation_requests: dict[str, MethodExecutionPreparationRequest] | None = Field(default=None, max_length=100)
 
@@ -105,6 +120,17 @@ class AlphaCampaignCreate(StrictModel):
                 raise ValueError('Execution preparation requires a method request without new engineering authority')
         if self.method_dispute_policy and not self.method_design_requests:
             raise ValueError('Method dispute policy requires explicit method requests')
+        if self.method_escalation_policy and not (self.method_design_requests or self.method_escalation_assessment_requests):
+            raise ValueError('Method escalation assessment requires explicit method requests')
+        if self.method_escalation_assessment_requests:
+            if (self.method_escalation_policy != 'independent_once'
+                    or self.execution_protocol != 'alpha004-delegated-v1'
+                    or self.research_mandate_id is None or self.research_mandate_digest is None):
+                raise ValueError('Historical assessment requires explicit governed mandate and policy')
+            for key in self.method_escalation_assessment_requests:
+                if any(key in (items or {}) for items in (self.method_design_requests,
+                        self.method_engineering_requests, self.method_execution_preparation_requests)):
+                    raise ValueError('Historical assessment cannot also authorize authoring or execution')
         for key, request in (self.method_engineering_requests or {}).items():
             if (key not in (self.method_design_requests or {})
                     or request.contract.base_ref != self.bulletproof_source_commit):

@@ -538,10 +538,17 @@ def complete_strategy_review_task(db: Session, task: Task, agent: Agent, result:
     try:
         route_id = UUID(contract["route_id"])
         assignment_id = UUID(contract["assignment_id"])
-        from app.schemas.evaluator_routing import parse_strategy_review, MethodStrategyReview, MethodAdjudicationReview
+        from app.schemas.evaluator_routing import parse_strategy_review, MethodStrategyReview, MethodAdjudicationReview, MethodEscalationReview
         review = parse_strategy_review(result["summary"]["alpha_strategy_review"])
         is_method = contract.get("subject", {}).get("review_scope") == "method_design"
         is_adjudication = contract.get("subject", {}).get("review_scope") == "method_adjudication"
+        is_assessment = contract.get('subject', {}).get('review_scope') == 'method_escalation_assessment'
+        if is_assessment != isinstance(review, MethodEscalationReview):
+            raise ValueError('Escalation assessment type differs from assigned scope')
+        if is_assessment:
+            from app.schemas.method_escalation_assessment import validate_escalation_assessment
+            validate_escalation_assessment(review.method_escalation_assessment,
+                contract['qualification']['artifact_bundle']['method_escalation_packet'], digest)
         if is_method != isinstance(review, MethodStrategyReview):
             raise ValueError("Review type differs from assigned scope")
         if is_adjudication != isinstance(review, MethodAdjudicationReview):
@@ -752,7 +759,7 @@ def validated_alpha_strategy_reviews(
         or str(route.producer.get("agent_id")) != str(producer_agent_id)
         or producer_agent_id is None
         or set(required_review_kinds) not in (
-            {"strategy_spec", "causality_leakage"}, {"method_adjudication"})
+            {"strategy_spec", "causality_leakage"}, {"method_adjudication"}, {"method_escalation_assessment"})
         or not set(required_review_kinds).issubset(
             set(route.policy.get("required_review_kinds", []))
         )
@@ -840,13 +847,15 @@ def validated_alpha_strategy_reviews(
                 return None
         reviewed_identities.append(identity)
         try:
-            from app.schemas.evaluator_routing import parse_strategy_review, MethodAdjudicationReview
+            from app.schemas.evaluator_routing import parse_strategy_review, MethodAdjudicationReview, MethodEscalationReview
             review = parse_strategy_review(
                 matching[0].payload.get("alpha_strategy_review")
             )
         except ValueError:
             return None
         if (assignment.review_kind == 'method_adjudication') != isinstance(review, MethodAdjudicationReview):
+            return None
+        if (assignment.review_kind == 'method_escalation_assessment') != isinstance(review, MethodEscalationReview):
             return None
         if (
             review.subject_digest != subject_digest

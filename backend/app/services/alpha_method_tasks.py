@@ -97,13 +97,24 @@ def require_current_method_authority(db, task):
             raise HTTPException(409, 'Accepted-method engineering authority is no longer current.') from exc
         return
     if (task.task_type == 'alpha_strategy_review'
-            and task.input_contract.get('subject', {}).get('review_scope') in {'method_design', 'method_adjudication'}):
+            and task.input_contract.get('subject', {}).get('review_scope') in {'method_design', 'method_adjudication', 'method_escalation_assessment'}):
         from uuid import UUID
         from fastapi import HTTPException
         try:
             parent = db.get(Task, UUID(task.input_contract['subject']['producer_task_id']))
             if parent is None or parent.task_type != 'alpha_method_design':
                 raise ValueError('missing method parent')
+            if task.input_contract['subject']['review_scope'] == 'method_escalation_assessment':
+                from app.services.method_escalation_assessment import require_assessment_authority
+                subject = task.input_contract['subject']
+                campaign = db.get(AlphaCampaign, UUID(subject['assessment_campaign_id']))
+                if (campaign is None or campaign.campaign_digest != subject['assessment_campaign_digest']
+                        or task.input_contract['review_kind'] != 'method_escalation_assessment'):
+                    raise ValueError('Escalation assessment campaign changed')
+                packet = require_assessment_authority(db, campaign, parent)
+                if task.input_contract['qualification']['artifact_bundle']['method_escalation_packet'] != packet:
+                    raise ValueError('Escalation assessment not authorized or packet changed')
+                return
             require_current_method_authority(db, parent)
             packet = verified_method_result(parent)['review_packet']
             if task.input_contract['qualification']['artifact_bundle']['method_review_packet'] != packet:
@@ -428,6 +439,12 @@ def advance_method_task(db, campaign, source, parent, request):
             else:
                 campaign.next_action = 'await_bounded_native_shape_correction'
                 return correction
+        assessment = None
+        if state['status'] == 'deferred' and state.get('escalation'):
+            from app.services.method_escalation_assessment import assess_escalation
+            assessment = assess_escalation(db, campaign, task)
+            if assessment and assessment.get('pending'):
+                return task
         campaign.status = 'needs_attention'
         campaign.next_action = 'method_design_deferred'
         campaign.terminal_reason = {'category': 'method_design_deferred',
@@ -435,6 +452,17 @@ def advance_method_task(db, campaign, source, parent, request):
                        'result_digest': result['result_digest']}}
         if state.get('escalation'):
             campaign.terminal_reason['detail']['escalation'] = state['escalation']
+        if assessment:
+            campaign.terminal_reason['detail']['independent_assessment'] = assessment
+            prior = db.scalar(select(AlphaCampaignEvent).where(
+                AlphaCampaignEvent.campaign_id == campaign.id,
+                AlphaCampaignEvent.event_type == 'method_escalation_assessed',
+                AlphaCampaignEvent.payload['task_id'].astext == str(task.id)))
+            payload = {'task_id': str(task.id), 'receipt': assessment}
+            if prior is None:
+                _append_event(db, campaign, 'method_escalation_assessed', 'alpha-campaign-director', payload)
+            elif prior.payload != payload:
+                raise ValueError('Recorded escalation assessment changed')
         raise RequirementsPending()
     identity = task_producer_identity(db, task)
     if identity is None:

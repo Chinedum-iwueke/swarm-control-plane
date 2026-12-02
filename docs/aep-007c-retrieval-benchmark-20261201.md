@@ -119,7 +119,112 @@ tests cover matching/mismatched images, stopped containers and inspection failur
 The rollout runbook now requires consumer parity checks; a genuine automatic
 handoff must still be observed after campaign activation.
 
-### Remaining checks
+### Observed commissioning outcome
+
+After exact founder campaign approval, `579fa891-0b50-446c-a25d-242849b768c1`
+automatically advanced through successful draft task
+`c9f3f577-0bbe-4e92-a559-75a0f35387ea` to method task
+`46c2a715-9e47-4c3c-8cad-ad1d97be317f`. The method result digest is
+`43ea3ae352ef47d8663bc3bf7b0c47aecbe69162438292e2aa4d2fe21fba8479`.
+It deferred after one model call and one diagnostic, with no investigation or
+correction. The director then recorded `completed_no_candidate` automatically.
+No manual reconciliation was used for either handoff. This proves automatic
+orchestration of this deferral, not successful scientific recovery or engineering.
+
+The author now explicitly acknowledges available capacity. Its claim is missing
+scientific support/amendment authority, not exhausted calls. Three model calls and
+five tools remain unspent, but the closed episode must not be restarted.
+
+### Deferral assessment
+
+Read-only comparison against original review tasks
+`e4ec3dde-0734-4eab-8cd5-976cd957005d` and
+`c2900cd6-81cb-4d68-82aa-483db4d697bf` establishes:
+
+- The method's sign-only/HAC text conflicts with frozen stronger requirements.
+  This is a real specification defect, not a missing-results objection.
+- The reviewers explicitly allow canonical methodological evidence or an
+  independently justified derivation for dependence treatment. An exact-asset
+  publication or observed backtest is not explicitly required.
+- Their conditional estimation-only alternative does not override the founder's
+  subsequent choice to retain and justify the stronger requirements.
+- The author distinguishes missing justification from proven infeasibility but
+  declines further investigation. That refusal has not been independently
+  assessed and is not proof that no valid derivation or design exists.
+- Retaining predeclared thresholds does not establish their economic relevance,
+  attainable precision or valid inferential coverage. None is certified here.
+
+`backend/app/services/alpha_method_adjudication.py::adjudicate_method` only routes
+a dispute after independent method reviewers reject a packet. It cannot currently
+assess an author's self-deferral before a review packet exists. The present
+campaign also disallows repeat adjudication. Do not manufacture a ready packet,
+reinterpret author escalation as an independent verdict, or silently create a
+paid reviewer outside that authority.
+
+The next routing design should distinguish an author-reported evidence gap from
+controller-observed capacity exhaustion, retain the claim and its evidence, and
+permit an explicitly authorized independent assessment without conferring
+scientific approval or execution authority. It must be bounded and idempotent,
+preserve reviewer independence and historical charges, and support confirmation
+of a legitimate deferral as well as a supported repair recommendation. This is
+an identified operational gap. The December 2 local increment below addresses
+assessment routing; it has not been commissioned in production.
+
+### December 2: independent author-escalation assessment (local)
+
+`method_escalation_policy: independent_once` is an explicit campaign opt-in,
+not a new default or permission inherited from historical adjudication. For a
+verified deferred method result, `assess_escalation` in
+`backend/app/services/method_escalation_assessment.py` locks the campaign and
+publishes at most one assessment route per candidate. Reconciliation waits for
+that route before preserving the assessment beside the original deferral.
+Changed packets are rejected on replay. Closed historical campaigns are not
+reopened.
+
+The packet retains the complete initial catalog, directly cited observations,
+current proposal, frozen requirements, definition dependencies, original claim,
+policy and actual accounting. It also records the source mandate and deadline.
+`MethodEscalationReview` is a distinct non-approving result, with evidence-bound
+checks for authority, remaining capacity, scientific support and permitted
+alternatives. Decisions are `confirm_deferral`, `repair_path_identified` or
+`insufficient_evidence`; all have `scientific_approval=false` and
+`execution_authority=false`.
+
+The existing independent review executor performs one read-only model invocation
+subject to the provider-capacity circuit. The existing method reviewer can opt
+into the dedicated capability via a new registered profile; no additional agent
+runtime is required. Author identity exclusion and normal routed-profile custody
+still apply. Lease start/heartbeat authority validation rejects an expired,
+revoked or changed assessment authority, policy or packet.
+
+A fresh campaign can instead use `method_escalation_assessment_requests`, binding
+the historical task ID, result digest, packet digest and a new assessment expiry.
+This path dispatches before drafting and cannot share that candidate's scope with
+authoring, engineering or execution requests. It reads the original terminal
+result without renewing its old authority. The assessment campaign and mandate
+must be independently activated and current, with matching source and digests.
+
+Read-only replay against real task `46c2a715-9e47-4c3c-8cad-ad1d97be317f`
+produced assessment packet
+`d007cd58089c56c927a09bb80c4e9e417586b11225562ae995e8e693c6f30279`:
+220,373 bytes, 33 evidence documents, five requirements and nine dependencies.
+The worker accepted the exact contract using the existing lossless file transport
+with a 3,301-byte index. No model was invoked and no live record was mutated.
+
+Focused regression verification: 442 backend tests passed; 93 worker tests passed
+with 12 existing conditional skips. This includes current authority rechecks,
+wrong-lane and self-review rejection, changed evidence, route replay, all three
+assessment decisions, large-packet read-only evidence access, historical
+assessment without author reruns, and rejection of scientific-approval output.
+
+Remaining work: deployment, registered reviewer capability, fresh exact-digest
+commissioning authority and an observed independent assessment. This increment
+records advisory evidence and does **not** automatically execute a recommended
+repair, certify the author's scientific claim, produce an accepted method,
+authorize engineering or start a backtest. Bounded repair continuation must use
+an explicitly authorized successor and preserve prior charges and findings.
+
+### Retrieval acceptance checklist
 
 1. Freeze replayable, access-scoped query/object judgments for more than the
    current hypothesis: methods, economic mechanisms, exact identifiers and

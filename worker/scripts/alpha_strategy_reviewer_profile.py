@@ -12,16 +12,20 @@ ROLES = {"spec": "strategy_spec", "causality": "causality_leakage", "method": "m
 
 
 def ensure_profile(
-    client, state, role, provider, model_family, profile_version="1.0.1"
+    client, state, role, provider, model_family, profile_version="1.0.1", *,
+    include_escalation_assessment=False,
 ):
     kind = ROLES[role]
+    if include_escalation_assessment and role != 'method':
+        raise ValueError('Escalation assessment must use the independent method reviewer')
+    kinds = [kind] + (['method_escalation_assessment'] if include_escalation_assessment else [])
     if state["slug"] != f"vm1-alpha-{role}-reviewer":
         raise ValueError("Worker state does not match the selected reviewer role")
     payload = {
         "agent_id": state["agent_id"],
         "profile_version": profile_version,
-        "review_kinds": [kind],
-        "capabilities": [f"alpha-strategy-review-{kind}"],
+        "review_kinds": kinds,
+        "capabilities": [f"alpha-strategy-review-{item}" for item in kinds],
         "provider": provider,
         "model_family": model_family,
         "context_group": f"alpha-independent-{role}-reviewer-v1",
@@ -71,6 +75,8 @@ def main():
     parser.add_argument("--provider", required=True)
     parser.add_argument("--model-family", required=True)
     parser.add_argument("--profile-version", default="1.0.1")
+    parser.add_argument('--include-escalation-assessment', action='store_true',
+        help='Opt in the existing method reviewer; requires its registered capability and a new profile version.')
     args = parser.parse_args()
     if args.state.stat().st_mode & 0o077:
         raise RuntimeError("Reviewer state must not be group/world accessible")
@@ -88,6 +94,7 @@ def main():
             args.provider,
             args.model_family,
             args.profile_version,
+            include_escalation_assessment=args.include_escalation_assessment,
         )
     print(
         json.dumps(

@@ -15,7 +15,7 @@ def canonical(value):
 def review_context(value, *, context_limit=CONTEXT_LIMIT):
     """Bound original evidence, then replace exact repeated subtrees with hash refs."""
     method = value.get("subject", {}).get("review_scope") in {
-        "method_design", "method_adjudication"}
+        "method_design", "method_adjudication", "method_escalation_assessment"}
     if type(context_limit) is not int or not 1024 <= context_limit <= (262144 if method else 128000):
         raise ValueError("Invalid context transport bound")
     raw = canonical(value)
@@ -56,8 +56,15 @@ def review_context(value, *, context_limit=CONTEXT_LIMIT):
               "original_digest": hashlib.sha256(raw.encode()).hexdigest(),
               "root": root, "objects": objects}
     if len(canonical(result).encode()) > context_limit:
-        packet = value.get("qualification", {}).get("artifact_bundle", {}).get("method_review_packet", {})
-        requirements, evidence = packet.get("requirements"), packet.get("evidence")
+        bundle = value.get("qualification", {}).get("artifact_bundle", {})
+        if value.get('subject', {}).get('review_scope') == 'method_escalation_assessment':
+            packet = bundle.get('method_escalation_packet', {})
+            requirements = ['authority_boundary', 'remaining_capacity',
+                            'scientific_support', 'permitted_alternatives']
+        else:
+            packet = bundle.get('method_review_packet', {})
+            requirements = packet.get('requirements')
+        evidence = packet.get("evidence")
         if not requirements or not evidence or len(requirements) > 64:
             raise ValueError("Review context exceeds the bounded contract after lossless deduplication")
         if any(hashlib.sha256(canonical(item).encode()).hexdigest() != key
