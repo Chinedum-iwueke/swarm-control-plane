@@ -14,6 +14,44 @@ def require_dependency_closure(contract):
         raise ValueError('Unresolved active method dependencies: ' + ', '.join(unresolved))
 
 
+def rebind_pending_review_correction(contract, *, rejected_proposal):
+    """Carry unresolved findings across planning-pointer changes, never acceptance."""
+    result = deepcopy(contract)
+    key = result['findings_digest']
+    report = result['evidence_catalog'].get(key)
+    if (not isinstance(report, dict) or digest(report) != key
+            or report.get('schema_version') != 'method-review-correction-v1'
+            or report.get('proposal_digest') != digest(rejected_proposal)
+            or report.get('scientific_approval') is not False
+            or report.get('execution_authority') is not False
+            or not report.get('reviews')
+            or any(r.get('verdict') != 'reject' for r in report['reviews'])):
+        raise ValueError('Pending review correction custody mismatch')
+    old, new = deepcopy(rejected_proposal), deepcopy(result['proposal'])
+    old_ref = old['method'].pop('planning_inputs_digest', None)
+    new_ref = new['method'].pop('planning_inputs_digest', None)
+    if old != new or not old_ref or not new_ref:
+        raise ValueError('Review rebind cannot change scientific content')
+    for ref in (old_ref, new_ref):
+        document = result['evidence_catalog'].get(ref)
+        if not isinstance(document, dict) or digest(document) != ref:
+            raise ValueError('Review rebind lacks planning evidence')
+    if result['evidence_catalog'][new_ref].get('source_commit') != result['base_ref']:
+        raise ValueError('Review rebind source mismatch')
+    if digest(result['proposal']) == report['proposal_digest']:
+        return result
+    successor = deepcopy(report)
+    successor.update(proposal_digest=digest(result['proposal']),
+        source_binding_lineage=dict(parent_findings_digest=key,
+            rejected_proposal_digest=digest(rejected_proposal),
+            previous_planning_inputs_digest=old_ref, planning_inputs_digest=new_ref,
+            source_commit=result['base_ref'], scientific_content_unchanged=True,
+            requires_fresh_review=True))
+    result['evidence_catalog'][digest(successor)] = successor
+    result['findings_digest'] = digest(successor)
+    return result
+
+
 def _scientific_references(contract):
     """Follow content-addressed definitions without treating history as operative."""
     refs = set()

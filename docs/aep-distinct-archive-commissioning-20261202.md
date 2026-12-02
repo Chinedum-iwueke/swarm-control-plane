@@ -773,6 +773,37 @@ candidate call was launched, and no engineering, calibration, backtest, order or
 promotion authority was granted. The shared capability is software-validated;
 candidate-level autonomous recovery and end-to-end certification remain unproven.
 
+The founder approved the fixture mandate and then campaign
+`516e15c7-eaef-412e-815c-e7dc17f45f37`, digest
+`0d06900857db60d3b5f9d34f12919f600ff50b977a0bc679c05b14967e902711`.
+Source-bound planning preserved the previously selected successor partitions;
+the historical pre-selection scientific plan was empty and was not the comparison
+baseline. Column count/digest verification established equivalence between compact
+retained bindings and the full re-attested column list. New coverage-binding lineage
+retains the original eligibility clock and intervals; it is not a fresh lake scan.
+Native report `e23f5129cf6fed7baea37d3aff5ba6386760e32e4d663996505e76a75fb11240`
+was ready. Two scoped operator reconciliations advanced drafting and method design.
+
+Method task `be97af67-a0da-4a6e-bdb2-e0e953ca12af` published
+`6f827c080f0e1d1e6a00998ee8a1adb55837b90b2d861f1e6878a274a9934db8`:
+zero model calls, one static diagnostic, zero repairs. This is **not recovery
+success**: changing the planning pointer changed the proposal digest, while the
+retained correction report still targeted the prior digest. Thus native readiness
+did not dispatch the required reasoning correction. The campaign was cancelled
+before redundant paid review; historical evidence and charges remain intact.
+
+The reusable `rebind_pending_review_correction` preparation helper preserves the
+original report and reviews, permits only a planning-pointer difference, rejects
+scientific-content changes and emits explicit prospective binding lineage. Six
+focused dependency-handoff tests pass. No worker acceptance rule was weakened.
+Unactivated successor `ad7c43c6-1a53-41b6-9e7e-d53096df8b29`, key
+`AEP-DISTINCT-DESIGN-CHOICE-FIXTURES-20261202-R2`, digest
+`ecbb32dbeaa425c44b17eb1aea41215e510e517740c73fd45ad1c82b80000810`,
+uses only three remaining model calls, five tools, two corrections and 1,250,000
+work units, with the original December 2 20:05:51 UTC deadline. Exact activation
+approval remains pending. This preparation repair and cancellation are operator
+interventions; unattended end-to-end autonomy is not established.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
