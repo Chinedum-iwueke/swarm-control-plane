@@ -167,10 +167,10 @@ permit an explicitly authorized independent assessment without conferring
 scientific approval or execution authority. It must be bounded and idempotent,
 preserve reviewer independence and historical charges, and support confirmation
 of a legitimate deferral as well as a supported repair recommendation. This is
-an identified operational gap. The December 2 local increment below addresses
-assessment routing; it has not been commissioned in production.
+an identified operational gap. The December 2 increment below addresses
+assessment routing; observed scientific assessment remains unproven.
 
-### December 2: independent author-escalation assessment (local)
+### December 2: independent author-escalation assessment
 
 `method_escalation_policy: independent_once` is an explicit campaign opt-in,
 not a new default or permission inherited from historical adjudication. For a
@@ -217,8 +217,27 @@ wrong-lane and self-review rejection, changed evidence, route replay, all three
 assessment decisions, large-packet read-only evidence access, historical
 assessment without author reruns, and rejection of scientific-approval output.
 
-Remaining work: deployment, registered reviewer capability, fresh exact-digest
-commissioning authority and an observed independent assessment. This increment
+Deployment: implementation `3904829` and reviewer registration compatibility
+`9ef109f` are on GitHub main. VM2 API and campaign director are healthy/running
+on the same backend image
+`sha256:e743c6256080fc433ea976103769631d0e9e7dc0685f2a0f4ab3e769d73051f9`;
+database current/head both report `d0a2b5f83c71`. The existing VM1 method reviewer
+uses package version 1.1.1 and active profile
+`134a850b-6cff-4f54-8a02-55e00fabc137`, with both method adjudication and
+escalation-assessment capabilities, without action authority. A checkout ownership
+problem was repaired only after confirming each partial-update file matched the
+incoming commit; no historical records or unrelated edits were reset.
+
+The founder approved assessment-only mandate
+`279eeb2f-ac60-4c2e-a5d6-60abcea1bf85`, digest
+`f016568093180e23995da0e30fba209ebc22f2e2c14fc5260f335aa3294a96fa`.
+Campaign `fcfb228a-afa3-4d98-b436-27ada1724fd0`, digest
+`ed8f9cf155153bcf3ddb72724324feb84765899e5072d5bfd5db23a03c19b19c`,
+is registered awaiting separate activation, with an assessment deadline of
+December 2 at 12:42 UTC. It allows one independent read-only assessment call,
+not new drafting, authoring, corrections, diagnostics or execution.
+
+Remaining work: exact campaign activation and observed independent assessment. This increment
 records advisory evidence and does **not** automatically execute a recommended
 repair, certify the author's scientific claim, produce an accepted method,
 authorize engineering or start a backtest. Bounded repair continuation must use
