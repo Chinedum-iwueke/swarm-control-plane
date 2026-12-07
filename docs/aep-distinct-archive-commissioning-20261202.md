@@ -1017,6 +1017,21 @@ further author retry or engineering was started. A successor must preserve the
 actual findings and obtain new bounded authority, not interpret transport
 recovery or partial approval as scientific acceptance.
 
+The campaign closed `completed_no_candidate`. Exact result
+`2e540f23fd1e8c11e1a28c04f988a2e92a75efaeabc1c1f591d995c880809de3`
+and review digests
+`786b436bc26390661e58128a42020d848da84a841073ba97d1c2b12b8a80c190`
+(specification rejection) and
+`4236cb8d30015c95fa4be9216105846682c7a2a7ae93aa6bcf0d91599b2bee45`
+(causality approval) were revalidated before proposing the next authority.
+Mandate `9415fc2f-05aa-4075-9153-fb4d33a8f0b8`, digest
+`9a3f69ac067862c2902417da7fd9b3857fe6ea440d2c4f68ea3ab5209bcf2ae2`,
+is awaiting approval for two new calls, four tools and two corrections with fresh
+reviews. It explicitly proposes a successor-only method deadline of December 7
+20:55:51 UTC rather than silently extending the old 18:55:51 deadline. All
+scientific constraints and historical charges remain unchanged; no engineering
+or execution authority is requested. Separate campaign activation is required.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
