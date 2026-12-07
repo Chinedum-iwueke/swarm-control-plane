@@ -811,6 +811,75 @@ author correction for pending findings; genuine coverage shortfalls defer before
 authoring; checkpoint replay does not repeat model calls. These are synthetic
 offline tests, not evidence of a successful live candidate correction or review.
 
+### December 7 resumption preparation
+
+Live inspection confirmed R2 was never activated and the December 2 mandate is
+expired. No newer task appeared in the inspected latest-task listing. VM1 sudo
+works, but the method worker is inactive/disabled and must be checked before
+authorized dispatch; no broad producer or worker restart was performed.
+
+Fresh proposed mandate `75b1d97d-09b8-431c-a07f-3361bfe113cd`, key
+`ALPHA004-AEP-DESIGN-CHOICE-RESUMPTION-20261207`, exact digest
+`bc67fe2fe1b7339f543a02ff1aa4d411ef385c1bfdc0f450f2a3c66f13f3e398`,
+awaits approval until December 8 at 00:48:23 UTC. It retains source `8d72171`,
+the existing historical BTC binding, proposal and rejection evidence, and proposes
+a separately activated two-hour episode: three model calls, five tools, two
+corrections and 1,250,000 work units. Previous charges remain intact; the expired
+authority is not revived. Backend and worker contracts validate, dependency closure
+passes, and the pending correction report explicitly targets current proposal
+`f68a0f70f8566f6efabd3c0220d1b840c5e1a349f3050034b188beb18b2e7bb4`.
+No scientific content was changed. No paid call, engineering, calibration,
+backtest, order or promotion was launched. Fresh independent reviews and separately
+authorized engineering/execution remain necessary after correction.
+
+The founder subsequently approved that exact December 7 mandate; the API records
+it as active. Campaign `8477ce30-f682-40eb-b556-605401c87729`, key
+`AEP-DISTINCT-DESIGN-CHOICE-RESUMPTION-20261207`, digest
+`359e9b7ae70c7b00fcf2013d1f4eaef8d8d3fb908a8b027a28fa628978a51d55`,
+is registered but awaits separate activation approval. Its method deadline is
+December 7 at 18:55:51 UTC. The proposal and entire evidence catalog compare
+equal to the repaired, never-activated R2 contract; only prospective mandate/time
+bindings change. Backend/worker validation and dependency closure pass. No
+commissioning worker was restarted and no paid candidate work was launched.
+
+The founder subsequently approved campaign activation. The VM1 method worker was
+started without enabling broad throughput. Draft `d639d7a2-594c-4c45-a99b-144887930b01`
+succeeded. Method `82b221c8-8b87-4403-ac7c-7a05c8ab817b` published result
+`e9033c179532fb4d8daaa6373cc63fcd51050987fd41e47e3a9ee2bc0d9ad302`:
+two model calls, three tools and one correction. The model selected four bounded
+synthetic fixture cases itself, corrected the allowed method fields and passed
+native diagnostics. No scientific edits were supplied through chat.
+
+First fresh reviews `f010e5db-56d1-44b8-be42-e56d85e83ef8` and
+`914237f5-ec82-412b-924e-af720f105731` both rejected conflicting QR/SVD rank
+definitions. The existing controller materialized correction task
+`9b5ed191-4a13-4026-b6eb-0435663f5321` within remaining authority, carrying the
+findings without a new scientific instruction. Its result
+`214e321b367dee61ee6c7b14dc3e4931a3921a1b33a368c204f2d8fdb14642af`
+used the final one model call and two tools for one correction and passed native
+diagnostics. Aggregate episode charges are three model calls, five tools, two
+corrections and 1,250,000 reserved work units; independent reviews are separate.
+
+Second fresh causality review `1871b590-9dcf-4144-84a0-e8d2bcf2dd6e` approved
+the exact packet. Specification review `d8c9cbc1-e37c-4954-9781-0077e0a65c6a`
+rejected a residual SVD-rank description in `event_support_rationale` after the
+estimator adopted QR, and incomplete check-to-producer/verifier/receipt mapping.
+The literal cross-field inconsistency was verified in the current proposal.
+Both verdicts remain immutable. The campaign closed `completed_no_candidate`.
+Six scoped operator reconciliations and one worker start were needed; this is not
+unattended orchestration. Tool-directed reasoning and bounded review-driven repair
+were observed, but accepted science, engineering, execution and BT-009 completion
+for this candidate were not.
+
+Proposed mandate `771c2abb-a282-48fd-9268-85d74e8d8a50`, key
+`ALPHA004-AEP-DESIGN-CONSISTENCY-20261207`, exact digest
+`00cb892371dbe5ae924e3305db5037f3257d562c872532b68d245751078e071e`,
+awaits approval for three additional model calls, six tools, two corrections and
+1,500,000 work units followed by fresh independent review. The proposed method
+successor retains the original December 7 18:55:51 UTC deadline and all scientific
+constraints and historical charges. It authorizes neither engineering nor execution;
+campaign activation remains separate. No further author retry was launched.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
