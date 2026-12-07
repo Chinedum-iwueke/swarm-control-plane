@@ -962,6 +962,22 @@ bytes and uses the lossless file-backed format. No model calls were made during
 replay. Forty worker tests and 199 backend method/recovery tests passed.
 Deployment and live terminal publication are pending at this entry.
 
+Repair `bd90a3d` was subsequently pushed to main and deployed to the VM2 API
+and VM1 method worker. API image
+`sha256:6a2c527c63d75b45db818577d17a2f968660300ccb16c9036258c51d62541c0a`
+was healthy. Publication-only task resume completed in 0.856 seconds, preserving
+the blocked state and all counters, with result
+`2f4cacf628893d3a2f5363a292ace4f6a18dcaa84ab3437e79ad249d4f23a673`.
+The third scoped reconciliation closed this campaign `completed_no_candidate`.
+There was no new author call or scientific correction during publication recovery.
+
+Proposed mandate `3745fbfd-b017-4ac8-9784-692bcb5aa231`, digest
+`de152039227b9ff9f3ad5d3daf327fac736da867714f5e0b480c63bdbc83f0b6`,
+awaits approval for one additional model call, two remaining tools and one
+unspent repair slot. It requires retaining the investigation evidence and old
+charges, the original 18:55:51 UTC deadline, fresh review and separate activation.
+It permits no engineering or execution. The pending successor is not active.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
