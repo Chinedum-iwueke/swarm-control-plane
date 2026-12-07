@@ -222,13 +222,27 @@ async def test_current_retrieval_scope_is_explicit_without_rewriting_old_receipt
 
 
 @pytest.mark.parametrize('context', [
-    {'unique': 'x' * 530000},
+    {'unique': 'x' * 1048577},
     {'unique': 'x' * 150000, '$review_ref': 'untrusted'},
 ])
 def test_file_fallback_preserves_raw_and_reference_guards(context):
     from swarm_worker.executors.method_episode import correction_context
     with pytest.raises(ValueError):
         correction_context(context, 128000, allow_file=True)
+
+
+def test_investigation_growth_uses_bounded_lossless_file_context():
+    from swarm_worker.executors.method_episode import correction_context
+    from swarm_worker.review_context import canonical
+    import hashlib
+    context = {'retained': 'x' * 400000, 'observation': 'y' * 150000}
+    result = correction_context(context, 128000, allow_file=True)
+    raw = canonical(context).encode()
+    assert result['schema_version'] == 'method-correction-file-v1'
+    assert result['byte_count'] == len(raw)
+    assert result['original_digest'] == hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError):
+        correction_context(context | {'$review_ref': 'untrusted'}, 128000, allow_file=True)
 
 
 @pytest.mark.asyncio

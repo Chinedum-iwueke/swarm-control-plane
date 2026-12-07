@@ -5,7 +5,8 @@ import json
 import zlib
 
 WIRE_LIMIT = 262144
-EXPANDED_LIMIT = 524288
+# A bounded input catalog plus proposal, tool observations and custody metadata.
+EXPANDED_LIMIT = 1048576
 FORMAT = 'method-task-result-v3'
 
 

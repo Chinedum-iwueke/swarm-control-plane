@@ -47,11 +47,16 @@ def correction_context(context, limit, *, allow_file=False):
                                  'method_correction': context}, context_limit=limit,
                                 retained_history=True)
     except ValueError as exc:
-        # Only the post-deduplication size failure permits a file fallback.
-        # Raw-size, invalid-reference and invalid-limit failures remain closed.
-        if not allow_file or str(exc) != 'Review context exceeds the bounded contract after lossless deduplication':
-            raise
+        # The reviewer transport has a smaller file budget than an author
+        # context containing both the input catalog and new tool observations.
+        from swarm_worker.method_result_transport import EXPANDED_LIMIT
         raw = canonical(context).encode()
+        size_failures = {
+            'Review context exceeds the bounded contract after lossless deduplication',
+            'Review evidence exceeds the bounded contract',
+        }
+        if not allow_file or str(exc) not in size_failures or len(raw) > EXPANDED_LIMIT:
+            raise
         return bounded({'schema_version': 'method-correction-file-v1',
             'file': 'method-correction-evidence.json',
             'original_digest': hashlib.sha256(raw).hexdigest(),

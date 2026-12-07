@@ -46,3 +46,12 @@ def test_encoder_does_not_expand_authorized_bounds():
     value['synthetic'] = 'x'*(EXPANDED_LIMIT+1)
     with pytest.raises(ValueError): encode(value)
     assert decode({'schema_version':'method-task-result-v1'}) == {'schema_version':'method-task-result-v1'}
+
+
+def test_result_retains_catalog_plus_new_observations_above_old_bound():
+    value = fixture()
+    value['synthetic'] = 'x' * 600000
+    value['result_digest'] = digest({k:v for k,v in value.items() if k != 'result_digest'})
+    packed = encode(value)
+    assert len(str(packed)) < 262144
+    assert decode(packed) == value

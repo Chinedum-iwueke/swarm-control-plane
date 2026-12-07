@@ -933,6 +933,35 @@ reserved work units, excluding independent review calls. No candidate science
 was edited in chat. This is observed bounded recovery ending in rejection, not
 successful autonomous engineering or a backtest.
 
+## December 7: Investigation Growth and Terminal Publication
+
+Founder approved mandate `75ae2888-45f0-44b1-b2db-f08ad368ee3c`, digest
+`26b843ff51abe871c75a0f40655866d7efbd9076140efc079ddc4f996a012dd3`,
+and campaign `620afbdc-b156-40f6-bdac-78b889163c37`, digest
+`d0e2ad8c5aa7bfed98e7461bce3afd2ddc4fda7588a1bd1fa854dadf5177ce0d`.
+The unchanged proposal and both rejection receipts were retained. The method-only
+successor permits two calls, four tools and two repairs, preserving the original
+18:55:51 UTC deadline. Two scoped reconciliations routed draft
+`c5f3f95c-0036-42d3-a2ac-294a8f0be8f7` and method task
+`3c3fdd15-0f98-4c26-9ac6-4526f154e90d`.
+
+The method checkpoint is blocked, not corrected: two model reservations, two
+tools, zero repairs, 500,000 reserved work units. An investigation enlarged the
+next context beyond the old 512 KiB file fallback bound; the next proposal
+operation failed before its model invocation. Publishing the blocked result
+then exceeded the separate 512 KiB expanded transport bound. Reservations remain
+charged; publication recovery cannot resume authoring or erase this failure.
+
+The shared correction-file and expanded-result bounds now permit at most 1 MiB,
+covering the bounded input catalog plus proposal and new observations. The
+256 KiB wire limit, document bounds, hashes, source/contract checks, and invalid
+reference checks remain enforced. Backend compact-state validation uses the
+same expanded bound. Static retained-evidence replay verified the exact blocked
+state: 540,081 expanded bytes, 176,316 wire bytes; the next context is 557,257
+bytes and uses the lossless file-backed format. No model calls were made during
+replay. Forty worker tests and 199 backend method/recovery tests passed.
+Deployment and live terminal publication are pending at this entry.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
