@@ -919,6 +919,20 @@ The fifth scoped reconciliation routed fresh reviews
 running; no acceptance is inferred from native readiness. Both correction slots
 are now consumed. Additional method review/contract tests passed: 38 tests.
 
+Both fresh reviews subsequently rejected the packet. They agree that the
+regression-sign falsification gate lacks an explicit response vector/alignment
+and coefficient-solving/replay definition despite specifying design-matrix
+rank and conditioning checks. Causality additionally requires complete
+decision-record justification for held-out partition lengths and other design
+choices; frozen values cannot silently be changed to satisfy that finding.
+The sixth scoped reconciliation closed the campaign `completed_no_candidate`
+with `selected_research_queue_exhausted`. No further
+correction was launched: both permitted repairs are spent. Across this campaign
+the method agent used two model calls, four tools, two repairs and 1,000,000
+reserved work units, excluding independent review calls. No candidate science
+was edited in chat. This is observed bounded recovery ending in rejection, not
+successful autonomous engineering or a backtest.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
