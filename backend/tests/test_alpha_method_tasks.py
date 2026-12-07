@@ -696,6 +696,56 @@ def test_large_method_handoff_keeps_proposal_once_and_hash_bound():
     assert service.method_review_qualification(small)['card'] == small['proposal']
 
 
+def test_large_catalog_crosses_all_method_transport_boundaries(monkeypatch):
+    """One retained catalog must fit input, author context, result and review."""
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from swarm_worker.method_task import MethodTaskContract as WorkerContract
+    from swarm_worker.method_review import method_review_packet
+    from swarm_worker.executors.alpha_method_design import compact_method_result
+    from swarm_worker.executors.method_episode import correction_context
+    from swarm_worker.method_result_transport import encode, canonical, EXPANDED_LIMIT
+    from app.services.review_context import review_context, METHOD_CONTEXT_LIMIT
+
+    raw = fixture()[4]
+    documents = [{'synthetic': ch * 200000} for ch in 'abc']
+    raw['evidence_catalog'].update({service.digest(v): v for v in documents})
+    assert 524288 < len(canonical(raw)) < EXPANDED_LIMIT == METHOD_CONTEXT_LIMIT
+    assert WorkerContract.model_validate(raw).model_dump(mode='json') == MethodTaskContract.model_validate(raw).model_dump(mode='json')
+    author_context = {'proposal': raw['proposal'], 'evidence': raw['evidence_catalog']}
+    author_view = correction_context(author_context, 100000, allow_file=True)
+    assert author_view['schema_version'] == 'method-correction-file-v1'
+    assert author_view['byte_count'] == len(canonical(author_context))
+
+    task = ready_task(raw=raw)
+    result = task.result['summary']['method_episode']
+    state = result['state']
+    diagnostic_envelope = dict(disposition='ready', findings=[], work_units=1,
+                               evidence=deepcopy(state['evidence']))
+    state['evidence'].update(raw['evidence_catalog'])
+    review_evidence = deepcopy(state['evidence'])
+    state['evidence'][service.digest(diagnostic_envelope)] = diagnostic_envelope
+    result['review_packet'] = method_review_packet(state, requirements=raw['requirements'],
+        dependencies=raw['dependencies'], evidence=review_evidence)
+    expected_packet = deepcopy(result['review_packet'])
+    expected_state = deepcopy(state)
+    compact = compact_method_result(result)
+    compact['result_digest'] = service.digest({k: v for k, v in compact.items() if k != 'result_digest'})
+    packed = encode(compact)
+    assert len(canonical(packed)) < 262144
+    task.result['summary']['method_episode'] = packed
+    verified = service.verified_method_result(task)
+    assert verified['state'] == expected_state
+    assert verified['review_packet'] == expected_packet
+    context = {'subject': {'review_scope': 'method_design'},
+               'qualification': service.method_review_qualification(verified['review_packet'])}
+    review_view = review_context(context)
+    assert review_view['schema_version'] == 'review-context-file-v1'
+    assert review_view['original_digest'] == service.digest(context)
+    assert review_view['byte_count'] == len(canonical(context))
+    assert verified['scientific_approval'] is False
+    assert verified['execution_authority'] is False
+
+
 @pytest.mark.parametrize('change', ['identity', 'scope', 'budget', 'source', 'receipt'])
 def test_rehashed_invalid_method_state_cannot_publish(change):
     task = ready_task()
