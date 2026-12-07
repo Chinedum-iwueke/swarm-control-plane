@@ -978,6 +978,45 @@ unspent repair slot. It requires retaining the investigation evidence and old
 charges, the original 18:55:51 UTC deadline, fresh review and separate activation.
 It permits no engineering or execution. The pending successor is not active.
 
+## December 7: Ready Checkpoint Reaches Fresh Review
+
+The transport mandate was subsequently approved, followed by exact activation
+of campaign `cb02f56f-fee5-4b1e-918d-3851ae83cb78`, digest
+`b61849d06cec893d7bbc3d31027f8bb237b16f75cf8e5a8b215dcc849027a33a`.
+Input-contract bounds were also aligned to 1 MiB in `90873f5`, retaining
+individual-document and cardinality limits; 199 backend and 82 worker tests
+passed. No scientific proposal was manually edited to fit transport.
+
+Method task `69764a04-0c0b-4cb8-99e8-1f0a7b0a82c6` used one model call,
+two diagnostics and one correction, reaching `ready_for_independent_review`.
+Its first publication failed at the remaining old 512 KiB review-packet guard.
+Repair `25d6a49` aligns packet construction and producer/consumer reviewer file
+transport with the same 1 MiB ceiling. Eighty-eight worker and 184 backend tests
+passed. Static replay verified the exact ready checkpoint through packet
+construction, encoding, backend verification and reviewer file indexing:
+547,549 packet bytes, 564,825 expanded-result bytes, 185,600 wire bytes.
+
+The repair is on GitHub main and deployed to the VM2 API and VM1 method/review
+workers. API image
+`sha256:a9775301857a6f0a9bb659d001f435a4dcb2b9f099d02dd8f6307ed455c3710b`
+was healthy. Publication-only resume took 1.590 seconds with unchanged counters.
+The third scoped reconciliation routed fresh reviews
+`85e6acc6-d983-467d-a4cb-5804837b2a84` (specification) and
+`c987ef83-9662-432f-a312-195809f0ff3d` (causality), both observed running.
+These infrastructure repairs and scoped reconciliations are operator
+interventions. Native readiness is not independent acceptance or execution
+authority. No engineering, calibration or backtests have been authorized here.
+
+Both reviews completed: causality approved; specification rejected one remaining
+reporting-scale definition. The phrase "frozen training-target SD" lacks an
+explicit training-row/filter selection, variance divisor and finite/zero failure
+rule. The agent's regression correction therefore reached causality acceptance,
+but the complete method is not accepted. The fourth scoped reconciliation was
+requested after both verdicts; the model/correction allowance is spent, so no
+further author retry or engineering was started. A successor must preserve the
+actual findings and obtain new bounded authority, not interpret transport
+recovery or partial approval as scientific acceptance.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
