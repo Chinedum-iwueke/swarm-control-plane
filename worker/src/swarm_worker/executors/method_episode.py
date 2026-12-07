@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shlex
+import sys
 
 from swarm_worker.engineering_episode import EpisodeIntegrityError
 from swarm_worker.method_episode import MethodCapacityUnavailable, bounded
@@ -256,6 +258,23 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 'as infrastructure_repair proposals, never apply or deploy them. Supply evidence '
                 'references, ownership and a recovery condition. A correction still must pass native '
                 'checks and independent review; you cannot declare success.\n' + prompt)
+        from swarm_worker import method_draft_check
+        checker = shlex.join([sys.executable, str(Path(method_draft_check.__file__).resolve())])
+        prompt = (
+            'Mechanical drafting exception to the command restrictions below: you may run only '
+            + checker + ' with prospective JSON on stdin (a quoted shell heredoc is allowed). '
+            'This trusted checker reads stdin only and returns text lengths, remaining characters '
+            'and endings. It does not investigate evidence, execute scientific diagnostics, or '
+            'grant acceptance. Use it before submitting a correct action; revise and recheck within '
+            'this same session when needed. No other computation commands or file writes are allowed. '
+            'Reserve space for every obligation before composing a replacement. At-limit text is '
+            'a truncation warning, not proof of an error. Read the actual final field endings and '
+            'compare against every retained finding; a rationale claiming completion cannot replace '
+            'complete operative text. Never slice text to meet a limit. Remove redundancy without '
+            'dropping definitions or responsibilities; if the full requirements cannot fit within '
+            'authorized fields, report that constraint rather than returning an incomplete replacement. '
+            'Checker success proves text sizes only, not completeness or scientific correctness.\n'
+            + prompt)
         args = ['codex','exec','--ignore-user-config','--ephemeral','--sandbox','read-only',
             '--model',executor._codex_model,'--output-schema',str(schema),
             '--output-last-message',str(output),'-']

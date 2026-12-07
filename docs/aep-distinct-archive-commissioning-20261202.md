@@ -1119,6 +1119,49 @@ activation remain required. The proposed campaign preserves the existing
 20:55:51 UTC method deadline and all scientific constraints. No engineering,
 calibration, backtests, orders or promotion are authorized by this proposal.
 
+The founder subsequently approved that mandate and separately approved campaign
+`e9a64be9-cc52-4891-8bf1-611da0d0fd48`, digest
+`c9cbb5b81c163f0d36577e9600d52954ca314695bf0172eee4c32c3f6090d768`.
+Draft `b3db5a43-afd7-4f66-b8f8-d0a3f1674e4e` succeeded. After scoped operator
+reconciliation, method task `714d7af0-a880-4968-aaf2-060f85f48311` passed the
+previously blocked diagnostic, completed its correction and published verified
+result `f443c089c87d38bc5a20f0316f2e4aa86547f962b294b9d747a8f848a54895bd`.
+It reached `ready_for_independent_review` using one model call, two tools and one
+repair. No candidate-level scientific edit was supplied through chat.
+
+Another scoped reconciliation routed specification review
+`5ce4c46e-0c33-4c0d-a355-758643b2adf1` and causality review
+`3d21142c-855c-4330-af68-230b5f4d5a83`; both were observed running with fresh
+20:01 UTC heartbeats. This is live evidence that the diagnostic-envelope repair
+permits correction and publication. It is not yet independent scientific
+acceptance, unattended transition proof, engineering completion or BT-009
+execution. The operator reconciliations remain interventions.
+
+Both fresh reviews rejected the replacement governance ledger again. Review
+digests are `c736f6151ec3849f683477f50e85d74160e588974301564c6b0d980ff6eb0fa1`
+and `7a0510a94e8fbaefa3807ea89da7e71599ce63b90080d7ebf9fa3eaf8a1452c6`.
+The retained raw author output itself has a 4,000-character
+`event_support_rationale`, ending at `Multiplicity`'s incomplete assignment.
+Its rationale claims to have completed the missing entries, but the actual
+replacement contradicts that claim. No transport component removed the ending.
+The approved model/tool/correction allowance is spent. The next general repair
+should enable bounded in-session validation of prospective replacement size and
+structure before submission, retaining separate semantic review. Passing a size
+check cannot establish completeness or scientific validity; no weaker gate or
+manual scientific rewrite is justified by this failure.
+
+The local `method_draft_check.py` tool accepts only bounded JSON on stdin and
+reports per-string length, remaining space, at-limit warnings and the final 120
+characters. It does not read evidence files, write files, execute input, call a
+model, or certify schema/semantic validity. The read-only author prompt now
+permits this exact mechanical checker within its existing session, instructs
+budgeting complete replacements and rechecking before submission, and forbids
+slicing to meet limits. Registered scientific tool budgets are unchanged.
+Ninety-nine checker/author/adapter tests passed. Replay of the actual rejected
+output identified the saturated 4,000-character field and displayed the missing
+entry's ending, with scientific approval false. Live usage and successful
+semantic correction are not yet proven; new model work requires fresh authority.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

@@ -112,6 +112,9 @@ async def test_investigation_model_adapter_preserves_observations_and_routes_act
     async def model(**kwargs):
         assert 'complete retained definition' in kwargs['prompt']
         assert 'Do not run commands yourself' in kwargs['prompt']
+        assert 'method_draft_check.py' in kwargs['prompt']
+        assert 'Never slice text to meet a limit' in kwargs['prompt']
+        assert 'Checker success proves text sizes only' in kwargs['prompt']
         assert 'An empty search is evidence of a retrieval gap, not proof of scientific infeasibility.' in kwargs['prompt']
         assert 'Separate compound evidence needs into focused methodological queries' in kwargs['prompt']
         assert 'General evidence needs an explicit applicability argument' in kwargs['prompt']
