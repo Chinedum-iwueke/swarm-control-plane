@@ -1032,6 +1032,78 @@ reviews. It explicitly proposes a successor-only method deadline of December 7
 scientific constraints and historical charges remain unchanged; no engineering
 or execution authority is requested. Separate campaign activation is required.
 
+### Reporting-definition activation, December 7
+
+The founder approved mandate `9415fc2f-05aa-4075-9153-fb4d33a8f0b8`
+at 19:32:52 UTC and separately approved activation of campaign
+`d5228a0f-e622-41eb-b978-0841888ee87c`, digest
+`98598c70ffae5e566c31bc4dc24385cb398b410d955c84c0bda0ca86db2355c1`.
+Activation was applied after verifying the exact digest and unexpired scope.
+The successor deadline is 20:55:51 UTC, with two model calls, four tools,
+two corrections and fresh independent reviews. No engineering or execution
+authority is included.
+
+Draft task `b12bb938-033a-4a12-a8ab-a7bac0fe6835` succeeded. Scoped operator
+reconciliation advanced the campaign to method design; method task
+`244ff6aa-f692-4dea-8f78-843b8a416b0e` was observed running without a reported
+failure. Repeated scoped reconciliation requests are operator interventions,
+not evidence of unattended stage transitions. No scientific correction was
+supplied through chat. The campaign execution summary still referenced the
+completed draft, so method activity was verified from the actual task record.
+Scientific acceptance and end-to-end certification remain unproven.
+
+The method task subsequently succeeded and its result passed backend custody
+verification: digest
+`2e9cd88b223c5d5936cf354d2e32e79791276d0ecf8751bf58b49abec2bc7118`,
+status `ready_for_independent_review`, one model call, two tools and one repair.
+Another scoped operator reconciliation routed specification review
+`9a3fe391-51fb-4256-9284-fa116e22665e` and causality review
+`4930858e-c0c2-45ac-afdd-2b6e342d7b04`. Both were observed running with fresh
+19:40 UTC heartbeats and no reported execution failures. Their verdicts remain
+pending; native readiness and successful publication are not scientific approval.
+
+Both reviews subsequently rejected the current governance ledger, which ended
+mid-entry. The original `correction.json` contained the same 4,000-character
+field ending, so this omission originated in author output, not reviewer
+transport. Review digests are
+`174e02e001d254cbaf42fce2d6cc6899588b24629bb314b8b78854cb36587652`
+and `d53c2e1ca75a3295665789dcbc97dac746b2e1216d17bf22a5d05f929217031b`.
+Scoped reconciliation materialized recovery task
+`e1b89a53-481f-447a-ad22-1b1c3e5c67b9` under the existing remaining allowance.
+Its verified result, digest
+`1c952251f81bd3728a1ebecf069cb21d6bf4d86feaddc3b4893d02f8d161f471`,
+was blocked with `invalid_stage_result` / `EpisodeIntegrityError`: zero model
+calls, one diagnostic reservation, zero repairs. Campaign closeout became
+`completed_no_candidate`; this is not successful method completion.
+
+Inspection identified a general diagnostic-envelope mismatch: the successor's
+canonical evidence catalog alone is 527,465 bytes, while the diagnostic envelope
+limit is 524,288 bytes. The requirements adapter copies the whole catalog into
+its diagnostic evidence return, exceeding that bound before receipt overhead.
+The next repair must avoid redundant catalog transport without dropping the
+episode's retained evidence or weakening custody verification. No historical
+charges or results have been rewritten and no engineering was started.
+
+The local repair seeds the contract-bound initial catalog into new episode
+state once. Diagnostic envelopes now carry new evidence, current native
+receipts and documents explicitly cited by findings, rather than duplicating
+all retained documents. Existing checkpoints are not rewritten. Individual
+document and diagnostic-envelope bounds remain unchanged; no scientific fields
+are changed by this repair. Worker regressions passed (117 tests), including
+large-catalog requirements corrections, review provenance, checkpoint reuse and
+invalid/oversized initial evidence. Backend task/recovery/handoff regressions
+passed (209 tests); an initial collection failure was resolved with the existing
+test-only password-file setting. Real retained-task replay, rollout and an
+authorized successor remain pending. The closed campaign cannot be silently
+reopened or have its diagnostic charge refunded.
+
+Offline replay against the actual failed task reproduced the old 529,964-byte
+diagnostic envelope failure. The repaired envelope was 102,771 bytes and retained
+both findings, while all 48 initial documents remained in episode state. The
+isolated replay reached `propose` and then stopped on its deliberately zero
+model budget, with no model calls or live task mutations. This validates transport
+and custody, not scientific acceptance or successful correction.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

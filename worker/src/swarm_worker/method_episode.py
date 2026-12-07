@@ -108,7 +108,7 @@ class MethodEpisode:
 
     def __init__(self, root: Path, *, binding: dict, proposal: dict,
                  policy: MethodEpisodePolicy, diagnose, propose, authorized, model_permitted=None,
-                 investigate=None, investigation_catalog=None):
+                 investigate=None, investigation_catalog=None, initial_evidence=None):
         if set(proposal) != {"scientific_identity", "support_minima", "method"}:
             raise ValueError("explicit scientific identity, support minima and method required")
         if any(not isinstance(value, dict) for value in proposal.values()):
@@ -120,6 +120,14 @@ class MethodEpisode:
                 raise ValueError("invalid immutable binding: " + key)
         self.initial, self.policy = deepcopy(bounded(proposal)), policy
         self.binding = deepcopy(bounded(binding))
+        self.initial_evidence = deepcopy(initial_evidence or {})
+        if self.initial_evidence and 'contract_digest' not in binding:
+            raise ValueError('Initial evidence requires an immutable contract binding')
+        for ref, document in self.initial_evidence.items():
+            bounded(document)
+            if canonical_digest(document) != ref:
+                raise EpisodeIntegrityError('Initial evidence digest mismatch')
+        bounded(self.initial_evidence, 1048576)
         catalog = deepcopy(bounded(investigation_catalog or {}))
         if set(catalog) != set(policy.investigation_tools) or (catalog and investigate is None):
             raise ValueError("investigation requires an exact trusted tool catalog and adapter")
@@ -215,7 +223,7 @@ class MethodEpisode:
         with self.store.locked():
             state = self.store.load()
             if "proposal" not in state:
-                state.update(proposal=deepcopy(self.initial), stage="diagnose", evidence={},
+                state.update(proposal=deepcopy(self.initial), stage="diagnose", evidence=deepcopy(self.initial_evidence),
                     findings=[], tool_calls=0, reserved_work=0,
                     seen_proposals=[canonical_digest(self.initial)], recovery_token=recovery_token,
                     scientific_approval=False, execution_authority=False)

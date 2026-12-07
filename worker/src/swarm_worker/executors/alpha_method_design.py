@@ -18,6 +18,15 @@ from swarm_worker.native_diagnostic_client import NativeDiagnosticClient
 from swarm_worker.native_design_shape import defects, SHAPE
 
 
+def diagnostic_evidence_delta(result, retained):
+    """Keep finding custody and native receipts without repeating retained catalogs."""
+    required = {finding['evidence_digest'] for finding in result['findings']}
+    return {**result, 'evidence': {
+        ref: document for ref, document in result['evidence'].items()
+        if ref in required or retained.get(ref) != document
+        or document.get('schema_version') == 'native-diagnostic-receipt-v1'}}
+
+
 def compact_method_result(document):
     """Transport catalog envelopes by hash; keep the durable episode unchanged."""
     result = deepcopy(document)
@@ -87,7 +96,7 @@ class AlphaMethodDesignExecutor:
             if datetime.now(timezone.utc) >= contract.valid_until:
                 raise ValueError('Method authority expired')
 
-        async def diagnose(proposal, operation, work, remaining):
+        async def diagnostic_result(proposal, operation, work, remaining):
             await check_lease('native_diagnosis')
             evidence_catalog = episode.diagnostic_catalog(contract.evidence_catalog)
             retained = contract.evidence_catalog.get(contract.findings_digest, {})
@@ -196,6 +205,11 @@ class AlphaMethodDesignExecutor:
             return dict(disposition='ready', findings=[], work_units=1,
                 evidence={**contract.evidence_catalog, digest(receipt): receipt})
 
+        async def diagnose(proposal, operation, work, remaining):
+            result = await diagnostic_result(proposal, operation, work, remaining)
+            retained = episode.store.load().get('evidence', {})
+            return diagnostic_evidence_delta(result, retained)
+
         async def propose(context, operation, remaining):
             await check_lease('method_correction')
             # The server validates active mandate and exact campaign activation
@@ -272,7 +286,7 @@ class AlphaMethodDesignExecutor:
             policy=contract.policy, diagnose=diagnose, propose=propose,
             authorized=lambda _: datetime.now(timezone.utc) < contract.valid_until,
             model_permitted=model_permitted, investigate=investigate if catalog else None,
-            investigation_catalog=catalog)
+            investigation_catalog=catalog, initial_evidence=contract.evidence_catalog)
         adapter = correction_proposer(self.engineering, workspace, heartbeat,
             read_evidence=episode.read_evidence, max_context_bytes=contract.policy.max_context_bytes,
             context_evidence=contract.evidence_catalog, requirements=contract.requirements,

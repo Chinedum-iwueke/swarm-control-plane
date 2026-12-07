@@ -10,6 +10,35 @@ from swarm_worker.method_episode import MethodEpisode, MethodEpisodePolicy, Meth
 BINDING = dict(task_id='task-1', source_commit='a'*40, mandate_digest='b'*64, findings_digest='c'*64)
 
 
+@pytest.mark.parametrize('defect', ['unbound', 'digest', 'document_size', 'catalog_size'])
+def test_initial_evidence_preserves_integrity_and_size_bounds(tmp_path, defect):
+    document = {'content': 'x' * (262144 if defect == 'document_size' else 220000)}
+    catalog = {canonical_digest(document): document}
+    binding = {**BINDING, 'contract_digest': 'd' * 64}
+    if defect == 'unbound':
+        binding = BINDING
+    elif defect == 'digest':
+        catalog = {'e' * 64: document}
+    elif defect == 'catalog_size':
+        catalog = {canonical_digest({**document, 'i': i}): {**document, 'i': i}
+                   for i in range(5)}
+    with pytest.raises((ValueError, EpisodeIntegrityError)):
+        episode(tmp_path, binding=binding, initial_evidence=catalog)
+
+
+@pytest.mark.asyncio
+async def test_initial_catalog_is_retained_once_without_diagnostic_duplication(tmp_path):
+    document = {'content': 'retained source'}
+    ref = canonical_digest(document)
+    engine = episode(tmp_path, binding={**BINDING, 'contract_digest': 'd' * 64},
+                     initial_evidence={ref: document})
+    state = await engine.run()
+    assert state['status'] == 'ready_for_independent_review'
+    assert engine.read_evidence(ref) == document
+    assert await engine.run() == state
+    assert state['tool_calls'] == 2
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('models,tools,work,repairs,inspect,correct,investigate', [
     (2, 2, 500000, 1, True, True, True),
