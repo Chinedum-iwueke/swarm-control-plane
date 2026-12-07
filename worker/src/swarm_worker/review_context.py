@@ -4,6 +4,7 @@ import json
 from collections import Counter
 
 RAW_LIMIT = 262144
+METHOD_CONTEXT_LIMIT = 1048576
 CONTEXT_LIMIT = 100000
 REFERENCE = "$review_ref"
 
@@ -19,7 +20,7 @@ def review_context(value, *, context_limit=CONTEXT_LIMIT, retained_history=False
     if type(context_limit) is not int or not 1024 <= context_limit <= (262144 if method else 128000):
         raise ValueError("Invalid context transport bound")
     raw = canonical(value)
-    ordinary_bound = 2 * RAW_LIMIT if method else CONTEXT_LIMIT
+    ordinary_bound = METHOD_CONTEXT_LIMIT if method else CONTEXT_LIMIT
     # Episode history may repeat retained documents. Larger inputs may only
     # leave this function as an inline DAG within the unchanged context limit.
     if retained_history and not method:

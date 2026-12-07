@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from swarm_worker.engineering_episode import EpisodeStore, EpisodeIntegrityError, canonical_digest
 from swarm_worker.method_episode import bounded, MethodCapacityUnavailable
+from swarm_worker.method_result_transport import EXPANDED_LIMIT
 
 
 class ReviewIdentity(BaseModel):
@@ -73,7 +74,7 @@ def method_review_packet(method_state, *, requirements, evidence, dependencies, 
         source_commit=method_state['binding']['source_commit'],
         proposal=deepcopy(method_state['proposal']), requirements=deepcopy(requirements),
         evidence=deepcopy(evidence), dependencies=deepcopy(dependencies),
-        prior_requirements=deepcopy(prior_requirements or {})), 524288)
+        prior_requirements=deepcopy(prior_requirements or {})), EXPANDED_LIMIT)
 
 
 class MethodReviewEpisode:

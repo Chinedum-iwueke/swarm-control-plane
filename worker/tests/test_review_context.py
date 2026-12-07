@@ -53,7 +53,7 @@ def test_rejects_unique_oversize_and_unbounded_raw():
     with pytest.raises(ValueError, match='after lossless'):
         review_context({'subject': {'review_scope': 'method_design'}, 'text': 'x' * 101000})
     with pytest.raises(ValueError, match='evidence exceeds'):
-        review_context({'subject': {'review_scope': 'method_design'}, 'text': 'x' * 525000})
+        review_context({'subject': {'review_scope': 'method_design'}, 'text': 'x' * 1048577})
     value = payload()
     value['subject']['review_scope'] = 'scientific_requirements'
     with pytest.raises(ValueError, match='evidence exceeds'):
@@ -74,7 +74,7 @@ def test_small_legacy_context_is_unchanged():
 
 def test_retained_history_requires_bounded_inline_deduplication():
     value = payload()
-    value['history'] = [value['card']] * 15
+    value['history'] = [value['card']] * 25
     with pytest.raises(ValueError):
         review_context(value)
     packed = review_context(value, retained_history=True)
@@ -88,3 +88,19 @@ def test_retained_history_requires_bounded_inline_deduplication():
     with pytest.raises(ValueError):
         review_context({'subject': {'review_scope': 'method_design'},
                         'text': 'x' * 530000}, retained_history=True)
+
+
+def test_method_file_handoff_above_old_bound_retains_exact_evidence():
+    from swarm_worker.method_result_transport import EXPANDED_LIMIT
+    from swarm_worker.review_context import METHOD_CONTEXT_LIMIT
+    assert METHOD_CONTEXT_LIMIT == EXPANDED_LIMIT
+    evidence = {'text': 'x' * 600000}
+    key = hashlib.sha256(canonical(evidence).encode()).hexdigest()
+    value = {'subject': {'review_scope': 'method_design'}, 'qualification': {
+        'artifact_bundle': {'method_review_packet': {
+            'requirements': {'scope': 'exact evidence'}, 'evidence': {key: evidence}}}}}
+    result = review_context(value)
+    assert result['schema_version'] == 'review-context-file-v1'
+    assert result['evidence_digests'] == [key]
+    assert result['byte_count'] == len(canonical(value).encode())
+    assert result['original_digest'] == hashlib.sha256(canonical(value).encode()).hexdigest()
