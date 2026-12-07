@@ -98,7 +98,8 @@ class MethodTaskContract(BaseModel):
             bounded(self.proposal)
             for document in self.evidence_catalog.values():
                 bounded(document)
-            bounded(self.model_dump(mode='json'), 524288)
+            from app.contracts.method_result_transport import EXPANDED_LIMIT
+            bounded(self.model_dump(mode='json'), EXPANDED_LIMIT)
             return self
         allowed = {'estimator_id', 'meaningful_effect', 'dependence_assumptions',
                    'multiplicity', 'eligibility_policy', 'undefined_replicate_policy', 'calibration', 'calibration_design', 'assurance'}
@@ -146,5 +147,6 @@ class MethodTaskContract(BaseModel):
         bounded(self.proposal)
         for document in self.evidence_catalog.values():
             bounded(document)
-        bounded(self.model_dump(mode='json'), 524288)
+        from app.contracts.method_result_transport import EXPANDED_LIMIT
+        bounded(self.model_dump(mode='json'), EXPANDED_LIMIT)
         return self

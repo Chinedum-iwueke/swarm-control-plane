@@ -46,10 +46,11 @@ def test_method_input_aggregate_bounds_match_worker_without_expanding_documents(
     from swarm_worker.method_task import MethodTaskContract as WorkerContract
     from swarm_worker.engineering_episode import EpisodeIntegrityError
     request = fixture()[4]
-    documents = [{'ordinal':i, 'text':'x'*9000} for i in range(32)]
-    request['evidence_catalog'] = {service.digest(v):v for v in documents}
-    assert MethodTaskContract.model_validate(request).model_dump(mode='json') == WorkerContract.model_validate(request).model_dump(mode='json')
-    for count, width in [(65, 1), (1, 270000), (64, 9000)]:
+    for count in (32, 64):
+        documents = [{'ordinal':i, 'text':'x'*9000} for i in range(count)]
+        request['evidence_catalog'] = {service.digest(v):v for v in documents}
+        assert MethodTaskContract.model_validate(request).model_dump(mode='json') == WorkerContract.model_validate(request).model_dump(mode='json')
+    for count, width in [(65, 1), (1, 270000), (64, 17000)]:
         documents = [{'ordinal':i, 'text':'x'*width} for i in range(count)]
         request['evidence_catalog'] = {service.digest(v):v for v in documents}
         for model in (MethodTaskContract, WorkerContract):
