@@ -1104,6 +1104,21 @@ isolated replay reached `propose` and then stopped on its deliberately zero
 model budget, with no model calls or live task mutations. This validates transport
 and custody, not scientific acceptance or successful correction.
 
+Repair `e920897` was pushed to GitHub `main` and deployed by restarting only
+`invariance-swarm-alpha-method-designer.service` on VM1 at 19:50:31 UTC.
+The unit was verified active/running with PID 354140. No API image or Bulletproof
+source change was needed. The repeated worker test run passed all 117 tests.
+Mandate `a8422935-3146-4c14-9e8b-b3251cdd11f1`, key
+`ALPHA004-AEP-DIAGNOSTIC-DELTA-20261207`, digest
+`c426c58d68b58f1a80aa801e068c37b5186f56bcbd716be32833635ee935e239`,
+was prepared and remains `awaiting_approval`. It retains one unspent model call
+and one correction slot, and requests two tools: one remaining and one additional
+diagnostic allowance. Corresponding work is 500,000 units; the previous 250,000
+reservation remains charged. Fresh independent reviews and separate campaign
+activation remain required. The proposed campaign preserves the existing
+20:55:51 UTC method deadline and all scientific constraints. No engineering,
+calibration, backtests, orders or promotion are authorized by this proposal.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:
