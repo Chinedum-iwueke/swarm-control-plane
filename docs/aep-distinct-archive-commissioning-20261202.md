@@ -880,6 +880,45 @@ successor retains the original December 7 18:55:51 UTC deadline and all scientif
 constraints and historical charges. It authorizes neither engineering nor execution;
 campaign activation remains separate. No further author retry was launched.
 
+## December 7: Consistency Campaign and Review Schema Recovery
+
+The consistency mandate above was approved, followed by exact activation of
+campaign `6f3f680f-71b6-4351-bf92-9cd0f5aec8c2`, digest
+`a93c2796a153600d6e3a515def91e28b1c3b0172880c2280129befe9bcdad6f5`.
+The earlier pending-approval statement is historical. Method task
+`a50b07c2-154a-4adb-8d74-ba4f9089b8d2` completed one model call, two tools
+and one correction, publishing result
+`f12a35a51481dc809ae115650d3f08e51617d6d9d2f28a5dec35541ef27edefc`.
+Native readiness was not scientific acceptance.
+
+Specification reviewer `6d4799e3-8086-4824-8595-2d042d01636e` rejected
+the incomplete governance matrix. Causality reviewer
+`09d9080d-84f4-4906-8d42-52d146dc2408` initially failed publication because
+one finding combined three criterion names into a field requiring one exact
+requirement key. The shared reviewer output schema now enumerates permitted
+criterion keys and evidence digests, preserving strict downstream validation.
+Focused executor tests: 23 passed, 12 skipped. An operator restarted the idle
+causality worker and resumed that failed task once; no finding was rewritten.
+The fresh review published a rejection covering incomplete governance and
+insufficient justification of numerical stability constants.
+
+The fourth scoped reconciliation created correction task
+`c41606bd-504e-46fe-9d28-e06aa7776ccf`, observed running at 18:14 UTC,
+within the original remaining campaign allowance and deadline. Both full
+reviews are carried into controller-generated correction. No operator scientific
+edits, engineering, calibration or backtests were authorized by this activation.
+The schema repair and retry are operator interventions, not autonomous recovery
+proof; final correction and fresh review outcomes remain pending at this entry.
+
+The correction subsequently completed, result
+`6aa358be88d14a5f43364b28a7d3299c906c6c52d10508033189e2ef104a62be`,
+with one model call, two tools, one correction and 500,000 reserved work units.
+The fifth scoped reconciliation routed fresh reviews
+`181d0581-52ca-4c18-b6d0-5aaa40a7a0e8` (specification) and
+`35901568-fa68-4244-990c-54eed9c3ba62` (causality). Both were observed
+running; no acceptance is inferred from native readiness. Both correction slots
+are now consumed. Additional method review/contract tests passed: 38 tests.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

@@ -122,6 +122,11 @@ class AlphaStrategyReviewExecutor:
         if method_scope and not adjudication_scope and not assessment_scope:
             packet = contract.qualification['artifact_bundle']['method_review_packet']
             keys = sorted(packet['requirements'])
+            finding = document['$defs']['MethodFinding']['properties']
+            finding['criterion']['enum'] = keys
+            finding['evidence_digests']['items'] = {
+                'type': 'string', 'enum': sorted(packet['evidence']),
+            }
             document['$defs']['MethodVerdict']['properties']['checks'] = {
                 'type': 'array', 'minItems': len(keys), 'maxItems': len(keys),
                 'items': {'type': 'string', 'enum': keys},

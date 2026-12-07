@@ -141,6 +141,9 @@ async def test_read_only_reviewer_retains_real_verdict_without_execution_authori
                 checks = schema['$defs']['MethodVerdict']['properties']['checks']
                 assert checks['items']['enum'] == sorted(packet['requirements'])
                 assert checks['minItems'] == checks['maxItems'] == len(packet['requirements'])
+                finding = schema['$defs']['MethodFinding']['properties']
+                assert finding['criterion']['enum'] == sorted(packet['requirements'])
+                assert finding['evidence_digests']['items']['enum'] == sorted(packet['evidence'])
             elif scope:
                 assert "Do not reject solely because correctly specified post-construction checks" in prompt
                 assert "Precision arithmetic does not establish adequate power" in prompt
