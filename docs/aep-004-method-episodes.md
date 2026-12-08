@@ -121,7 +121,7 @@ The initial live targeted-edit response failed before application: two individua
 bounded replacements reconstructed a 7,376-character estimator against the native
 4,000-character limit. No correction receipt or review-ready successor was produced.
 
-The local follow-up extends `method_draft_check.py` with the stdin envelope
+The follow-up extends `method_draft_check.py` with the stdin envelope
 `definition-reconstruction-request-v1`: exact current `method`,
 `allowed_method_fields`, and prospective `definition_edits`. It reuses the same
 digest/scope/dependency validation and lossless reconstruction as the application
@@ -132,7 +132,9 @@ scientific obligations. A passing preview is not scientific acceptance.
 
 Offline replay of the retained commissioning response reports 7,376 characters
 and -3,376 remaining; the controller still rejects it. Focused tests passed 177
-cases. This follow-up is local, not yet deployed or live-commissioned. It changes
+cases. Repair `a36cf82` reached GitHub main and the VM1 method worker was restarted
+at 2026-12-08 02:32:42 UTC, verified active/running. Live commissioning remains
+pending separate successor activation using only unspent allowance. It changes
 neither the field limit nor the approved model/tool budget, and publishes no
 applied-correction receipt from a preview.
 
