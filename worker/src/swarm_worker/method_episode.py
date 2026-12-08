@@ -52,12 +52,17 @@ class Diagnosis(BaseModel):
                          "requirements_conflict", "requires_new_question",
                          "await_authority_or_capacity"]
     findings: list[MethodFinding] = Field(max_length=32)
-    # A diagnosis retains the approved catalog (at most 64) plus its own receipt.
-    # This is a result envelope, not an expansion of input evidence authority.
-    evidence: dict[str, dict] = Field(min_length=1, max_length=65)
+    # Catalog size is byte-bounded, including newly produced receipts.
+    evidence: dict[str, dict] = Field(min_length=1)
     work_units: int = Field(ge=0, strict=True)
     scientific_approval: Literal[False] = False
     execution_authority: Literal[False] = False
+
+    @field_validator('evidence')
+    @classmethod
+    def complete_evidence(cls, value):
+        from swarm_worker.method_evidence import validate_catalog
+        return validate_catalog(value)
 
 
 class Correction(BaseModel):

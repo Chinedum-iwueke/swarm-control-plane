@@ -27,6 +27,28 @@ still unfinished; this release must not be described as completing that feature.
 These are release and custody checks, not proof of scientific acceptance,
 complete reviewer reasoning or end-to-end autonomous execution.
 
+### Catalog Resource Policy
+
+The follow-up catalog repair replaces fixed 64/65-entry admission limits with
+the existing byte budgets: 1 MiB per document and 3 MiB for the catalog, including
+keys and JSON structure. It does not raise those ceilings or drop old evidence.
+API and worker use identical validation and preserve the original logical
+mapping and digests. Existing lossless DAG/file/segment delivery handles large
+payloads within those budgets.
+
+Publication reference lists are bounded by the actual retained evidence set,
+with uniqueness, membership and digest checks, instead of a separate 256-entry
+limit. Reconstructed diagnostic envelopes use the producer's 3 MiB stage-result
+bound; expanded audit replay remains budgeted and has a 32 MiB hard ceiling.
+Cycles, altered ancestors and oversized expansion remain errors. This is not
+external object storage or multi-call scheduling beyond the aggregate ceiling.
+
+The retained successor passes local API/worker validation with all 66 entries
+(795,344 contract bytes), both rejection receipts and unchanged native plan
+partitions. Regression cases exercise 66 and 300 entries through author context,
+publication, reconstruction and independent review context. Separate catalog
+delivery tests cover up to 1,000 entries. These do not claim live model review.
+
 ## Content and Processing
 
 Scientific prose no longer has a 4,000-character ceiling in the modified

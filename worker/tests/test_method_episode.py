@@ -113,17 +113,17 @@ async def test_optional_evidence_read_distinguishes_missing_from_corrupt(tmp_pat
         engine.read_evidence(key, report_unavailable=True)
 
 
-def test_diagnostic_evidence_allows_catalog_plus_one_receipt_only():
+def test_diagnostic_evidence_is_byte_bounded_not_entry_bounded():
     from swarm_worker.method_episode import Diagnosis
     from swarm_worker.method_task import MethodTaskContract
     from test_alpha_method_design import contract
-    evidence = {canonical_digest({'fixture': i}): {'fixture': i} for i in range(65)}
-    assert len(Diagnosis(disposition='ready', findings=[], evidence=evidence, work_units=1).evidence) == 65
+    evidence = {canonical_digest({'fixture': i}): {'fixture': i} for i in range(300)}
+    assert Diagnosis(disposition='ready', findings=[], evidence=evidence, work_units=1).evidence == evidence
     source = contract('a' * 40)
     source['evidence_catalog'] = evidence
-    with pytest.raises(ValueError):
-        MethodTaskContract.model_validate(source)
-    evidence[canonical_digest({'fixture': 65})] = {'fixture': 65}
+    assert MethodTaskContract.model_validate(source).evidence_catalog == evidence
+    document = {'text': 'x' * 1048576}
+    evidence[canonical_digest(document)] = document
     with pytest.raises(ValueError):
         Diagnosis(disposition='ready', findings=[], evidence=evidence, work_units=1)
 

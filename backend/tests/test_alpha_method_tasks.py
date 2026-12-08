@@ -57,11 +57,11 @@ def test_method_input_aggregate_bounds_match_worker_without_expanding_documents(
     from swarm_worker.method_task import MethodTaskContract as WorkerContract
     from swarm_worker.engineering_episode import EpisodeIntegrityError
     request = fixture()[4]
-    for count in (32, 64):
+    for count in (32, 64, 66, 300):
         documents = [{'ordinal':i, 'text':'x'*9000} for i in range(count)]
         request['evidence_catalog'] = {service.digest(v):v for v in documents}
         assert MethodTaskContract.model_validate(request).model_dump(mode='json') == WorkerContract.model_validate(request).model_dump(mode='json')
-    for count, width in [(65, 1), (1, 1048577), (64, 50000)]:
+    for count, width in [(1, 1048577), (64, 50000)]:
         documents = [{'ordinal':i, 'text':'x'*width} for i in range(count)]
         request['evidence_catalog'] = {service.digest(v):v for v in documents}
         for model in (MethodTaskContract, WorkerContract):
@@ -743,7 +743,8 @@ def test_large_method_handoff_keeps_proposal_once_and_hash_bound():
     assert service.method_review_qualification(small)['card'] == small['proposal']
 
 
-def test_large_catalog_crosses_all_method_transport_boundaries(monkeypatch):
+@pytest.mark.parametrize('count,width', [(3, 200000), (66, 9000), (300, 2000)])
+def test_large_catalog_crosses_all_method_transport_boundaries(monkeypatch, count, width):
     """One retained catalog must fit input, author context, result and review."""
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
     from swarm_worker.method_task import MethodTaskContract as WorkerContract
@@ -754,7 +755,7 @@ def test_large_catalog_crosses_all_method_transport_boundaries(monkeypatch):
     from app.services.review_context import review_context, METHOD_CONTEXT_LIMIT
 
     raw = fixture()[4]
-    documents = [{'synthetic': ch * 200000} for ch in 'abc']
+    documents = [{'synthetic': (str(i).zfill(4) * (width // 4)), 'ordinal': i} for i in range(count)]
     raw['evidence_catalog'].update({service.digest(v): v for v in documents})
     assert 524288 < len(canonical(raw)) < EXPANDED_LIMIT == METHOD_CONTEXT_LIMIT
     assert WorkerContract.model_validate(raw).model_dump(mode='json') == MethodTaskContract.model_validate(raw).model_dump(mode='json')
@@ -766,9 +767,9 @@ def test_large_catalog_crosses_all_method_transport_boundaries(monkeypatch):
     task = ready_task(raw=raw)
     result = task.result['summary']['method_episode']
     state = result['state']
+    state['evidence'].update(raw['evidence_catalog'])
     diagnostic_envelope = dict(disposition='ready', findings=[], work_units=1,
                                evidence=deepcopy(state['evidence']))
-    state['evidence'].update(raw['evidence_catalog'])
     review_evidence = deepcopy(state['evidence'])
     state['evidence'][service.digest(diagnostic_envelope)] = diagnostic_envelope
     result['review_packet'] = method_review_packet(state, requirements=raw['requirements'],

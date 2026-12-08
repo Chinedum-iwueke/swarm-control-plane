@@ -253,7 +253,7 @@ def verified_method_result(task):
         if 'review_evidence_refs' in result:
             refs = result['review_evidence_refs']
             packet = result.get('review_packet')
-            if (not isinstance(refs, list) or not 1 <= len(refs) <= 256
+            if (not isinstance(refs, list) or not refs or len(refs) > len(evidence)
                     or any(not isinstance(ref, str) or ref not in evidence for ref in refs)
                     or len(set(refs)) != len(refs)
                     or not isinstance(packet, dict) or 'evidence' in packet):
@@ -269,18 +269,20 @@ def verified_method_result(task):
         # Approved ancestor evidence is not a new tool invocation. Its content
         # must still reconstruct to the exact contract-bound hash below.
         inherited_envelopes = set(envelopes) & set(contract.evidence_catalog)
-        audit_limit += 528384 * len(inherited_envelopes)
+        audit_limit = min(32 * 1048576, audit_limit + 528384 * len(inherited_envelopes))
         for key, envelope in envelopes.items():
             if (key in evidence or not isinstance(envelope, dict)
                     or set(envelope) not in ({'disposition', 'evidence', 'findings', 'work_units'},
                                             {'evidence', 'work_units'})
                     or not isinstance(envelope['evidence'], list)
-                    or len(envelope['evidence']) > 256
+                    or len(envelope['evidence']) > len(evidence) + len(envelopes)
                     or any(not isinstance(ref, str) or ref not in evidence and ref not in envelopes
                            for ref in envelope['evidence'])
                     or len(set(envelope['evidence'])) != len(envelope['evidence'])):
                 raise ValueError('Invalid method evidence envelope references')
         pending = dict(envelopes)
+        evidence_sizes = {key: len(json.dumps(value, sort_keys=True, separators=(',', ':')).encode())
+                          for key, value in evidence.items()}
         while pending:
             ready = [key for key, envelope in pending.items()
                      if all(ref in evidence for ref in envelope['evidence'])]
@@ -288,15 +290,21 @@ def verified_method_result(task):
                 raise ValueError('Cyclic method evidence envelope references')
             key = ready[0]
             envelope = pending.pop(key)
+            if sum(evidence_sizes[ref] for ref in envelope['evidence']) > EXPANDED_LIMIT:
+                raise ValueError('Reconstructed method diagnostic envelope exceeds bound')
             restored = envelope | {'evidence': {ref: evidence[ref] for ref in envelope['evidence']}}
-            envelope_limit = 528384 if set(restored) == {'evidence', 'work_units'} else 524288
-            if len(json.dumps(restored, sort_keys=True, separators=(',', ':')).encode()) > envelope_limit:
+            # Match the producer's retained stage-result byte bound. Repeated
+            # catalog references do not create additional scientific evidence.
+            envelope_limit = EXPANDED_LIMIT
+            restored_size = len(json.dumps(restored, sort_keys=True, separators=(',', ':')).encode())
+            if restored_size > envelope_limit:
                 raise ValueError('Reconstructed method diagnostic envelope exceeds bound')
             if digest(restored) != key:
                 raise ValueError('Method evidence envelope digest mismatch')
             if key in inherited_envelopes and restored != contract.evidence_catalog[key]:
                 raise ValueError('Inherited method evidence envelope differs from contract')
             evidence[key] = restored
+            evidence_sizes[key] = restored_size
             if len(json.dumps(result['state'], sort_keys=True, separators=(',', ':')).encode()) > audit_limit:
                 raise ValueError('Reconstructed method state exceeds bound')
         if digest(result['state']) != result.get('audit_state_digest'):

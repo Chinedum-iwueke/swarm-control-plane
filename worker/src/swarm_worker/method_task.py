@@ -32,7 +32,7 @@ class MethodTaskContract(BaseModel):
     valid_until: datetime
     proposal: dict
     requirements: dict[str, str] = Field(min_length=1, max_length=64)
-    evidence_catalog: dict[str, dict] = Field(min_length=1, max_length=64)
+    evidence_catalog: dict[str, dict] = Field(min_length=1)
     dependencies: dict[str, str] = Field(min_length=1, max_length=32)
     findings_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
     policy: MethodEpisodePolicy
@@ -54,8 +54,8 @@ class MethodTaskContract(BaseModel):
             raise ValueError('frozen scientific identity and support minima required')
         if any(not isinstance(v, dict) for v in self.proposal.values()):
             raise ValueError('proposal sections must be objects')
-        if any(canonical_digest(v) != k for k, v in self.evidence_catalog.items()):
-            raise ValueError('evidence catalog digest mismatch')
+        from swarm_worker.method_evidence import validate_catalog
+        validate_catalog(self.evidence_catalog)
         from swarm_worker.design_choice_revision import validate_revision
         validate_revision(self.model_dump(mode='json'))
         from swarm_worker.method_initial_investigation import initial_findings
