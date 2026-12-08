@@ -1,9 +1,31 @@
 # Scientific Definition Delivery and Discovery Preconditions
 
-Status: local implementation, 2026-12-08. Not deployed or live commissioned.
-This is a cross-repository change; the matching Bulletproof validators must be
-released and source-bound before commissioning. Historical packets, approvals,
-requirements and source bindings are not rewritten.
+Status: transport foundation deployed, 2026-12-08; not live commissioned.
+Swarm source `63c5fd8` is on main and deployed to the API and affected active
+workers. Matching Bulletproof source `4d3898c` passed its full release suite and
+is on main. It must still be bound to newly approved commissioning authority.
+Historical packets, approvals, requirements and source bindings
+are not rewritten. Automatic scheduling beyond aggregate storage ceilings is
+still unfinished; this release must not be described as completing that feature.
+
+## Rollout Evidence
+
+- API focused regression selection: 595 passed.
+- Worker focused regression selection: 344 passed.
+- Native focused regression selection: 91 passed. Full suite on the exact clean
+  release source: 2,260 passed, 37 skipped, 17 warnings in 1,527.38 seconds.
+- API health passed after recreation; API and discovery-director image parity
+  was verified. Only previously active affected worker units were restarted.
+- A read-only replay of retained method result
+  `73e5f7a1072497cef4e14bc1b58e36521e9d1f31fdc77be5dfbd1a1102ecd62e`
+  reconstructed all 12 definition segments exactly, preserving scientific
+  identity and support minima. This made zero model calls.
+- No active task leases were returned before worker restarts. The discovery
+  director reported zero active mandates afterward. No new campaign was
+  activated, and no commissioning acceptance is claimed.
+
+These are release and custody checks, not proof of scientific acceptance,
+complete reviewer reasoning or end-to-end autonomous execution.
 
 ## Content and Processing
 
@@ -50,7 +72,7 @@ segments cannot grant acceptance or authority.
 | Production strategy review context | Lossless DAG or complete file plus segments, including exact routed card/bundle reviews | Whole-contract judgment still required; access receipts do not prove reasoning quality |
 | Requirements repair / native planning | Full definitions preserved through API/worker adapters | Frozen question, support minima and source custody remain binding |
 | Engineering handoff | Compression or segmented packet; author/reviewer read-only segment access | No automatic multi-call engineering decomposition added here |
-| Bulletproof design adequacy / assurance / calibration consistency | Complete prose accepted, explicit byte budgets, existing semantic checks | Local source changes require release and governed source transition |
+| Bulletproof design adequacy / assurance / calibration consistency | Complete prose accepted, explicit byte budgets, existing semantic checks; source released | Governed source-bound commissioning still required |
 | Method-result publication / BT-009 | Large method results use verified segmented packets; BT-009 custody unchanged | No actual backtest or BT-009 publication exercised by this increment |
 
 Identifiers, array counts, verdict summaries, investigation excerpts and operation
