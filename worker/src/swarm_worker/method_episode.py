@@ -27,6 +27,8 @@ class MethodEpisodePolicy(BaseModel):
     allowed_method_fields: list[str] = Field(min_length=1, max_length=20)
     investigation_tools: list[str] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
     reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    author_continuity: Literal['reconstructed', 'session'] = Field(
+        default='reconstructed', exclude_if=lambda value: value == 'reconstructed')
 
     @field_validator("allowed_method_fields", "investigation_tools")
     @classmethod
@@ -65,6 +67,7 @@ class Correction(BaseModel):
     rationale: str = Field(min_length=1, max_length=4000)
     scientific_approval: Literal[False] = False
     execution_authority: Literal[False] = False
+    definition_correction: dict | None = None
 
 
 class InvestigationRequest(BaseModel):
@@ -115,6 +118,9 @@ class MethodEpisode:
             raise ValueError("proposal sections must be objects")
         if not {"task_id", "source_commit", "mandate_digest", "findings_digest"} <= set(binding):
             raise ValueError("task, source, mandate and findings bindings required")
+        if policy.author_continuity == 'session' and not re.fullmatch(
+                '[a-f0-9]{64}', str(binding.get('contract_digest', ''))):
+            raise ValueError('Persistent method sessions require an exact contract binding')
         for key, size in (("source_commit", 40), ("mandate_digest", 64), ("findings_digest", 64)):
             if not isinstance(binding[key], str) or not re.fullmatch(f"[a-f0-9]{{{size}}}", binding[key]):
                 raise ValueError("invalid immutable binding: " + key)
@@ -207,6 +213,10 @@ class MethodEpisode:
                            observations=state.get('observations', []))
         if state.get('escalation_reconsideration'):
             context['escalation_reconsideration'] = state['escalation_reconsideration']
+        if self.policy.author_continuity == 'session':
+            context['_author_session_state'] = {
+                'model_calls': state['model_calls'] + 1,
+                **({'author_session': deepcopy(state['author_session'])} if state.get('author_session') else {})}
         return bounded(context, self.policy.max_context_bytes)
 
     def diagnostic_catalog(self, initial):
@@ -286,6 +296,18 @@ class MethodEpisode:
                     else:
                         raw = await asyncio.wait_for(self.diagnose(deepcopy(context), operation,
                             self.policy.tool_work_limit, remaining), timeout=remaining)
+                    if stage == 'propose' and self.policy.author_continuity == 'session':
+                        raw = dict(raw)
+                        session = raw.pop('_author_session', None)
+                        from uuid import UUID
+                        if (not isinstance(session, dict) or set(session) != {'binding', 'session_id'}
+                                or str(UUID(session['session_id'])) != session['session_id']
+                                or session['binding'].get('source') != self.binding['source_commit']
+                                or session['binding'].get('contract') != self.binding.get('contract_digest')
+                                or session['binding'].get('scope') != 'method-read-only'
+                                or (state.get('author_session') and state['author_session'] != session)):
+                            raise EpisodeIntegrityError('Method author session custody differs')
+                        state['author_session'] = deepcopy(session)
                     # Reading a retained diagnostic must accept its existing
                     # document bound plus the small investigation receipt wrapper.
                     reference = self._retain(state, raw,
@@ -347,6 +369,17 @@ class MethodEpisode:
                                 or not set(correction.addressed_findings) <= valid_findings):
                             raise EpisodeIntegrityError("correction outside declared scope or findings")
                         successor = deepcopy(state["proposal"])
+                        if correction.definition_correction is not None:
+                            from swarm_worker.method_definitions import apply_definition_edits
+                            definition_changes, receipt = apply_definition_edits(
+                                state['proposal']['method'], self.policy.allowed_method_fields,
+                                correction.definition_correction)
+                            if any(correction.changes.get(k) != v for k, v in definition_changes.items()):
+                                raise EpisodeIntegrityError('Definition edits differ from native changes')
+                            if any(isinstance(state['proposal']['method'].get(k), str)
+                                   and k not in definition_changes for k in correction.changes):
+                                raise EpisodeIntegrityError('Prose replacement bypasses definition edits')
+                            self._retain(state, receipt)
                         successor["method"].update(correction.changes)
                         original_method = state['proposal']['method']
                         if original_method.get('schema_version') == 'design-adequacy-contract-v2':

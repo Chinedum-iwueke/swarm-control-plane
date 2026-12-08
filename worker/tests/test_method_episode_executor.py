@@ -34,6 +34,51 @@ def test_requirements_boundary_preserves_prose_and_allows_only_basis_rebinding()
 from swarm_worker.executors.method_episode import correction_schema
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('persistent', [False, True])
+async def test_author_uses_definition_schema_and_returns_verified_targeted_changes(tmp_path, monkeypatch, persistent):
+    from swarm_worker.method_definitions import definition_catalog
+    executor, _, _, workspace = fixture(tmp_path, '1', 1)
+    monkeypatch.delenv('SWARM_AGENT_TOKEN', raising=False)
+    monkeypatch.setenv('SWARM_OPENAI_BILLING_LANE', 'subscription')
+    method = {'estimator': 'Old covariance.\n\nRetain first; next >=24h.'}
+    catalog = definition_catalog(method, ['estimator'])
+    first, second = catalog['definitions']
+    request = {'base_digest': catalog['proposal_method_digest'], 'edits': [{
+        'id': first['id'], 'expected_digest': first['digest'], 'text': 'Defined covariance.'}],
+        'rechecked_dependencies': [second['id']]}
+    async def model(**kwargs):
+        result_step = step('method-proposal', kwargs['workspace'])
+        if persistent:
+            assert '--ephemeral' not in kwargs['args']
+            assert kwargs['args'][kwargs['args'].index('--sandbox')+1] == 'read-only'
+            (kwargs['workspace'].logs/'method-proposal.stdout.log').write_text(json.dumps({
+                'type': 'thread.started', 'thread_id': '11111111-1111-4111-8111-111111111111'}))
+        else:
+            assert '--ephemeral' in kwargs['args']
+        schema = json.loads((kwargs['workspace'].artifacts/'schema.json').read_text())
+        assert schema['properties']['changes']['properties']['estimator'] == {'type': 'null'}
+        assert 'definition_edits' in schema['required']
+        assert 'not proven independent definitions' in kwargs['prompt']
+        (kwargs['workspace'].artifacts/'correction.json').write_text(json.dumps({
+            'changes': {'estimator': None}, 'definition_edits': request,
+            'addressed_findings': ['a'*64], 'rationale': 'Targeted correction'}))
+        return result_step
+    executor._run_codex = model
+    callback = correction_proposer(executor, workspace, heartbeat,
+        read_evidence=lambda _: {'finding': 'Covariance'}, context_evidence={'b'*64: {'finding': 'Covariance'}})
+    context = {'proposal': {'method': method}, 'allowed_method_fields': ['estimator'],
+        'findings': [{'evidence_digest': 'b'*64}], 'finding_digests': ['a'*64],
+        'evidence_refs': ['b'*64]}
+    if persistent:
+        context.update(binding={'source_commit': 'a'*40, 'contract_digest': 'd'*64},
+                       _author_session_state={'model_calls': 1})
+    result = await callback(context, 'c'*64, 30)
+    assert result['changes']['estimator'] == 'Defined covariance.\n\nRetain first; next >=24h.'
+    assert result['definition_correction'] == request
+    assert ('_author_session' in result) is persistent
+
+
 def test_assurance_schema_freezes_caps_and_binds_evidence():
     template = {'required_outputs': ['target'], 'workload': {'caps': {'statistic_evaluation': 100}}}
     schema = correction_schema(['assurance'], ['a'*64], ['b'*64], template)

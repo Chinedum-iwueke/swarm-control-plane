@@ -83,6 +83,36 @@ selection of new diagnostics and broader live routing are not silently enabled.
 
 ## Verification and limits
 
+### Definition-preserving corrections (2026-12-08 increment)
+
+The typed production author adapter now supplies a lossless definition catalog
+and requires targeted edits for existing prose fields instead of whole-field
+replacement. `method_definitions.py` addresses each legacy paragraph by its field,
+position and content digest. Paragraph boundaries are mechanical, not a claim that
+the paragraph contains exactly one scientific concept. Unedited text and separators
+are reconstructed byte-for-byte; no historical proposal is silently substituted.
+
+Each edit binds the entire current method and the expected target digest. Unknown,
+duplicate, stale, empty/deletion and out-of-scope edits fail closed. Reconstructed
+native fields retain their existing length bounds without truncation. Non-prose
+typed contracts retain their existing interface and frozen-boundary checks.
+
+The conservative dependency graph connects each prose definition to every other
+prose definition, including read-only method fields. The author must explicitly
+recheck each unedited dependency or edit an affected dependency within existing
+scope. These acknowledgements are not semantic proofs. The controller independently
+recomputes the patch and retains a digest-protected change receipt containing the
+old definitions, exact edits and successor digest. The existing review packet
+includes that receipt. Native diagnostics still precede separate independent
+review; neither editing nor dependency acknowledgement grants scientific approval.
+
+This does not guarantee that an author preserves every obligation **inside an
+edited paragraph**, nor infer a scientifically validated dependency graph. Review
+must detect those errors. Existing legacy/custom callbacks remain compatible;
+already completed checkpoints and historical evidence are not rewritten. The
+increment does not change mandates, budgets, source pins or execution authority.
+Live deployment and genuine-candidate commissioning are separate from local tests.
+
 Focused verification runs the method, engineering, provider-capacity, billing-lane
 and discovery-contract suites, including the explicit native integration tests.
 The final combined run passed 195 tests on 2026-11-17.

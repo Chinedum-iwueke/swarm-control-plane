@@ -12,6 +12,23 @@ from swarm_worker.workflows import WorkflowLoader
 from test_engineering_episode_executor import fixture
 
 
+def targeted_mock_output(context, output):
+    catalog = context.get('definition_catalog')
+    if not catalog or not any(x['editable'] for x in catalog['definitions']):
+        return output
+    edits = []
+    for item in catalog['definitions']:
+        replacement = output['changes'].get(item['field'])
+        if replacement is not None:
+            edits.append({'id': item['id'], 'expected_digest': item['digest'], 'text': replacement})
+            output['changes'][item['field']] = None
+    edited = {item['id'] for item in edits}
+    output['definition_edits'] = {'base_digest': catalog['proposal_method_digest'],
+        'edits': edits, 'rechecked_dependencies': [item['id'] for item in catalog['definitions']
+                                                 if item['id'] not in edited]} if edits else None
+    return output
+
+
 def test_large_result_reuses_exact_proposal_without_mutating_audit():
     from copy import deepcopy
     from swarm_worker.executors.alpha_method_design import compact_method_result
@@ -172,6 +189,7 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
         assert raw['evidence_catalog'].items() <= context['current_evidence'].items()
         output = dict(changes={'uncertainty_procedure': 'Revised complete synthetic uncertainty procedure for testing only.'},
                       addressed_findings=context['finding_digests'], rationale='Resolve retained review finding.')
+        output = targeted_mock_output(context, output)
         (kwargs['workspace'].artifacts/'correction.json').write_text(json.dumps(output))
         return step('method-proposal', kwargs['workspace'])
 
@@ -464,6 +482,7 @@ async def test_investigation_adapter_carries_observation_through_native_review_h
                 effect = dict(task.input_contract['proposal']['method']['meaningful_effect'])
                 effect['evidence_digests'] = observation['evidence_refs']
                 envelope['correction']['changes']['meaningful_effect'] = effect
+            envelope['correction'] = targeted_mock_output(context, envelope['correction'])
         (kwargs['workspace'].artifacts/'correction.json').write_text(json.dumps(envelope))
         return step('method-proposal', kwargs['workspace'])
     async def heartbeat(value): progress.append(value)

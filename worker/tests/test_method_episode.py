@@ -216,6 +216,81 @@ async def test_complete_repair_is_retained_and_not_scientific_approval(tmp_path)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('changed_session', [False, True])
+async def test_opt_in_session_survives_investigation_and_durable_checkpoint(tmp_path, changed_session):
+    binding = {**BINDING, 'contract_digest': 'd'*64}
+    identity = {'binding': {'source': binding['source_commit'], 'contract': binding['contract_digest'],
+                            'scope': 'method-read-only'},
+                'session_id': '11111111-1111-4111-8111-111111111111'}
+    calls = []
+    async def choose(context, *_):
+        private = context['_author_session_state']
+        calls.append(private)
+        if len(calls) == 1:
+            assert private == {'model_calls': 1}
+            return dict(action='inspect', tool='inspect_contract', arguments={}, rationale='Investigate',
+                        _author_session=deepcopy(identity))
+        assert private == {'model_calls': 2, 'author_session': identity}
+        result = await propose(context)
+        result['_author_session'] = deepcopy(identity)
+        if changed_session:
+            result['_author_session']['session_id'] = '22222222-2222-4222-8222-222222222222'
+        return result
+    async def inspect(*_):
+        doc = {'observed': 'contract'}
+        return {'evidence': {canonical_digest(doc): doc}, 'work_units': 1}
+    engine = episode(tmp_path, binding=binding, propose=choose, investigate=inspect,
+        policy=MethodEpisodePolicy(allowed_method_fields=['lag'], author_continuity='session',
+                                   investigation_tools=['inspect_contract']),
+        investigation_catalog={'inspect_contract': {'description': 'Read contract'}})
+    state = await engine.run()
+    assert state['model_calls'] == 2
+    assert state['author_session'] == identity
+    assert state['status'] == ('blocked' if changed_session else 'ready_for_independent_review')
+    assert await engine.run() == state
+    assert len(calls) == 2
+    assert state['scientific_approval'] is state['execution_authority'] is False
+
+
+def test_session_opt_in_does_not_change_legacy_policy_serialization():
+    policy = MethodEpisodePolicy(allowed_method_fields=['lag'])
+    assert policy.author_continuity == 'reconstructed'
+    assert 'author_continuity' not in policy.model_dump()
+    assert MethodEpisodePolicy(allowed_method_fields=['lag'], author_continuity='session').model_dump()[
+        'author_continuity'] == 'session'
+
+
+@pytest.mark.asyncio
+async def test_definition_correction_retains_review_receipt_and_replays(tmp_path):
+    from swarm_worker.method_definitions import definition_catalog, apply_definition_edits
+    from swarm_worker.method_review import method_review_packet
+    proposal = dict(scientific_identity={'target': 'return'}, support_minima={'observations': 100},
+                    method={'lag': 0, 'estimator': 'Old covariance.\n\nRetain first; next >=24h.'})
+    async def targeted(context, *_):
+        catalog = definition_catalog(context['proposal']['method'], ['lag', 'estimator'])
+        first, second = catalog['definitions']
+        request = {'base_digest': catalog['proposal_method_digest'], 'edits': [{
+            'id': first['id'], 'expected_digest': first['digest'], 'text': 'Defined covariance.'}],
+            'rechecked_dependencies': [second['id']]}
+        changes, _ = apply_definition_edits(context['proposal']['method'], ['lag', 'estimator'], request)
+        return dict(changes={**changes, 'lag': 1}, definition_correction=request,
+                    addressed_findings=context['finding_digests'], rationale='Targeted repair')
+    engine = episode(tmp_path, proposal=proposal, propose=targeted,
+                     policy=MethodEpisodePolicy(allowed_method_fields=['lag', 'estimator']))
+    state = await engine.run()
+    assert state['status'] == 'ready_for_independent_review'
+    assert state['proposal']['method']['estimator'].endswith('Retain first; next >=24h.')
+    receipts = {k: v for k, v in state['evidence'].items()
+                if v.get('schema_version') == 'definition-correction-v1'}
+    assert len(receipts) == 1
+    packet = method_review_packet(state, requirements={'definition': 'Complete'},
+                                  evidence=state['evidence'], dependencies={})
+    assert all(packet['evidence'][k] == v for k, v in receipts.items())
+    assert state['scientific_approval'] is state['execution_authority'] is False
+    assert await engine.run() == state
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('change', ['outputs', 'caps', 'calibration', 'empty_calibration', 'float_cap'])
 async def test_assurance_correction_cannot_weaken_frozen_authority(tmp_path, change):
     assurance = {'required_outputs': ['target'], 'workload': {'caps': {'statistic_evaluation': 100}}}

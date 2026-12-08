@@ -1162,6 +1162,72 @@ output identified the saturated 4,000-character field and displayed the missing
 entry's ending, with scientific approval false. Live usage and successful
 semantic correction are not yet proven; new model work requires fresh authority.
 
+Repair `5cde74c` was pushed to main and deployed to the VM1 method worker at
+20:07:31 UTC. Self-check mandate `63e1cdef-8acb-4ce5-aa91-2244edc8bc6a` was
+approved after its specified method deadline; no author work started under that
+expired window. The founder separately approved window-only replacement
+`81e2a5b8-5476-4ec9-a2ab-785edd5e1b88`, digest
+`4c703a02ffaa98b7f45535101c004c38a702c416e0476f87442c6b35bf16e9ff`, and
+campaign `21a470bd-7cc5-4745-84be-489d3d1cde46`, digest
+`754bb475921272a4aff96f9ea8e5d9ab3f83a272cce22914e70373ddce1ced6b`.
+The prospective method deadline is 23:05:46 UTC; the same unspent two calls,
+four tools and two corrections are retained, not allocated twice.
+
+Draft `d1a5f52a-8559-4ca0-98b7-5e68e8c36243` succeeded and scoped operator
+reconciliation materialized method task `5d5b7a96-a305-4abf-a268-9d46f2281ce6`.
+Its verified result is
+`abe099227ffb7dca5986618b7919ec0e5abcea3c43a80fc50128b720bc0788ec`,
+ready for independent review after one model call, two tools and one repair.
+The retained author stderr records twelve mechanical checker invocations within
+that model session, including overlength drafts beginning at 4,565 characters
+and a final 3,991-character replacement. The published text matches that final
+length and includes the sealed-test custody assignment rather than ending
+mid-entry. Mechanical checker invocations are not counted as registered
+scientific diagnostic calls; they remain visible in the author execution log.
+
+Fresh specification review `6355a58d-e480-47a4-bc82-8bd002f915c0` and causality
+review `83ed6e31-ef62-4624-a434-17d3611d7cf4` were routed by scoped operator
+reconciliation and observed running with 21:37 UTC heartbeats. This is evidence
+of actual in-session mechanical correction without chat-authored scientific
+edits. It does not yet prove semantic completeness, scientific acceptance,
+unattended stage transitions, engineering or execution.
+
+At 21:39 UTC both reviews completed with rejection. Specification review found
+an undefined numerical volatility control and insufficient justification for
+retained support/partition choices; causality review found incomplete covariance
+population/computation definitions and their decision record. The prior
+truncated governance entry was not the reported blocker. These remain reviewer
+findings, not chat-supplied scientific amendments or established impossibility.
+Scoped operator reconciliation then materialized correction task
+`50bb1cbb-b958-46f3-b044-0de87875f255`, observed running from 21:39:48 UTC.
+The existing controller carried both reviews into the remaining authorized
+budget without new approval or manual candidate edits. This demonstrates repair
+materialization under existing authority, not successful correction or fully
+unattended scheduling. Fresh independent review remains required.
+
+The correction completed at 21:47:41 UTC with verified result
+`be90bfd29bda68832c757dd138649c7cf21b6dc037a5da2b19214ea08b19d64f`.
+Scoped reconciliation routed specification review
+`706874d8-7c4f-4d6c-a1b8-64b09ee0c251` and causality review
+`d4ed0f85-b47d-4572-bc2c-3aa64d8dadaf`. Both rejected an underdefined E24
+thinning operation; specification review additionally required its decision
+record. Comparing the verified proposals shows a replacement regression: the
+preceding estimator explicitly retained the first pair and specified the
+at-least-24-clock-hour comparison, while the replacement only said to preserve
+ordered earliest-first thinning. Historical availability does not make the
+current operative definition complete. This is evidence of semantic loss within
+an author replacement, not evidence of transport truncation or impossibility.
+
+Reconciliation closed campaign `21a470bd-7cc5-4745-84be-489d3d1cde46` as
+`completed_no_candidate`. No engineering or execution occurred. Proposed
+mandate `e65555bc-46a3-4c80-a2b9-ff75886bb6cb`, digest
+`b864fd94c7c6244ff6662b2745db57e84e5f4cf7b26033a0caf7108d04f6ac33`,
+awaits founder approval for a separately activated method-only successor with
+two additional calls, four tools and two corrections, retaining the 23:05:46 UTC
+method deadline. Previous charges remain consumed. The proposed scope requires
+investigation of definition loss with both reviews and prior/current proposals;
+it does not prescribe a scientific correction or grant execution authority.
+
 ## Intervention Ledger
 
 Baseline at synthesis start:

@@ -8,7 +8,9 @@ from swarm_worker.model_lane import model_call_allowed, provider_key
 
 
 async def session_author(executor, *, state, binding, prompt, workspace, heartbeat,
-                         heartbeat_failures, remaining, verified_relocation=None):
+                         heartbeat_failures, remaining, verified_relocation=None,
+                         sandbox='workspace-write', name='coding-agent', output_schema=None,
+                         output_name='coder-summary.md', reasoning_effort=None):
     from swarm_worker.method_episode import MethodCapacityUnavailable
     if not await model_call_allowed():
         state['session_capacity_before_launch']=True
@@ -21,6 +23,10 @@ async def session_author(executor, *, state, binding, prompt, workspace, heartbe
     identity=dict(source=binding['source_commit'],contract=binding['contract_digest'],
         workspace=str(workspace.repository),model=executor._codex_model,
         home=home,provider=lane)
+    if sandbox not in {'read-only', 'workspace-write'}:
+        raise EpisodeIntegrityError('Unsupported author session sandbox')
+    if sandbox == 'read-only':
+        identity['scope'] = 'method-read-only'
     retained=state.get('author_session')
     if retained and retained['binding']!=identity:
         previous = retained['binding']
@@ -37,17 +43,27 @@ async def session_author(executor, *, state, binding, prompt, workspace, heartbe
     if not retained and state['model_calls']>1 and not state.pop('session_capacity_before_launch',False):
         raise EpisodeIntegrityError('interrupted session identity unavailable; explicit successor required')
     # AsyncProcessRunner owns billing routing; do not route the same call twice.
-    args=['codex','exec','--sandbox','workspace-write','--cd',str(workspace.repository)]
+    args=['codex','exec','--sandbox',sandbox,'--cd',str(workspace.repository)]
     if retained:
         session=str(UUID(retained['session_id']))
         args+=['resume',session]
     args+=['--ignore-user-config','--json','-c','sandbox_workspace_write.network_access=false',
-           '--model',executor._codex_model,'--output-last-message',str(workspace.artifacts/'coder-summary.md'),'-']
-    step=await executor._run_codex(name='coding-agent',args=args,
+           '--model',executor._codex_model,'--output-last-message',str(workspace.artifacts/output_name)]
+    if output_schema is not None:
+        args += ['--output-schema', str(output_schema)]
+    if reasoning_effort is not None:
+        args += ['-c', 'model_reasoning_effort=' + json.dumps(reasoning_effort)]
+    args += ['-']
+    step=await executor._run_codex(name=name,args=args,
         prompt=prompt,workspace=workspace,heartbeat=heartbeat,heartbeat_failures=heartbeat_failures,
         timeout_seconds=remaining,environment_overrides=environment)
     sessions=set()
-    with (workspace.logs/'coding-agent.stdout.log').open() as stream:
+    log = workspace.logs/(name+'.stdout.log')
+    if not log.exists():
+        if not step.success:
+            return step  # Caller classifies quota/timeout; never fabricate a session.
+        raise EpisodeIntegrityError('successful author lacks session event log')
+    with log.open() as stream:
         for line in stream:
             if len(line)>1000000:
                 raise EpisodeIntegrityError('oversized session event')

@@ -111,6 +111,8 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
     if reasoning_effort not in {None, 'low', 'medium', 'high', 'xhigh'}:
         raise ValueError('Unsupported method reasoning effort')
     async def propose(context, operation, remaining):
+        context = dict(context)
+        author_state = context.pop('_author_session_state', None)
         if not re.fullmatch(r'[a-f0-9]{64}', operation):
             raise EpisodeIntegrityError('invalid method operation ID')
         if not await model_call_allowed():
@@ -130,6 +132,11 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
             context['correction_boundary'] = boundary
         if retrieval_scope is not None:
             context['current_retrieval_scope'] = retrieval_scope
+        from swarm_worker.method_definitions import definition_catalog, definition_edit_schema, apply_definition_edits
+        definitions = definition_catalog(context.get('proposal', {}).get('method', {}), context.get('allowed_method_fields', []))
+        definition_mode = bool(context_evidence and any(x['editable'] for x in definitions['definitions']))
+        if definition_mode:
+            context['definition_catalog'] = definitions
         prompt_context = correction_context(context, max_context_bytes, allow_file=True)
         segment = 'method-' + operation
         logs, artifacts = workspace.logs/segment, workspace.artifacts/segment
@@ -153,6 +160,13 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
             justification_catalog, context['finding_digests'],
             context['proposal']['method']['assurance'] if 'assurance' in context['allowed_method_fields']
             else None) if typed else SCHEMA
+        if definition_mode:
+            prose_fields = {item['field'] for item in definitions['definitions'] if item['editable']}
+            for field in prose_fields:
+                output_schema['properties']['changes']['properties'][field] = {'type': 'null'}
+            output_schema['required'].append('definition_edits')
+            output_schema['properties']['definition_edits'] = {
+                'anyOf': [definition_edit_schema(definitions), {'type': 'null'}]}
         tools = context.get('investigation_tools')
         if tools:
             output_schema = investigation_schema(output_schema, tools, context['evidence_refs'])
@@ -259,6 +273,19 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 'references, ownership and a recovery condition. A correction still must pass native '
                 'checks and independent review; you cannot declare success.\n' + prompt)
         from swarm_worker import method_draft_check
+        if definition_mode:
+            prompt = (
+                'Definition-preserving correction mode: prose fields in changes must be null. '
+                'Use definition_edits with the exact base and block digests from definition_catalog. '
+                'Edit only implicated blocks; unedited blocks are preserved byte-for-byte. '
+                'Blocks are mechanical legacy paragraphs, not proven independent definitions. '
+                'Recheck every other block for dependencies and list its ID in rechecked_dependencies. '
+                'If an affected dependency needs a correction, edit that block too. Preserve all '
+                'operative equations, recurrences, boundary cases and responsibilities within each '
+                'edited block, including obligations unrelated to the latest finding. Never replace '
+                'a definition with a reference to unspecified historical text. The dependency list is '
+                'an auditable assertion, not scientific proof; fresh independent review is mandatory. '
+                'Structured non-prose fields retain their existing correction interface.\n' + prompt)
         checker = shlex.join([sys.executable, str(Path(method_draft_check.__file__).resolve())])
         prompt = (
             'Mechanical drafting exception to the command restrictions below: you may run only '
@@ -281,10 +308,19 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         if reasoning_effort is not None:
             args[-1:-1] = ['-c', 'model_reasoning_effort=' + json.dumps(reasoning_effort)]
         environment = executor._codex_environment()
-        step = await executor._run_codex(name='method-proposal',
-            args=args, prompt=prompt,
-            workspace=view, heartbeat=heartbeat, heartbeat_failures=[], timeout_seconds=remaining,
-            environment_overrides=environment)
+        if author_state is not None:
+            from swarm_worker.author_session import session_author
+            step = await session_author(executor, state=author_state, binding=context['binding'],
+                prompt=('Continue the same method-author session. The current proposal, findings and '
+                        'authority in this call supersede historical working text; history is not approval.\n' + prompt),
+                workspace=view, heartbeat=heartbeat, heartbeat_failures=[], remaining=remaining,
+                sandbox='read-only', name='method-proposal', output_schema=schema,
+                output_name='correction.json', reasoning_effort=reasoning_effort)
+        else:
+            step = await executor._run_codex(name='method-proposal',
+                args=args, prompt=prompt,
+                workspace=view, heartbeat=heartbeat, heartbeat_failures=[], timeout_seconds=remaining,
+                environment_overrides=environment)
         if evidence_path is not None and (evidence_path.is_symlink()
                 or not evidence_path.is_file()
                 or evidence_path.stat().st_size != prompt_context['byte_count']
@@ -313,18 +349,36 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         if tools:
             result = unwrap_investigation_action(result)
             if result.get('action') in {'inspect', 'escalate'}:
+                if author_state is not None:
+                    result['_author_session'] = author_state['author_session']
                 return result
         change_key = 'changes' if typed else 'changes_json'
-        if set(result) != {change_key,'addressed_findings','rationale'}:
+        expected_keys = {change_key,'addressed_findings','rationale'}
+        if definition_mode:
+            expected_keys.add('definition_edits')
+        if set(result) != expected_keys:
             raise EpisodeIntegrityError('unexpected correction fields')
         changes = ({k: v for k, v in result['changes'].items() if v is not None} if typed
                    else json.loads(result['changes_json'], object_pairs_hook=unique))
+        definition_request = result.get('definition_edits')
+        if definition_mode:
+            if any(k in prose_fields for k in changes):
+                raise EpisodeIntegrityError('Prose correction requires targeted definition edits')
+            if definition_request is not None:
+                targeted, _ = apply_definition_edits(context['proposal']['method'],
+                    context['allowed_method_fields'], definition_request)
+                changes.update(targeted)
         if typed and 'meaningful_effect' in changes:
             refs = changes['meaningful_effect'].get('evidence_digests', [])
             if not refs or any(ref not in justification_catalog for ref in refs):
                 raise EpisodeIntegrityError('correction cites evidence outside declared justification catalog')
-        return {'changes':changes,
+        response = {'changes':changes,
             'addressed_findings':result['addressed_findings'], 'rationale':result['rationale']}
+        if definition_request is not None:
+            response['definition_correction'] = definition_request
+        if author_state is not None:
+            response['_author_session'] = author_state['author_session']
+        return response
     return propose
 
 

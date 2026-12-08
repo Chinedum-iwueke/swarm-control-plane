@@ -11,6 +11,17 @@ from app.schemas.method_task import MethodTaskContract
 from app.services import alpha_method_tasks as service
 
 
+@pytest.mark.parametrize('mode', ['reconstructed', 'session'])
+def test_method_session_policy_matches_worker_and_preserves_legacy_digest(monkeypatch, mode):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from app.schemas.method_task import MethodEpisodePolicy as API
+    from swarm_worker.method_episode import MethodEpisodePolicy as Worker
+    raw = {'allowed_method_fields': ['estimator'], 'author_continuity': mode}
+    api, worker = API.model_validate(raw), Worker.model_validate(raw)
+    assert api.model_dump(mode='json') == worker.model_dump(mode='json')
+    assert ('author_continuity' in api.model_dump()) is (mode == 'session')
+
+
 def fixture():
     now = datetime.now(timezone.utc)
     candidate, mandate_id = uuid4(), uuid4()

@@ -28,6 +28,8 @@ class MethodEpisodePolicy(BaseModel):
     allowed_method_fields: list[str] = Field(min_length=1, max_length=20)
     investigation_tools: list[str] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
     reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    author_continuity: Literal['reconstructed', 'session'] = Field(
+        default='reconstructed', exclude_if=lambda value: value == 'reconstructed')
 
     @field_validator('allowed_method_fields', 'investigation_tools')
     @classmethod
