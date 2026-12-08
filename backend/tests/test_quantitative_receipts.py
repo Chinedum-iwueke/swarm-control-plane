@@ -345,6 +345,7 @@ def test_manifest_catalog_exposes_visibility_without_execution_admission(mutatio
 
 
 def test_lake_summary_prefers_manifest_catalog_as_visibility_only():
+    from datetime import datetime, UTC
     value = manifest_catalog_receipt()
     record = SimpleNamespace(
         id=uuid4(),
@@ -352,6 +353,7 @@ def test_lake_summary_prefers_manifest_catalog_as_visibility_only():
         receipt_digest=value["receipt_digest"],
         source_commit=value["source_commit"],
         producer=value["producer"],
+        registered_at=datetime(2026, 12, 8, tzinfo=UTC),
     )
     db = MagicMock()
     db.scalar.return_value = record
@@ -360,6 +362,7 @@ def test_lake_summary_prefers_manifest_catalog_as_visibility_only():
     assert result["assets"] == [["perp", "bybit", "ETHUSDT"]]
     assert result["membership_records"] == []
     assert result["execution_authority"] is False
+    assert result['registered_at'] == '2026-12-08T00:00:00+00:00'
 
 
 def test_manifest_catalog_accepts_bound_point_in_time_membership_metadata():

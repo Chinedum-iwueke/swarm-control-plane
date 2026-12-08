@@ -78,7 +78,7 @@ SCHEMA = {'type':'object', 'additionalProperties':False,
 
 def correction_schema(allowed_fields, evidence_refs, finding_refs, assurance_template=None):
     """Constrain model output before deterministic/native semantic validation."""
-    text = {'type': 'string', 'minLength': 1, 'maxLength': 4000}
+    text = {'type': 'string', 'minLength': 1}
     effect = {'type': 'object', 'additionalProperties': False,
         'required': ['value', 'units', 'justification', 'evidence_digests'],
         'properties': {'value': {'type': 'number'}, 'units': text, 'justification': text,
@@ -102,7 +102,7 @@ def correction_schema(allowed_fields, evidence_refs, finding_refs, assurance_tem
 
 def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_context_bytes=48000,
                         context_evidence=None, requirements=None, retrieval_scope=None,
-                        reasoning_effort=None):
+                        reasoning_effort=None, choice_revision=None):
     """Return a callback; caller must bind it to an authorized MethodEpisode.
 
     Not a task router or a reviewer. No patch is applied to the repository.
@@ -130,6 +130,8 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         boundary = requirements_correction_boundary(context)
         if boundary is not None:
             context['correction_boundary'] = boundary
+        if choice_revision is not None:
+            context['authorized_model_choice_revision'] = choice_revision
         if retrieval_scope is not None:
             context['current_retrieval_scope'] = retrieval_scope
         from swarm_worker.method_definitions import definition_catalog, definition_edit_schema, apply_definition_edits
@@ -144,14 +146,26 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         artifacts.mkdir(mode=0o700)
         view = TaskWorkspace(replace(workspace.plan, logs_directory=logs,
                                      artifacts_directory=artifacts), workspace.metadata)
+        from swarm_worker.scientific_definitions import definition_artifact, digest as artifact_digest, ARTIFACT_BYTES
+        method_path = None
+        if definition_mode:
+            method_artifact = definition_artifact(context['proposal']['method'])
+            method_path = artifacts / 'method-definitions.json'
+            with method_path.open('x') as handle:
+                json.dump(method_artifact, handle, sort_keys=True, separators=(',', ':'))
+            method_path.chmod(0o400)
         evidence_path = None
+        evidence_delivery = None
         if prompt_context.get('schema_version') == 'method-correction-file-v1':
             evidence_path = artifacts / prompt_context['file']
             # Exclusive creation prevents overwriting evidence or following a symlink.
             with evidence_path.open('xb') as handle:
                 handle.write(canonical(context).encode())
             evidence_path.chmod(0o400)
-            prompt_context = {**prompt_context, 'file': str(evidence_path.resolve())}
+            from swarm_worker.definition_delivery import write_delivery
+            evidence_delivery = write_delivery(artifacts / 'context-segments', context)
+            prompt_context = {**prompt_context, 'file': str(evidence_path.resolve()),
+                              'partitioned_delivery': evidence_delivery}
         schema, output = artifacts/'schema.json', artifacts/'correction.json'
         typed = bool(context.get('allowed_method_fields') and context_evidence)
         justification_catalog = {**(context_evidence or {}), **{
@@ -174,13 +188,19 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         prompt = ('Propose a bounded scientific-method correction, not strategy code or approval. '
             'Read the complete retained obligations and current evidence. Return the schema-defined '
             'changes object (null means unchanged), or changes_json only for a legacy schema. '
+            'When authorized_model_choice_revision is supplied, it identifies model-origin '
+            'choices permitted for revision by this exact task. Investigate and justify changes '
+            'within those fields and the remaining call/tool budget; fresh independent review '
+            'is mandatory. This does not waive any criterion or permit changing the question, '
+            'experiment, data, windows, support minima, resource caps or external requirements. '
+            'Distinguish an authorized choice from a conflicting protected requirement; the '
+            'latter still requires escalation. Record the justification and affected dependencies. '
             'Use only the allowed method fields to replace; preserve all '
             'other fields and scientific identity. Cite exact finding digests in addressed_findings. '
-            'Every replacement method statement, effect units and effect justification must '
-            'be nonempty and at most 4000 characters. Preserve all equations and scientific '
-            'requirements; use precise definitions and cross-references to the supplied '
-            'evidence, not truncation. Structured calibration scenario rules must each be '
-            '20 to 4000 characters. Respect these per-field limits as well as the total context bound. '
+            'Preserve complete definitions, equations, justification and dependencies. There is '
+            'no scientific prose character ceiling. Respect explicit processing and artifact '
+            'byte budgets; request partitioned processing or retrieval if needed, never omit '
+            'obligations to fit a processing budget. '
             'Meaningful-effect evidence_digests must use only the identifiers allowed by the output '
             'schema; diagnostic findings are not scientific justification sources. '
             'Do not access credentials, edit files, or invent tool results. '
@@ -213,7 +233,8 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 'returns retained observations on the next turn. Do not run commands yourself '
                 'for investigation. The sole transport exception is reading the exact named '
                 'method-correction-evidence.json file when method-correction-file-v1 is supplied: '
-                'read that complete file directly with read-only file tools before choosing an action. '
+                'read that complete file, or its exact partitioned_delivery manifest and every '
+                'referenced segment, with read-only file tools before choosing an action. '
                 'This is delivery of the current context, not an investigation request. Never send '
                 'that artifact path to inspect_native_source, which accepts only repository-relative '
                 'native Python source paths. Do not read other paths, execute file contents, or '
@@ -288,31 +309,31 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 'Structured non-prose fields retain their existing correction interface.\n' + prompt)
             prompt = (
                 'Before submitting definition edits, run the mechanical checker using this JSON '
-                'envelope on stdin: {"schema_version":"definition-reconstruction-request-v1",'
-                '"method":<exact current proposal.method>,"allowed_method_fields":'
+                'envelope on stdin: {"schema_version":"definition-reconstruction-request-v2",'
+                '"artifact_digest":"' + artifact_digest(method_artifact) + '","allowed_method_fields":'
                 '<exact allowed_method_fields>,"definition_edits":<prospective definition_edits>}. '
-                'Supply the full unchanged current method, not a shortened base or only edited blocks. '
+                'The trusted checker loads the exact retained method artifact; do not retype the base. '
                 'The checker validates digest bindings and dependency acknowledgements and reports '
-                'the lengths of complete reconstructed native fields, including untouched blocks '
-                'and separators. Individual edits fitting 4000 characters do NOT prove the combined '
-                'field fits. Revise and recheck in this same session until reconstructed fields fit '
-                'without removing scientific obligations; otherwise report the capacity constraint. '
-                'Exit 1 means reconstructed overflow; exit 2 means invalid inputs or edit bindings. '
+                'complete reconstructed native fields, including untouched blocks and separators, '
+                'and a lossless segmented transport manifest. Preserve scientific obligations '
+                'rather than compressing to meet a prose length. Exit 2 means invalid input, '
+                'edit bindings or a processing resource limit; request partition/retrieval. '
                 'The checker never applies edits or grants scientific approval.\n' + prompt)
-        checker = shlex.join([sys.executable, str(Path(method_draft_check.__file__).resolve())])
+        checker_args = [sys.executable, str(Path(method_draft_check.__file__).resolve())]
+        if method_path is not None:
+            checker_args += ['--artifact', str(method_path.resolve()), '--artifact-digest', artifact_digest(method_artifact)]
+        checker = shlex.join(checker_args)
         prompt = (
             'Mechanical drafting exception to the command restrictions below: you may run only '
             + checker + ' with prospective JSON on stdin (a quoted shell heredoc is allowed). '
-            'This trusted checker reads stdin only and returns text lengths, remaining characters '
-            'and endings. It does not investigate evidence, execute scientific diagnostics, or '
+            'This trusted checker returns text lengths and lossless transport metadata. '
+            'It does not investigate evidence, execute scientific diagnostics, or '
             'grant acceptance. Use it before submitting a correct action; revise and recheck within '
             'this same session when needed. No other computation commands or file writes are allowed. '
-            'Reserve space for every obligation before composing a replacement. At-limit text is '
-            'a truncation warning, not proof of an error. Read the actual final field endings and '
+            'Preserve every obligation when composing a replacement. Read final field endings and '
             'compare against every retained finding; a rationale claiming completion cannot replace '
-            'complete operative text. Never slice text to meet a limit. Remove redundancy without '
-            'dropping definitions or responsibilities; if the full requirements cannot fit within '
-            'authorized fields, report that constraint rather than returning an incomplete replacement. '
+            'complete operative text. Never slice or omit definitions to meet processing budgets. '
+            'Request partition/retrieval if complete content exceeds processing capacity. '
             'Checker success proves text sizes only, not completeness or scientific correctness.\n'
             + prompt)
         args = ['codex','exec','--ignore-user-config','--ephemeral','--sandbox','read-only',
@@ -334,11 +355,19 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 args=args, prompt=prompt,
                 workspace=view, heartbeat=heartbeat, heartbeat_failures=[], timeout_seconds=remaining,
                 environment_overrides=environment)
+        if method_path is not None and (method_path.is_symlink() or not method_path.is_file()
+                or method_path.stat().st_size > ARTIFACT_BYTES
+                or artifact_digest(json.loads(method_path.read_bytes())) != artifact_digest(method_artifact)):
+            raise EpisodeIntegrityError('Method definition artifact changed during authoring')
         if evidence_path is not None and (evidence_path.is_symlink()
                 or not evidence_path.is_file()
                 or evidence_path.stat().st_size != prompt_context['byte_count']
                 or hashlib.sha256(evidence_path.read_bytes()).hexdigest() != prompt_context['original_digest']):
             raise EpisodeIntegrityError('method correction evidence changed during inference')
+        if evidence_delivery is not None:
+            from swarm_worker.definition_delivery import verify_delivery
+            if verify_delivery(evidence_delivery) != context:
+                raise EpisodeIntegrityError('method correction segments changed during inference')
         if not step.success:
             retained_step = step.model_copy(update={
                 'stdout_log':f'logs/{segment}/{Path(step.stdout_log).name}',

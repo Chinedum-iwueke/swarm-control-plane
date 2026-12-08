@@ -1069,6 +1069,10 @@ def _bounded_context(db: Session, mandate: AlphaResearchMandate) -> dict:
         else lake_inventory_summary(db)
     )
     catalog["discovery_authority"] = bool(catalog_binding)
+    from app.contracts.research_availability import availability_snapshot
+    # New visibility must never mutate the mandate's admitted execution bindings.
+    latest_catalog = lake_inventory_summary(db) if catalog_binding else catalog
+    data_availability = availability_snapshot(_dataset_inventory(mandate), latest_catalog, catalog)
     research_memory = _recent_research_memory(db)
     research_memory["exploration_frontier"] = _exploration_frontier(
         catalog, research_memory, ordinal=getattr(mandate, "cycle_count", 0) + 1
@@ -1103,6 +1107,15 @@ def _bounded_context(db: Session, mandate: AlphaResearchMandate) -> dict:
         "portfolio_gaps": ["no_current_risk004_admitted_candidate"],
         "datasets": _dataset_inventory(mandate),
         "lake_catalog": catalog,
+        "data_availability": data_availability,
+        "method_design_policy": {
+            "version": 1,
+            "require_choice_classification": True,
+            "scope": "new_candidates_only_not_historical_recovery",
+            "model_choices_are_not_founder_requirements": True,
+            "revision_requires_fresh_review": True,
+            "preserve_historical_frozen_requirements": True,
+        },
         "strategy_catalog": mandate.specification["strategy_catalog"],
         "mechanism_primitive_catalog": _mechanism_primitive_catalog(mandate),
         "research_constraints": {
@@ -1916,6 +1929,11 @@ def _candidate_reasons(
     db: Session | None = None,
 ) -> tuple[list[str], int | None]:
     reasons: list[str] = []
+    if cycle.context.get("data_availability"):
+        from app.contracts.research_availability import assess_request
+        preflight = assess_request(cycle.context["data_availability"], candidate.data.model_dump(mode="json"))
+        if preflight["status"] == "await_data":
+            reasons.append("discovery_data_requirements_not_demonstrated")
     founder_constraints = cycle.context.get("founder_research_idea", {}).get(
         "constraints", {}
     )
@@ -2246,11 +2264,29 @@ def _apply_representation_plans(
         recovery = (context or {}).get("founder_research_idea", {}).get("constraints", {}).get("retained_candidate_recovery")
         method_reuse = apply_recovered_methods(candidate, recovery)
         _validate_support_gate_dependencies(candidate)
+        if not recovery and (context or {}).get("method_design_policy", {}).get("require_choice_classification"):
+            from app.contracts.design_decisions import bind_decisions
+            from app.contracts.scientific_definitions import definition_artifact
+            allowed = {c["content_digest"] for c in (context or {}).get(
+                "research_intelligence", {}).get("citations", [])}
+            # Historical frozen requirements remain binding; classification cannot thaw them.
+            retained = (recovery or {}).get("rejected_method_identity", (recovery or {}).get("method_identity"))
+            candidate["scientific_design_evidence"] = {
+                "scope": "initial_candidate_proposal_not_current_method_after_correction",
+                "scientific_approval": False,
+                "design_decision_record": bind_decisions(candidate, plan.design_decisions, allowed, retained),
+                "definition_artifact": definition_artifact({
+                    "scientific_requirements": candidate["scientific_requirements"],
+                    "scientific_specification": candidate["scientific_specification"],
+                }),
+            }
         bound.append(candidate)
         audit[key] = {
             "data": candidate["data"],
             "representation_plan": candidate["representation_plan"],
             "outcome_data_consulted": False,
+            **({"scientific_design_evidence": candidate["scientific_design_evidence"]}
+               if "scientific_design_evidence" in candidate else {}),
             **({"method_reuse": method_reuse} if method_reuse else {}),
         }
     return bound, audit
@@ -2324,6 +2360,7 @@ def _materialize_candidates(
             representation_plan = normalized_candidate.pop("representation_plan", None)
             scientific_requirements = normalized_candidate.pop("scientific_requirements", None)
             scientific_specification = normalized_candidate.pop("scientific_specification", None)
+            scientific_design_evidence = normalized_candidate.pop("scientific_design_evidence", None)
             candidate = AlphaPredictiveCandidate.model_validate(normalized_candidate)
             assured_equations = []
             for equation in candidate.equations:
@@ -2351,6 +2388,8 @@ def _materialize_candidates(
                 candidate, cycle, mandate, prior_questions, db
             )
             document = candidate.model_dump(mode="json") | {
+                **({"scientific_design_evidence": scientific_design_evidence}
+                   if scientific_design_evidence is not None else {}),
                 "dataset_binding_index": binding_index,
                 "deterministic_normalizations": deterministic_normalizations,
                 "representation_plan": representation_plan,
@@ -3522,9 +3561,36 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         cycle.status = "needs_attention"
         cycle.next_action = "review_invalid_hypothesis_output"
         return
+    availability_deferrals = []
+    snapshot = cycle.context.get("data_availability")
+    if snapshot:
+        from app.contracts.research_availability import assess_request
+        available = []
+        for candidate in raw:
+            assessment = assess_request(snapshot, candidate.get("data", {}))
+            if assessment["status"] != "await_data":
+                available.append(candidate)
+            else:
+                availability_deferrals.append(assessment)
+                if cycle.representation_task_id is None:
+                    _event(db, mandate, "discovery_candidate_awaiting_data", {
+                        "candidate": candidate, "assessment": assessment,
+                        "owner": "data_admission",
+                        "recovery_condition": "A new registered inventory and content admission must demonstrate the missing inputs; reconsider in a new cycle without rewriting this snapshot.",
+                        "representation_skipped": True,
+                    }, cycle)
+        raw = available
     if not raw and cycle.representation_task_id is None:
         output = hypothesis.result.get("summary", {}).get("alpha_discovery_output", {})
         abstention = output.get("abstention")
+        if availability_deferrals:
+            abstention = {
+                "reason_code": "data_requirements_not_demonstrated",
+                "reason": "All generated candidates require inputs not demonstrated by the registered inventory.",
+                "evidence": availability_deferrals,
+                "owner": "data_admission",
+                "recovery_condition": "Reconsider against a new inventory snapshot with verified missing inputs.",
+            }
         if not isinstance(abstention, dict):
             abstention = {
                 "reason_code": "legacy_reason_not_recorded",
@@ -3533,10 +3599,10 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
                 "owner": "senior_researcher",
                 "recovery_condition": "Inspect retained inputs and output; do not infer a scientific reason or retry unchanged evidence.",
             }
-        cycle.metrics = {"generated": 0, "accepted": 0, "awaiting_data_admission": 0,
+        cycle.metrics = {"generated": len(availability_deferrals), "accepted": 0, "awaiting_data_admission": len(availability_deferrals),
                          "rejected": 0, "duplicated": 0}
         _event(db, mandate, "hypothesis_generation_abstained", {
-            "task_id": str(hypothesis.id), "candidate_count": 0,
+            "task_id": str(hypothesis.id), "candidate_count": len(availability_deferrals),
             "representation_skipped": True, "execution_authority": False,
             "abstention": abstention, "abstention_verified": False,
         }, cycle)

@@ -70,7 +70,7 @@ def test_native_payload_preserves_frozen_experiment_and_discards_old_approval(mo
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2]/'worker/src'))
     from swarm_worker import requirements_repair as worker
     proposal, catalog = fixture()
-    proposal['method']['uncertainty_procedure'] = 'Revised uncertainty procedure with evidence and fixed preregistration.'
+    proposal['method']['uncertainty_procedure'] = 'Revised uncertainty procedure with evidence and fixed preregistration. ' * 120
     before = deepcopy((proposal, catalog))
     payload = adapter.planning_payload(proposal, catalog, 'a'*40, digest)
     assert payload == worker.planning_payload(proposal, catalog, 'a'*40, digest)
@@ -79,6 +79,7 @@ def test_native_payload_preserves_frozen_experiment_and_discards_old_approval(mo
     assert 'review_receipt' not in payload['validation_requirements']
     assert payload['validation_requirements']['scientific_certification'] is False
     assert payload['discovery_candidate']['scientific_specification']['uncertainty_procedure'].startswith('Revised')
+    assert payload['discovery_candidate']['scientific_specification']['uncertainty_procedure'] == proposal['method']['uncertainty_procedure']
     assert 'calibration' not in proposal['method']
     assert worker.REPAIR_FIELDS == adapter.REPAIR_FIELDS
 

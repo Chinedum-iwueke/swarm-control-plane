@@ -413,6 +413,22 @@ def complete_task(
             detail="Task graph cancellation is pending; completion is no longer accepted.",
         )
 
+    if task.task_type == 'alpha_discovery':
+        from app.contracts.scientific_packet import unpack, FORMAT
+        from copy import deepcopy
+        summary = payload.result.get('summary', {})
+        candidate_packet = summary.get('alpha_discovery_output', {}) if isinstance(summary, dict) else {}
+        if isinstance(candidate_packet, dict) and candidate_packet.get('schema_version') == FORMAT:
+            try:
+                decoded = unpack(candidate_packet, purpose='alpha-discovery-output')
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(422, 'Invalid discovery evidence transport') from exc
+            result = deepcopy(payload.result)
+            result['summary']['alpha_discovery_output'] = decoded
+            result['summary']['transport_receipt'] = {
+                'content_digest': candidate_packet['sha256'], 'bytes': candidate_packet['byte_count'],
+                'segment_count': len(candidate_packet['segments']), 'scientific_approval': False}
+            payload = payload.model_copy(update={'result': result})
     complete_strategy_review_task(db, task, agent, payload.result)
     task.status = "succeeded"
     task.result = payload.result

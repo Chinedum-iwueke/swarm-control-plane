@@ -60,8 +60,9 @@ async def test_author_uses_definition_schema_and_returns_verified_targeted_chang
         assert schema['properties']['changes']['properties']['estimator'] == {'type': 'null'}
         assert 'definition_edits' in schema['required']
         assert 'not proven independent definitions' in kwargs['prompt']
-        assert 'definition-reconstruction-request-v1' in kwargs['prompt']
-        assert 'full unchanged current method' in kwargs['prompt']
+        assert 'definition-reconstruction-request-v2' in kwargs['prompt']
+        assert 'do not retype the base' in kwargs['prompt']
+        assert (kwargs['workspace'].artifacts/'method-definitions.json').is_file()
         (kwargs['workspace'].artifacts/'correction.json').write_text(json.dumps({
             'changes': {'estimator': None}, 'definition_edits': request,
             'addressed_findings': ['a'*64], 'rationale': 'Targeted correction'}))
@@ -160,7 +161,7 @@ async def test_investigation_model_adapter_preserves_observations_and_routes_act
         assert 'complete retained definition' in kwargs['prompt']
         assert 'Do not run commands yourself' in kwargs['prompt']
         assert 'method_draft_check.py' in kwargs['prompt']
-        assert 'Never slice text to meet a limit' in kwargs['prompt']
+        assert 'Never slice or omit definitions to meet processing budgets' in kwargs['prompt']
         assert 'Checker success proves text sizes only' in kwargs['prompt']
         assert 'An empty search is evidence of a retrieval gap, not proof of scientific infeasibility.' in kwargs['prompt']
         assert 'Separate compound evidence needs into focused methodological queries' in kwargs['prompt']
@@ -272,7 +273,7 @@ async def test_current_retrieval_scope_is_explicit_without_rewriting_old_receipt
 
 
 @pytest.mark.parametrize('context', [
-    {'unique': 'x' * 1048577},
+    {'unique': 'x' * (3 * 1048576 + 1)},
     {'unique': 'x' * 150000, '$review_ref': 'untrusted'},
 ])
 def test_file_fallback_preserves_raw_and_reference_guards(context):
@@ -324,7 +325,7 @@ async def test_large_unique_correction_evidence_file_is_exact_and_bound(tmp_path
         assert len(canonical(index).encode()) < 128000
         assert path.stat().st_mode & 0o777 == 0o400
         if investigation:
-            assert 'read that complete file directly with read-only file tools' in kwargs['prompt']
+            assert 'partitioned_delivery manifest and every' in kwargs['prompt']
             assert 'Never send that artifact path to inspect_native_source' in kwargs['prompt']
         if tamper:
             path.chmod(0o600)
@@ -365,16 +366,16 @@ def test_author_statement_limits_match_native_shape():
     properties = schema['properties']['changes']['properties']
     for field in fields[:-1]:
         shape = properties[field]['anyOf'][0]
-        assert shape == {'type': 'string', 'minLength': 1, 'maxLength': 4000}
+        assert shape == {'type': 'string', 'minLength': 1}
         assert field not in defects({field: 'x' * 4000})
-        assert field in defects({field: 'x' * 4001})
+        assert field not in defects({field: 'x' * 4001})
     effect = properties['meaningful_effect']['anyOf'][0]['properties']
     for field in ('units', 'justification'):
-        assert effect[field]['maxLength'] == 4000
+        assert 'maxLength' not in effect[field]
     rules = design_schema()['properties']['scenarios']['items']['properties']
     for field in ('joint_generation', 'null_or_effect', 'estimator_application',
                   'seed_schedule', 'outputs', 'event_rate_assumption'):
-        assert rules[field] == {'type': 'string', 'minLength': 20, 'maxLength': 4000}
+        assert rules[field] == {'type': 'string', 'minLength': 20}
 
 
 @pytest.mark.asyncio

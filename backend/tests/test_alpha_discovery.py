@@ -1442,18 +1442,25 @@ def test_replacement_mandate_does_not_reset_evidence_facets():
     "evidence": ["query-receipt"], "owner": "research_intelligence",
     "recovery_condition": "Retrieve method evidence before reconsideration.",
 }])
-def test_empty_hypothesis_skips_paid_representation_and_retains_abstention(monkeypatch, explanation):
+@pytest.mark.parametrize('missing_data', [False, True])
+def test_empty_hypothesis_skips_paid_representation_and_retains_abstention(monkeypatch, explanation, missing_data):
     import app.services.alpha_discovery as service
 
     moment = datetime.now(UTC)
     mandate = SimpleNamespace(id=uuid4(), status="active", valid_until=moment + timedelta(days=1))
     cycle = SimpleNamespace(id=uuid4(), status="running", campaign_id=None,
                             intelligence_task_id=uuid4(), hypothesis_task_id=uuid4(),
-                            representation_task_id=None)
+                            representation_task_id=None, context={})
     intelligence = SimpleNamespace(status="succeeded", result={"summary": {
         "alpha_discovery_output": {"research_brief": {"prior_failures": ["No supported new question."]}}}})
     hypothesis = SimpleNamespace(id=cycle.hypothesis_task_id, status="succeeded", result={
         "summary": {"alpha_discovery_output": {"candidates": [], "abstention": explanation}}})
+    if missing_data:
+        from app.contracts.research_availability import availability_snapshot
+        cycle.context['data_availability'] = availability_snapshot([], {}, {})
+        hypothesis.result['summary']['alpha_discovery_output']['candidates'] = [{
+            'candidate_key': 'unavailable', 'data': {'venue': 'bybit', 'instrument': 'TRBUSDT',
+                'timeframe': '1m', 'required_fields': ['funding_rate']}}]
     db = MagicMock()
     db.scalar.return_value = cycle
     db.get.side_effect = [intelligence, hypothesis]
@@ -1472,17 +1479,23 @@ def test_empty_hypothesis_skips_paid_representation_and_retains_abstention(monke
     create.assert_not_called()
     assert cycle.status == "rejected" and cycle.phase == "complete"
     assert cycle.next_action == "schedule_next_discovery_cycle"
-    assert cycle.metrics["generated"] == 0
+    assert cycle.metrics["generated"] == int(missing_data)
     assert cycle.representation_task_id is None
-    assert events.call_args_list[0].args[2] == "hypothesis_generation_abstained"
-    assert events.call_args_list[0].args[3]["representation_skipped"] is True
-    recorded = events.call_args_list[0].args[3]
+    index = int(missing_data)
+    if missing_data:
+        assert events.call_args_list[0].args[2] == 'discovery_candidate_awaiting_data'
+        assert events.call_args_list[0].args[3]['assessment']['status'] == 'await_data'
+    assert events.call_args_list[index].args[2] == "hypothesis_generation_abstained"
+    assert events.call_args_list[index].args[3]["representation_skipped"] is True
+    recorded = events.call_args_list[index].args[3]
     assert recorded["abstention_verified"] is False
-    if explanation:
+    if missing_data:
+        assert recorded['abstention']['reason_code'] == 'data_requirements_not_demonstrated'
+    elif explanation:
         assert recorded["abstention"] == explanation
     else:
         assert recorded["abstention"]["reason_code"] == "legacy_reason_not_recorded"
-    assert events.call_args_list[1].args[2] == "cycle_insufficient_candidates"
+    assert events.call_args_list[index+1].args[2] == "cycle_insufficient_candidates"
 
 
 def test_recent_research_memory_exposes_duplicate_and_coverage_context():
@@ -1737,6 +1750,50 @@ def test_representation_plan_requires_exact_candidate_coverage():
     value, _ = candidate()
     with pytest.raises(ValueError, match="cover exactly"):
         _apply_representation_plans([value.model_dump(mode="json")], [])
+
+
+def test_new_candidate_retains_full_definitions_outside_native_representation_shape():
+    from .test_alpha_requirements_handoff import inputs
+    from app.contracts.scientific_definitions import resolve_artifact, digest
+    evidence, _, _ = inputs()
+    science = evidence['discovery_candidate']
+    value, _ = candidate()
+    raw = value.model_dump(mode='json')
+    plan = dict(schema_version='adaptive-representation-plan-v1.0.0', candidate_key=raw['candidate_key'],
+        venue='bybit', instrument='BTCUSDT', instruments=['BTCUSDT'],
+        basket_members=[dict(instrument='BTCUSDT', role='primary', legacy_groups=['stable'],
+            selection_rationale='Primary asset in the frozen research question.')],
+        source_timeframe='1m', research_timeframe='20m',
+        resampling_policy='left_closed_left_labeled_complete_bars',
+        required_fields=['ts', 'close', 'volume'], minimum_history_observations=525600,
+        liquidity_floor_usd=0, transformations=[dict(output_field='return', operation='log_return',
+            input_fields=['BTCUSDT__close'], parameters={'periods': 1}, fit_policy='stateless',
+            rationale='A causal scale-free return transformation.')],
+        transformation_rationale='Complete bars at the registered twenty-minute clock.',
+        rejected_alternatives=['One-minute observations do not match the target clock.'],
+        selection_data_boundary='metadata_predictors_only_no_targets', outcome_data_consulted=False,
+        scientific_requirements=science['scientific_requirements'],
+        scientific_specification=science['scientific_specification'])
+    plan['scientific_specification']['estimator'] = 'Complete estimator and its dependencies. ' * 200
+    plan['scientific_specification'].setdefault('quantile_support_plan', [])
+    paths = [f'{section}.{key}' for section in ('scientific_requirements', 'scientific_specification')
+             for key in plan[section]]
+    plan['design_decisions'] = [dict(paths=paths, classification='proposed_design_choice',
+        justification='Synthetic test rationale only; independent scientific review is still necessary.',
+        alternatives=['Larger held-out window with different uncertainty tradeoffs.'], evidence_digests=[],
+        limitations='This test demonstrates preservation, not scientific acceptance.')]
+    context = {'method_design_policy': {'require_choice_classification': True}}
+    represented, audit = _apply_representation_plans([raw], [plan], context)
+    result = represented[0]
+    artifact = result['scientific_design_evidence']['definition_artifact']
+    resolved = resolve_artifact(artifact, digest(artifact))
+    assert resolved['scientific_specification']['estimator'] == plan['scientific_specification']['estimator']
+    assert 'definition_artifact' not in result['representation_plan']
+    assert 'design_decisions' not in result['representation_plan']
+    assert audit[raw['candidate_key']]['scientific_design_evidence'] == result['scientific_design_evidence']
+    plan['design_decisions'][0]['paths'].pop()
+    with pytest.raises(ValueError, match='omit scientific definitions'):
+        _apply_representation_plans([raw], [plan], context)
 
 
 def test_representation_group_claim_must_be_catalog_evidenced():

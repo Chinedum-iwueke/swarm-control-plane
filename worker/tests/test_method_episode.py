@@ -12,7 +12,7 @@ BINDING = dict(task_id='task-1', source_commit='a'*40, mandate_digest='b'*64, fi
 
 @pytest.mark.parametrize('defect', ['unbound', 'digest', 'document_size', 'catalog_size'])
 def test_initial_evidence_preserves_integrity_and_size_bounds(tmp_path, defect):
-    document = {'content': 'x' * (262144 if defect == 'document_size' else 220000)}
+    document = {'content': 'x' * (1048576 if defect == 'document_size' else 220000)}
     catalog = {canonical_digest(document): document}
     binding = {**BINDING, 'contract_digest': 'd' * 64}
     if defect == 'unbound':
@@ -21,7 +21,7 @@ def test_initial_evidence_preserves_integrity_and_size_bounds(tmp_path, defect):
         catalog = {'e' * 64: document}
     elif defect == 'catalog_size':
         catalog = {canonical_digest({**document, 'i': i}): {**document, 'i': i}
-                   for i in range(5)}
+                   for i in range(16)}
     with pytest.raises((ValueError, EpisodeIntegrityError)):
         episode(tmp_path, binding=binding, initial_evidence=catalog)
 
@@ -163,7 +163,8 @@ async def test_investigation_can_read_large_retained_diagnostic_with_bounded_wra
         investigation_catalog={'read_evidence': {'description':'Read retained evidence'}})
     state = await engine.run()
     if oversize:
-        assert state['status']=='blocked' and state['reason']=='invalid_stage_result'
+        assert state['status']=='deferred' and state['reason']=='evidence_capacity'
+        assert state['events'][-1]['owner'] == 'evidence_storage'
         assert state['tool_calls']==2 and state['repairs']==0
     else:
         assert state['status']=='ready_for_independent_review'

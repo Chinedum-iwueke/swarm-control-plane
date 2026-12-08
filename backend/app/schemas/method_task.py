@@ -10,7 +10,7 @@ from pydantic import field_validator
 import json
 
 
-def bounded(value, maximum=262144):
+def bounded(value, maximum=1048576):
     if len(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()) > maximum:
         raise ValueError('method contract exceeds bound')
 
@@ -86,6 +86,8 @@ class MethodTaskContract(BaseModel):
             raise ValueError('proposal sections must be objects')
         if any(canonical_digest(v) != k for k, v in self.evidence_catalog.items()):
             raise ValueError('evidence catalog digest mismatch')
+        from app.contracts.design_choice_revision import validate_revision
+        validate_revision(self.model_dump(mode='json'))
         from app.contracts.method_initial_investigation import initial_findings
         initial_findings(self.model_dump(mode='json'), canonical_digest)
         import re

@@ -470,7 +470,13 @@ class AlphaScientificRequirements(StrictModel):
     minimum_scientific_window_days: int = Field(strict=True, ge=365, le=1095)
     smoke_bars: int = Field(strict=True, ge=1)
     minimum_event_support: dict[str, int]
-    rationale: str = Field(min_length=20, max_length=4000)
+    rationale: str = Field(min_length=20)
+
+    @model_validator(mode="after")
+    def artifact_resource_budget(self):
+        from app.contracts.scientific_definitions import require_resource_budget
+        require_resource_budget(self.model_dump(mode="json"))
+        return self
 
     @field_validator("minimum_event_support", mode="before")
     @classmethod
@@ -496,16 +502,22 @@ class AlphaQuantileSupportPlan(StrictModel):
 class AlphaScientificSpecification(StrictModel):
     """Preregistered method definitions; completeness is not scientific approval."""
 
-    target_equation: str = Field(min_length=20, max_length=4000)
-    estimator: str = Field(min_length=20, max_length=4000)
-    threshold_rule: str = Field(min_length=20, max_length=4000)
-    control_rule: str = Field(min_length=20, max_length=4000)
-    uncertainty_procedure: str = Field(min_length=20, max_length=4000)
-    split_and_update_policy: str = Field(min_length=20, max_length=4000)
-    missing_data_policy: str = Field(min_length=20, max_length=4000)
-    event_support_rationale: str = Field(min_length=20, max_length=4000)
-    falsification_rule: str = Field(min_length=20, max_length=4000)
+    target_equation: str = Field(min_length=20)
+    estimator: str = Field(min_length=20)
+    threshold_rule: str = Field(min_length=20)
+    control_rule: str = Field(min_length=20)
+    uncertainty_procedure: str = Field(min_length=20)
+    split_and_update_policy: str = Field(min_length=20)
+    missing_data_policy: str = Field(min_length=20)
+    event_support_rationale: str = Field(min_length=20)
+    falsification_rule: str = Field(min_length=20)
     quantile_support_plan: list[AlphaQuantileSupportPlan] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def artifact_resource_budget(self):
+        from app.contracts.scientific_definitions import require_resource_budget
+        require_resource_budget(self.model_dump(mode="json"))
+        return self
 
     @field_validator("*", mode="after")
     @classmethod
@@ -543,6 +555,7 @@ class AlphaRepresentationPlan(StrictModel):
     outcome_data_consulted: Literal[False]
     scientific_requirements: AlphaScientificRequirements | None = None
     scientific_specification: AlphaScientificSpecification | None = None
+    design_decisions: list[dict] = Field(default_factory=list, max_length=128)
 
     @field_validator("resampling_policy", mode="before")
     @classmethod

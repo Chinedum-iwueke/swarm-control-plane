@@ -250,7 +250,7 @@ class ProposalEngineeringMissionContract(StrictModel):
     objective: str = Field(min_length=10, max_length=4000)
     allowed_paths: list[str] = Field(min_length=1, max_length=50)
     context_paths: list[str] = Field(default_factory=list, max_length=50)
-    evidence_context: str = Field(default="{}", max_length=131072)
+    evidence_context: str = Field(default="{}")
     acceptance_criteria: list[str] = Field(min_length=1, max_length=50)
     stop_conditions: list[str] = Field(min_length=1, max_length=20)
     max_files_changed: int = Field(ge=1, le=100)
@@ -802,6 +802,19 @@ class WorkflowExecutionResult(BaseModel):
 
     @model_validator(mode="after")
     def bounded_summary(self):
+        if self.workflow == 'alpha-discovery' and self.summary.get('alpha_discovery_output', {}).get('schema_version') == 'scientific-packet-v1':
+            from swarm_worker.scientific_packet import unpack, canonical, WIRE_BYTES
+            unpack(self.summary['alpha_discovery_output'], purpose='alpha-discovery-output')
+            if len(canonical(self.summary)) > WIRE_BYTES:
+                raise ValueError('Segmented discovery summary exceeds storage budget')
+            return self
+        if self.workflow == 'alpha-method-design' and self.summary.get('method_episode', {}).get('schema_version') == 'scientific-packet-v1':
+            from swarm_worker.method_result_transport import decode
+            from swarm_worker.scientific_packet import canonical, WIRE_BYTES
+            decode(self.summary['method_episode'])
+            if len(canonical(self.summary)) > WIRE_BYTES:
+                raise ValueError('Segmented method summary exceeds storage transport budget')
+            return self
         large_result_workflows = {"alpha-data-admission", "alpha-discovery"}
         evidence_result_workflows = {'alpha-method-design', 'alpha-strategy-review'}
         limit = (262_144 if self.workflow in evidence_result_workflows else

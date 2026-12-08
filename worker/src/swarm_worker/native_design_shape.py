@@ -7,31 +7,32 @@ FIELDS = {'schema_version', 'estimand', 'estimator_id', 'meaningful_effect',
           'undefined_replicate_policy', 'calibration'}
 SHAPE = {
     'meaningful_effect': {'value': 'finite positive number, not boolean',
-        'units': 'nonempty string, at most 4000 characters',
-        'justification': 'nonempty string, at most 4000 characters',
+        'units': 'complete nonempty string',
+        'justification': 'complete nonempty string',
         'evidence_digests': '1..16 SHA-256 digests of retained evidence'},
     'calibration': {'seed': 'integer 0..4294967295',
         'outer_replicates': 'integer 1..10000', 'inner_replicates': 'integer 1..10000',
         'max_work_units': 'prospective integer 1..1000000000000000; not execution authority',
         'dgp_ids': '1..16 unique identifiers matching [a-z0-9_-]{1,80}'},
     'work_rule': 'len(dgp_ids) * outer_replicates * inner_replicates <= max_work_units',
-    'statements': 'Other method fields except schema_version are nonempty strings <=4000 characters',
+    'statements': 'Complete nonempty definitions; processing budgets must not truncate science',
     'authority': 'Shape validity is not scientific approval; native diagnosis and independent review remain required',
 }
 
 
 def defects(method):
+    from .scientific_definitions import require_resource_budget
     errors = {field: 'Native design requires ' + field for field in sorted(FIELDS - method.keys())}
     for field in FIELDS - {'schema_version', 'meaningful_effect', 'calibration'}:
-        if field in method and (not isinstance(method[field], str) or not 1 <= len(method[field].strip()) <= 4000):
-            errors[field] = 'Required nonempty statement of at most 4000 characters'
+        if field in method and (not isinstance(method[field], str) or not method[field].strip()):
+            errors[field] = 'Required complete nonempty statement'
     effect = method.get('meaningful_effect')
     if effect is not None:
         valid = isinstance(effect, dict) and set(effect) == set(SHAPE['meaningful_effect'])
         if valid:
             value, refs = effect['value'], effect['evidence_digests']
             valid = (type(value) in (int, float) and math.isfinite(value) and value > 0
-                and all(isinstance(effect[k], str) and 1 <= len(effect[k].strip()) <= 4000 for k in ('units', 'justification'))
+                and all(isinstance(effect[k], str) and effect[k].strip() for k in ('units', 'justification'))
                 and isinstance(refs, list) and 1 <= len(refs) <= 16
                 and all(isinstance(v, str) and re.fullmatch('[a-f0-9]{64}', v) for v in refs))
         if not valid:
@@ -53,4 +54,6 @@ def defects(method):
     for field in ('meaningful_effect', 'calibration'):
         if field in method and method[field] is None:
             errors[field] = 'Null is not a valid native design object'
+    if not errors:
+        require_resource_budget(method)
     return errors

@@ -88,7 +88,7 @@ class MethodReviewEpisode:
     def __init__(self, root, *, packet, producers, reviewers, adjudicator,
                  policy, review, counterexamples, adjudicate, current,
                  verify_counterevidence):
-        bounded(packet, policy.context_bytes)
+        bounded(packet, EXPANDED_LIMIT)
         if (set(packet) != {'schema_version','method_episode_digest','source_commit','proposal',
                            'requirements','evidence','dependencies','prior_requirements'}
                 or packet['schema_version'] != 'method-review-packet-v1'
@@ -174,7 +174,8 @@ class MethodReviewEpisode:
                     context = bounded({'packet':state['packet'], 'packet_digest':packet_digest,
                         'changed_criteria':sorted(k for k in set(requirements)|set(prior)
                                                   if requirements.get(k)!=prior.get(k)),
-                        'reviews':state['reviews'], 'counterevidence':state.get('counterevidence',{})}, self.policy.context_bytes)
+                        'reviews':state['reviews'], 'counterevidence':state.get('counterevidence',{}),
+                        '_inline_budget': self.policy.context_bytes}, EXPANDED_LIMIT)
                 except EpisodeIntegrityError:
                     state.update(status='deferred', reason='context_requires_compaction')
                     break

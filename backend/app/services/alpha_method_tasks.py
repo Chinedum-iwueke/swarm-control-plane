@@ -172,6 +172,16 @@ def materialize_method_task(db, campaign, source, parent, request):
             or (campaign.specification.get('method_design_requests') or {}).get(candidate_id) != raw
             or parent.status != 'succeeded'):
         raise ValueError('Method candidate or approved request differs')
+    if 'design_choice_revision' in contract.dependencies:
+        from app.models.alpha_discovery import AlphaDiscoveryCandidate
+        from app.contracts.design_choice_revision import validate_revision
+        permission = validate_revision(raw)
+        candidate = db.get(AlphaDiscoveryCandidate, contract.candidate_id)
+        record = (candidate.document.get('scientific_design_evidence', {}).get('design_decision_record')
+                  if candidate is not None else None)
+        if (candidate is None or candidate.candidate_digest != contract.candidate_digest
+                or not isinstance(record, dict) or digest(record) != permission['decision_record_digest']):
+            raise ValueError('Model-choice provenance is not the canonical candidate decision record')
     # Until controlled commissioning qualifies automatic selection, only an
     # explicit founder activation of this exact campaign may select this path.
     activation = db.scalar(select(AlphaCampaignEvent).where(

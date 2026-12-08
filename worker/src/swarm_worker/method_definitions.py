@@ -7,6 +7,23 @@ from copy import deepcopy
 import re
 
 from swarm_worker.engineering_episode import EpisodeIntegrityError, canonical_digest
+from swarm_worker.scientific_definitions import require_resource_budget, definition_artifact, partition_artifact, PROCESS_BYTES
+
+
+def definition_parts(value):
+    """Bound editable units, not scientific content; joining is byte-preserving."""
+    paragraphs = re.split(r'(\n\s*\n)', value)
+    parts = []
+    for index, text in enumerate(paragraphs):
+        if index % 2:
+            parts.append(text)
+            continue
+        chunks = [text[offset:offset+8192] for offset in range(0, len(text), 8192)] or ['']
+        for offset, chunk in enumerate(chunks):
+            if offset:
+                parts.append('')
+            parts.append(chunk)
+    return parts
 
 
 def definition_catalog(method, fields):
@@ -16,7 +33,7 @@ def definition_catalog(method, fields):
             continue
         if not isinstance(value, str):
             continue
-        for index, text in enumerate(re.split(r'(\n\s*\n)', value)):
+        for index, text in enumerate(definition_parts(value)):
             if index % 2 or not text:
                 continue
             ref = canonical_digest({'field': field, 'index': index, 'text': text})
@@ -55,11 +72,11 @@ def _reconstruct_definition_edits(method, fields, request):
         text = edit['text']
         if edit['expected_digest'] != entry['digest']:
             raise EpisodeIntegrityError('Definition digest mismatch')
-        if not isinstance(text, str) or not text.strip() or len(text) > 4000:
-            raise EpisodeIntegrityError('Definition deletion or oversized replacement')
+        if not isinstance(text, str) or not text.strip():
+            raise EpisodeIntegrityError('Definition deletion or invalid replacement')
         seen.add(ref)
         field = entry['field']
-        parts.setdefault(field, re.split(r'(\n\s*\n)', method[field]))[entry['index']] = text
+        parts.setdefault(field, definition_parts(method[field]))[entry['index']] = text
     rechecked = request['rechecked_dependencies']
     if (not isinstance(rechecked, list) or any(not isinstance(x, str) for x in rechecked)
             or len(rechecked) != len(set(rechecked)) or set(rechecked) != set(entries) - seen):
@@ -71,20 +88,22 @@ def _reconstruct_definition_edits(method, fields, request):
 def preview_definition_edits(method, fields, request):
     """Validate and reconstruct in memory, reporting overflow without an apply receipt."""
     changes, _ = _reconstruct_definition_edits(method, fields, request)
-    lengths = [{'field': field, 'characters': len(text), 'remaining': 4000-len(text),
-                'ending': text[-120:], 'at_limit': len(text) == 4000,
-                'exceeds_limit': len(text) > 4000} for field, text in changes.items()]
-    return {'schema_version': 'definition-reconstruction-check-v1', 'fields': lengths,
-            'text_limits_satisfied': all(item['characters'] <= 4000 for item in lengths),
+    artifact = definition_artifact({**deepcopy(method), **changes})
+    manifest, _ = partition_artifact(artifact)
+    lengths = [{'field': field, 'characters': len(text),
+                'ending': text[-120:]} for field, text in changes.items()]
+    return {'schema_version': 'definition-reconstruction-check-v2', 'fields': lengths,
+            'text_limits_satisfied': True, 'artifact_digest': canonical_digest(artifact),
+            'transport_manifest': manifest,
+            'processing_budget_bytes': PROCESS_BYTES,
             'scientific_approval': False, 'execution_authority': False,
             'limitation': 'Preview only. No edit applied or receipt published; independent review required.'}
 
 
 def apply_definition_edits(method, fields, request):
     changes, catalog = _reconstruct_definition_edits(method, fields, request)
-    if any(len(value) > 4000 for value in changes.values()):
-        raise EpisodeIntegrityError('Native field limit exceeded; no truncation permitted')
     successor = {**deepcopy(method), **changes}
+    require_resource_budget(successor)
     receipt = {'schema_version': 'definition-correction-v1', 'base': catalog,
                'request': deepcopy(request), 'successor_method_digest': canonical_digest(successor),
                'scientific_approval': False, 'execution_authority': False,
@@ -102,5 +121,5 @@ def definition_edit_schema(catalog):
                     'required': ['id', 'expected_digest', 'text'], 'properties': {
                         'id': {'type': 'string', 'enum': [x['id'] for x in catalog['definitions'] if x['editable']]},
                         'expected_digest': {'type': 'string'},
-                        'text': {'type': 'string', 'minLength': 1, 'maxLength': 4000}}}},
+                        'text': {'type': 'string', 'minLength': 1}}}},
                 'rechecked_dependencies': {'type': 'array', 'items': {'type': 'string', 'enum': refs}}}}

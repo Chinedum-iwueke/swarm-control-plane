@@ -58,6 +58,7 @@ def lake_inventory_summary(
     if record.producer == "bt.institutional.lake_manifest.manifest_catalog_receipt":
         return {
             "status": "manifest_catalog_visible_unadmitted",
+            "registered_at": record.registered_at.isoformat(),
             "receipt_id": str(record.id),
             "receipt_digest": record.receipt_digest,
             "source_commit": record.source_commit,
@@ -78,6 +79,7 @@ def lake_inventory_summary(
         }
     return {
         "status": "cataloged_pending_quality",
+        "registered_at": record.registered_at.isoformat(),
         "receipt_id": str(record.id),
         "receipt_digest": record.receipt_digest,
         "source_commit": record.source_commit,

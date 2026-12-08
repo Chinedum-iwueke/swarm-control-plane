@@ -14,6 +14,16 @@ def verify_evidence(path, manifest):
     raw = canonical(value).encode()
     if len(raw) != manifest["byte_count"] or hashlib.sha256(raw).hexdigest() != manifest["original_digest"]:
         raise ValueError("Review evidence integrity mismatch")
+    descriptor_path = path.parent/'review-definition-segments.json'
+    if descriptor_path.is_symlink():
+        raise ValueError('Unsafe review delivery descriptor')
+    if descriptor_path.exists():
+        from swarm_worker.definition_delivery import verify_delivery
+        descriptor = json.loads(descriptor_path.read_text())
+        if descriptor.get('directory') != str((path.parent/'review-definition-segments').resolve()):
+            raise ValueError('Review segment directory changed')
+        if verify_delivery(descriptor) != value:
+            raise ValueError('Review segmented evidence changed')
 
 
 def prepare_evidence(directory, value, manifest):
@@ -24,6 +34,21 @@ def prepare_evidence(directory, value, manifest):
             stream.write(canonical(value))
         path.chmod(0o400)
     verify_evidence(path, manifest)
+    from swarm_worker.definition_delivery import write_delivery, verify_delivery
+    descriptor = write_delivery(directory/'review-definition-segments', value)
+    if verify_delivery(descriptor) != value:
+        raise ValueError('Review segment custody mismatch')
+    descriptor_path = directory/'review-definition-segments.json'
+    encoded = canonical(descriptor)
+    if descriptor_path.is_symlink():
+        raise ValueError('Unsafe review delivery descriptor')
+    if descriptor_path.exists():
+        if descriptor_path.read_text() != encoded:
+            raise ValueError('Review delivery descriptor changed')
+    else:
+        with descriptor_path.open('x') as stream:
+            stream.write(encoded)
+        descriptor_path.chmod(0o400)
     return path
 
 

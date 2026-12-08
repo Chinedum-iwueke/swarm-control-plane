@@ -31,7 +31,7 @@ def test_targeted_covariance_repair_preserves_support_definition_and_other_field
 
 
 @pytest.mark.parametrize('defect', ['base', 'digest', 'unknown', 'duplicate', 'delete',
-                                   'dependency', 'fake_dependency', 'oversize', 'scope'])
+                                   'dependency', 'fake_dependency', 'scope'])
 def test_fail_closed(defect):
     data = request()
     fields = FIELDS
@@ -42,7 +42,6 @@ def test_fail_closed(defect):
     if defect == 'delete': data['edits'][0]['text'] = ' '
     if defect == 'dependency': data['rechecked_dependencies'].pop()
     if defect == 'fake_dependency': data['rechecked_dependencies'].append('0'*64)
-    if defect == 'oversize': data['edits'][0]['text'] = 'x'*3999
     if defect == 'scope': fields = ['uncertainty']
     with pytest.raises(EpisodeIntegrityError):
         apply_definition_edits(METHOD, fields, data)
@@ -70,3 +69,23 @@ def test_read_only_prose_is_a_dependency_not_an_edit_permission():
     data['edits'] = [{'id': readonly['id'], 'expected_digest': readonly['digest'], 'text': 'Altered'}]
     with pytest.raises(EpisodeIntegrityError, match='outside allowed'):
         apply_definition_edits(METHOD, ['estimator'], data)
+
+
+def test_large_definition_uses_bounded_edit_units_without_content_loss():
+    from swarm_worker.method_definitions import definition_parts
+    text = ('Equation and justification; ' * 1800) + '\n \nFinal obligation.'
+    method = {'estimator': text, 'target': 'Protected target'}
+    assert ''.join(definition_parts(text)) == text
+    catalog = definition_catalog(method, ['estimator'])
+    assert all(len(item['text']) <= 8192 for item in catalog['definitions'])
+    selected = catalog['definitions'][1]
+    replacement = 'Explicit replacement retaining the scientific obligation.'
+    changes, receipt = apply_definition_edits(method, ['estimator'], {
+        'base_digest': catalog['proposal_method_digest'],
+        'edits': [{'id': selected['id'], 'expected_digest': selected['digest'], 'text': replacement}],
+        'rechecked_dependencies': [item['id'] for item in catalog['definitions'] if item is not selected]})
+    parts = definition_parts(text)
+    parts[selected['index']] = replacement
+    assert changes == {'estimator': ''.join(parts)}
+    assert method['estimator'] == text
+    assert receipt['scientific_approval'] is False

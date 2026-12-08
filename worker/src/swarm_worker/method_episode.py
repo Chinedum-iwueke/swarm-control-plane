@@ -93,10 +93,14 @@ class MethodCapacityUnavailable(RuntimeError):
     """Provider gate or tool infrastructure is unavailable; no retry until recovery."""
 
 
-def bounded(value, maximum=262144):
+class MethodEvidenceCapacity(EpisodeIntegrityError):
+    """Complete evidence needs more declared storage, not scientific omission."""
+
+
+def bounded(value, maximum=1048576):
     raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     if len(raw.encode()) > maximum:
-        raise EpisodeIntegrityError("method evidence/context exceeds bound; no silent truncation")
+        raise MethodEvidenceCapacity("method evidence/context exceeds bound; no silent truncation")
     return value
 
 
@@ -133,7 +137,8 @@ class MethodEpisode:
             bounded(document)
             if canonical_digest(document) != ref:
                 raise EpisodeIntegrityError('Initial evidence digest mismatch')
-        bounded(self.initial_evidence, 1048576)
+        from .scientific_packet import STORAGE_BYTES
+        bounded(self.initial_evidence, STORAGE_BYTES)
         catalog = deepcopy(bounded(investigation_catalog or {}))
         if set(catalog) != set(policy.investigation_tools) or (catalog and investigate is None):
             raise ValueError("investigation requires an exact trusted tool catalog and adapter")
@@ -150,7 +155,7 @@ class MethodEpisode:
         self.diagnose, self.propose, self.authorized = diagnose, propose, authorized
         self.model_permitted = model_permitted
 
-    def _retain(self, state, value, maximum=262144):
+    def _retain(self, state, value, maximum=1048576):
         bounded(value, maximum)
         digest = canonical_digest(value)
         bounded({**state["evidence"], digest: value}, 3000000)
@@ -310,8 +315,8 @@ class MethodEpisode:
                         state['author_session'] = deepcopy(session)
                     # Reading a retained diagnostic must accept its existing
                     # document bound plus the small investigation receipt wrapper.
-                    reference = self._retain(state, raw,
-                        528384 if stage == 'investigate' else 524288 if stage == 'diagnose' else 262144)
+                    from .scientific_packet import STORAGE_BYTES
+                    reference = self._retain(state, raw, STORAGE_BYTES)
                     if not isinstance(raw, dict):
                         raise EpisodeIntegrityError('episode result must be an object')
                     if stage == 'propose' and self.investigation_catalog and raw.get('action') == 'inspect':
@@ -380,6 +385,9 @@ class MethodEpisode:
                                    and k not in definition_changes for k in correction.changes):
                                 raise EpisodeIntegrityError('Prose replacement bypasses definition edits')
                             self._retain(state, receipt)
+                            from swarm_worker.scientific_definitions import definition_artifact, ARTIFACT_BYTES
+                            self._retain(state, definition_artifact({
+                                **state['proposal']['method'], **definition_changes}), maximum=ARTIFACT_BYTES)
                         successor["method"].update(correction.changes)
                         original_method = state['proposal']['method']
                         if original_method.get('schema_version') == 'design-adequacy-contract-v2':
@@ -424,6 +432,11 @@ class MethodEpisode:
                             self._stop(state, result.disposition)
                     state["events"].append({"stage": stage, "operation": operation,
                         "result_ref": reference, "proposal_digest": canonical_digest(state["proposal"])})
+                except MethodEvidenceCapacity:
+                    self._stop(state, 'evidence_capacity')
+                    state['events'].append({'stage': stage, 'operation': operation,
+                        'status': 'await_capacity', 'owner': 'evidence_storage',
+                        'recovery_condition': 'Source-bound successor with sufficient evidence storage; preserve scientific content.'})
                 except MethodCapacityUnavailable:
                     self._stop(state, "capacity")
                     state["events"].append({"stage": stage, "operation": operation, "status": "capacity"})

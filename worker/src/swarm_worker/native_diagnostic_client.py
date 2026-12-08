@@ -57,7 +57,10 @@ class NativeDiagnosticClient:
             source_commit=self.source, subject_digest=subject_digest, payload=payload)
         if tool == 'design_adequacy_v1':
             catalog = referenced_catalog(payload, catalog)
-        envelope = bounded(dict(request=request, evidence_catalog=catalog))
+        from swarm_worker.scientific_packet import canonical, pack, STORAGE_BYTES, WIRE_BYTES, unpack, FORMAT
+        envelope = bounded(dict(request=request, evidence_catalog=catalog), STORAGE_BYTES)
+        if len(canonical(envelope)) > 262144:
+            envelope = pack(envelope, purpose='native-diagnostic-input')
         # No shell, model-provided command, network tool or inherited auth variables.
         process = await asyncio.create_subprocess_exec(str(self.python),
             str(self.repository/'scripts/run_native_diagnostic.py'), cwd=self.repository,
@@ -70,7 +73,7 @@ class NativeDiagnosticClient:
             chunks, size = [], 0
             while chunk := await stream.read(8192):
                 size += len(chunk)
-                if size > 262144:
+                if size > WIRE_BYTES:
                     raise EpisodeIntegrityError('diagnostic output exceeds bound')
                 chunks.append(chunk)
             return b''.join(chunks)
@@ -90,7 +93,14 @@ class NativeDiagnosticClient:
                 # Do not reinterpret an infrastructure traceback as scientific evidence.
                 raise EpisodeIntegrityError(f'native diagnostic exited {process.returncode}; '
                     f'stderr digest={canonical_digest(stderr.decode(errors="replace"))}')
-            receipt = json.loads(stdout)
+            try:
+                receipt = json.loads(stdout)
+            except ValueError as exc:
+                raise EpisodeIntegrityError('Native diagnostic returned invalid JSON') from exc
+            if receipt.get('schema_version') == FORMAT:
+                receipt = unpack(receipt, purpose='native-diagnostic-output')
+            elif len(stdout) > 262144:
+                raise EpisodeIntegrityError('Large diagnostic output requires segmented transport')
             if (receipt.get('schema_version') != 'native-diagnostic-receipt-v1'
                     or receipt.get('receipt_digest') != canonical_digest({k:v for k,v in receipt.items() if k!='receipt_digest'})
                     or receipt.get('request_digest') != canonical_digest(request)

@@ -19,6 +19,21 @@ from swarm_worker.policy import AlphaDiscoveryContract, validate_task_policy
 from swarm_worker.workflows import WorkflowLoader
 
 
+def test_new_discovery_handoff_preserves_availability_and_choice_policy():
+    document = alpha_discovery_contract()
+    document['stage'] = 'representation'
+    document['context']['data_availability'] = {'snapshot_digest': 'a'*64, 'panels': [], 'execution_authority': False}
+    document['context']['method_design_policy'] = {'require_choice_classification': True}
+    document['context']['research_intelligence'] = {'citations': [{'content_digest': 'b'*64}]}
+    projected = _prompt_context(AlphaDiscoveryContract.model_validate(document))
+    for key in ('data_availability', 'method_design_policy', 'research_intelligence'):
+        assert projected[key] == document['context'][key]
+    plan = _schema('representation', context=projected)['properties']['representation_plans']['items']
+    assert 'design_decisions' in plan['required']
+    assert 'maxLength' not in plan['properties']['scientific_specification']['properties']['estimator']
+    assert 'design_decisions' not in _schema('representation')['properties']['representation_plans']['items']['required']
+
+
 @pytest.mark.parametrize("stage", ["intelligence", "hypothesis", "representation"])
 @pytest.mark.parametrize("instruments", [["ETHUSDT"], ["SOLUSDT", "AVAXUSDT"]])
 @pytest.mark.parametrize('recovery_version', [3, 4])

@@ -61,7 +61,7 @@ def test_method_input_aggregate_bounds_match_worker_without_expanding_documents(
         documents = [{'ordinal':i, 'text':'x'*9000} for i in range(count)]
         request['evidence_catalog'] = {service.digest(v):v for v in documents}
         assert MethodTaskContract.model_validate(request).model_dump(mode='json') == WorkerContract.model_validate(request).model_dump(mode='json')
-    for count, width in [(65, 1), (1, 270000), (64, 17000)]:
+    for count, width in [(65, 1), (1, 1048577), (64, 50000)]:
         documents = [{'ordinal':i, 'text':'x'*width} for i in range(count)]
         request['evidence_catalog'] = {service.digest(v):v for v in documents}
         for model in (MethodTaskContract, WorkerContract):
@@ -110,6 +110,42 @@ def test_method_task_materialization_reuses_exact_task_and_preserves_budget(monk
     assert service.materialize_method_task(db, campaign, source, parent, request) is task
     saved.assert_called_once()
     assert campaign.specification == before
+
+
+@pytest.mark.parametrize('provenance', ['canonical', 'missing', 'altered'])
+def test_choice_revision_requires_canonical_provenance_and_exact_activation(monkeypatch, provenance):
+    from app.contracts.design_decisions import bind_decisions
+    from app.contracts.design_choice_revision import prepare_revision
+    from app.models.alpha_discovery import AlphaDiscoveryCandidate
+    db, campaign, source, parent, request, mandate, activation = fixture()
+    request['proposal']['method']['estimator_id'] = 'prospective estimator'
+    record = bind_decisions({'scientific_specification': {'estimator_id': 'prospective estimator'}}, [{
+        'paths': ['scientific_specification.estimator_id'], 'classification': 'proposed_design_choice',
+        'justification': 'Prospective design, not measured performance.',
+        'alternatives': ['Alternative estimator'], 'evidence_digests': [],
+        'limitations': 'Requires independent review.'}], [])
+    request = prepare_revision(request, record, ['estimator_id'])
+    campaign.specification['method_design_requests'][str(request['candidate_id'])] = request
+    candidate = SimpleNamespace(candidate_digest=request['candidate_digest'],
+        document={'scientific_design_evidence': {'design_decision_record': deepcopy(record)}})
+    if provenance == 'missing': candidate = None
+    if provenance == 'altered': candidate.document['scientific_design_evidence']['design_decision_record']['scientific_approval'] = True
+    db.get.side_effect = lambda model, key: candidate if model is AlphaDiscoveryCandidate else mandate
+    saved = MagicMock()
+    monkeypatch.setattr(service, 'persist_new_task', saved)
+    if provenance != 'canonical':
+        with pytest.raises(ValueError, match='canonical candidate'):
+            service.materialize_method_task(db, campaign, source, parent, request)
+        saved.assert_not_called()
+        return
+    db.scalar.side_effect = [None]
+    with pytest.raises(ValueError, match='exact campaign activation'):
+        service.materialize_method_task(db, campaign, source, parent, request)
+    saved.assert_not_called()
+    db.scalar.side_effect = [activation, None]
+    task = service.materialize_method_task(db, campaign, source, parent, request)
+    assert task.task_type == 'alpha_method_design'
+    saved.assert_called_once()
 
 
 def test_dependency_gate_preserves_existing_immutable_task_lookup(monkeypatch):

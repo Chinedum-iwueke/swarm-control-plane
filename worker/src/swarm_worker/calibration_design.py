@@ -7,7 +7,7 @@ def assurance_schema(template, evidence_refs):
         return {'type': 'object', 'additionalProperties': False,
                 'required': list(properties), 'properties': properties}
 
-    text = {'type': 'string', 'minLength': 1, 'maxLength': 4000}
+    text = {'type': 'string', 'minLength': 1}
     nullable = lambda schema: {'anyOf': [schema, {'type': 'null'}]}
     caps = template['workload']['caps']
     node = obj({'id': text, 'kind': {'type': 'string', 'enum': ['primitive', 'derived']},
@@ -33,7 +33,7 @@ def design_schema():
                 'required': list(properties), 'properties': properties}
 
     text = {'type': 'string'}
-    rule = {'type': 'string', 'minLength': 20, 'maxLength': 4000}
+    rule = {'type': 'string', 'minLength': 20}
     strings = {'type': 'array', 'items': text}
     family = obj({'id': text, 'variant_ids': strings})
     optional_number = {'anyOf': [{'type': 'number'}, {'type': 'null'}]}

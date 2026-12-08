@@ -53,7 +53,7 @@ def test_rejects_unique_oversize_and_unbounded_raw():
     with pytest.raises(ValueError, match='after lossless'):
         review_context({'subject': {'review_scope': 'method_design'}, 'text': 'x' * 101000})
     with pytest.raises(ValueError, match='evidence exceeds'):
-        review_context({'subject': {'review_scope': 'method_design'}, 'text': 'x' * 1048577})
+        review_context({'subject': {'review_scope': 'method_design'}, 'text': 'x' * (3 * 1048576 + 1)})
     value = payload()
     value['subject']['review_scope'] = 'scientific_requirements'
     with pytest.raises(ValueError, match='evidence exceeds'):
@@ -75,8 +75,7 @@ def test_small_legacy_context_is_unchanged():
 def test_retained_history_requires_bounded_inline_deduplication():
     value = payload()
     value['history'] = [value['card']] * 25
-    with pytest.raises(ValueError):
-        review_context(value)
+    assert restore(review_context(value)) == value
     packed = review_context(value, retained_history=True)
     assert restore(packed) == value
     assert len(canonical(packed).encode()) <= 100000
@@ -104,3 +103,21 @@ def test_method_file_handoff_above_old_bound_retains_exact_evidence():
     assert result['evidence_digests'] == [key]
     assert result['byte_count'] == len(canonical(value).encode())
     assert result['original_digest'] == hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def test_ordinary_review_partitions_only_exact_routed_artifacts(tmp_path):
+    from swarm_worker.review_evidence import prepare_evidence, verify_evidence
+    card = {'complete_definitions': 'Definition with dependencies. ' * 12000}
+    bundle = {'provenance': 'retained receipt'}
+    subject = dict(review_scope='scientific_requirements',
+        card_digest=hashlib.sha256(canonical(card).encode()).hexdigest(),
+        artifact_bundle_digest=hashlib.sha256(canonical(bundle).encode()).hexdigest())
+    value = dict(subject=subject, qualification=dict(card=card, artifact_bundle=bundle))
+    manifest = review_context(value)
+    assert manifest['schema_version'] == 'review-context-file-v1'
+    assert manifest['requirements'] == ['complete_card', 'complete_artifact_bundle']
+    path = prepare_evidence(tmp_path, value, manifest)
+    verify_evidence(path, manifest)
+    value['qualification']['card']['complete_definitions'] += 'altered'
+    with pytest.raises(ValueError):
+        review_context(value)

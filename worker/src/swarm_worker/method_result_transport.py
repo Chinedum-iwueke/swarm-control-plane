@@ -3,10 +3,11 @@ import base64
 import hashlib
 import json
 import zlib
+from .scientific_packet import pack, unpack, FORMAT as PACKET_FORMAT, STORAGE_BYTES
 
 WIRE_LIMIT = 262144
 # A bounded input catalog plus proposal, tool observations and custody metadata.
-EXPANDED_LIMIT = 1048576
+EXPANDED_LIMIT = STORAGE_BYTES
 FORMAT = 'method-task-result-v3'
 
 
@@ -30,11 +31,16 @@ def encode(value):
         payload=base64.b64encode(zlib.compress(raw)).decode('ascii'))
     result['result_digest'] = digest(result)
     if len(canonical(result)) > WIRE_LIMIT - 1024:
-        raise ValueError('Method result exceeds wire transport')
+        return pack(value, purpose='method-task-result-v2')
     return result
 
 
 def decode(value):
+    if value.get('schema_version') == PACKET_FORMAT:
+        result = unpack(value, purpose='method-task-result-v2')
+        if result.get('schema_version') != 'method-task-result-v2':
+            raise ValueError('Scientific packet has wrong result type')
+        return result
     if value.get('schema_version') != FORMAT:
         return value
     if (set(value) != {'schema_version','contract_digest','scientific_approval',

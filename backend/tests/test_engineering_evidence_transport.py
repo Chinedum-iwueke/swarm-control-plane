@@ -1,7 +1,7 @@
 import base64
 from copy import deepcopy
 import hashlib
-import importlib.util
+import sys
 import json
 import lzma
 from pathlib import Path
@@ -14,9 +14,8 @@ from app.schemas.proposal import ProposalEngineeringMissionContract
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKER_PATH = ROOT / "worker/src/swarm_worker/engineering_evidence.py"
-spec = importlib.util.spec_from_file_location("worker_evidence_transport", WORKER_PATH)
-worker = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(worker)
+sys.path.insert(0, str(ROOT / 'worker/src'))
+from swarm_worker import engineering_evidence as worker
 
 
 def test_deployable_codec_copies_cannot_drift():
@@ -120,6 +119,18 @@ def large_handoff():
 
 
 @pytest.mark.parametrize('codec', [backend, worker])
+def test_high_entropy_accepted_handoff_automatically_partitions(codec):
+    import random
+    value = large_handoff()
+    value['accepted_method_handoff']['packet']['evidence']['history'] = base64.b64encode(
+        random.Random(51).randbytes(400000)).decode()
+    encoded = codec.encode_engineering_evidence(value)
+    assert json.loads(encoded)['schema_version'] == 'scientific-packet-v1'
+    assert codec.decode_engineering_evidence(encoded) == value
+    assert 'accepted_method_context' in codec.prompt_document(value)
+
+
+@pytest.mark.parametrize('codec', [backend, worker])
 def test_extended_compression_fallback_preserves_evidence_and_decoder_bound(codec, monkeypatch):
     document = large_handoff()
     original = lzma.compress
@@ -183,7 +194,11 @@ def test_high_entropy_handoff_has_bounded_lossless_wire_budget(codec):
         assert len(decoder.prompt_engineering_evidence(encoded).encode()) <= decoder.EXPANDED_LIMIT
     document['accepted_method_handoff']['packet']['evidence']['history'] = base64.b64encode(
         random.Random(42).randbytes(150_000)).decode()
-    with pytest.raises(ValueError, match='wire'):
+    encoded = codec.encode_engineering_evidence(document)
+    assert json.loads(encoded)['schema_version'] == 'scientific-packet-v1'
+    assert codec.decode_engineering_evidence(encoded) == document
+    document['accepted_method_handoff']['packet']['evidence']['history'] = 'x' * codec.HANDOFF_LIMIT
+    with pytest.raises(ValueError):
         codec.encode_engineering_evidence(document)
 
 

@@ -27,18 +27,13 @@ def test_reconstructed_field_includes_untouched_definitions_and_separators(lengt
     before = json.dumps(value)
     report = checker.inspect_draft(before.encode())
     assert json.dumps(value) == before
-    assert report['schema_version'] == 'definition-reconstruction-check-v1'
+    assert report['schema_version'] == 'definition-reconstruction-check-v2'
     assert report['fields'][0]['characters'] == length+2002
-    assert report['fields'][0]['remaining'] == 4000-length-2002
-    assert report['text_limits_satisfied'] == (length <= 1998)
+    assert report['text_limits_satisfied']
     assert report['scientific_approval'] is report['execution_authority'] is False
     assert 'successor_method_digest' not in report
-    if length > 1998:
-        with pytest.raises(EpisodeIntegrityError, match='Native field limit'):
-            apply_definition_edits(value['method'], value['allowed_method_fields'], value['definition_edits'])
-    else:
-        changes, _ = apply_definition_edits(value['method'], value['allowed_method_fields'], value['definition_edits'])
-        assert len(changes['estimator']) == report['fields'][0]['characters']
+    changes, _ = apply_definition_edits(value['method'], value['allowed_method_fields'], value['definition_edits'])
+    assert len(changes['estimator']) == report['fields'][0]['characters']
 
 
 @pytest.mark.parametrize('defect', ['base', 'dependency', 'duplicate', 'scope', 'delete'])
@@ -56,15 +51,15 @@ def test_reconstruction_and_application_reject_same_invalid_edits(defect):
         apply_definition_edits(value['method'], value['allowed_method_fields'], request)
 
 
-def test_reconstruction_cli_exits_nonzero_for_combined_overflow():
+def test_reconstruction_cli_preserves_complete_long_field():
     value = reconstruction_request()
     assert all(len(x['text']) < 4000 for x in value['definition_edits']['edits'])
     result = subprocess.run([sys.executable, checker.__file__],
         input=json.dumps(value), text=True, capture_output=True)
-    assert result.returncode == 1
+    assert result.returncode == 0
     report = json.loads(result.stdout)
     assert report['fields'][0]['characters'] == 4102
-    assert not report['text_limits_satisfied']
+    assert report['text_limits_satisfied']
 
 
 @pytest.mark.parametrize('length', [3999, 4000, 4001])
@@ -74,10 +69,9 @@ def test_exact_text_budget_and_endings_without_scientific_claim(length):
     field = report['fields'][0]
     assert field['path'] == ['correction', 'changes', 'field']
     assert field['characters'] == length
-    assert field['remaining'] == 4000-length
     assert field['ending'] == value[-120:]
-    assert field['at_limit'] is (length == 4000)
-    assert report['text_limits_satisfied'] is (length <= 4000)
+    assert 'remaining' not in field and 'at_limit' not in field
+    assert report['text_limits_satisfied']
     assert report['scientific_approval'] is report['execution_authority'] is False
 
 
@@ -97,8 +91,8 @@ def test_checker_does_not_execute_input(tmp_path):
     assert json.loads(result.stdout)['fields'][0]['ending'] == value[-120:]
 
 
-def test_cli_rejects_overlength_text():
+def test_cli_accepts_complete_definition_over_legacy_limit():
     result = subprocess.run([sys.executable, checker.__file__],
         input=json.dumps({'field': 'x'*4001}), text=True, capture_output=True)
-    assert result.returncode == 1
-    assert not json.loads(result.stdout)['text_limits_satisfied']
+    assert result.returncode == 0
+    assert json.loads(result.stdout)['text_limits_satisfied']

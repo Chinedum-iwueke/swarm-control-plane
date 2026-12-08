@@ -8,11 +8,12 @@ import hashlib
 import json
 import lzma
 import zlib
+from .scientific_packet import pack, unpack, FORMAT as PACKET_FORMAT, STORAGE_BYTES, WIRE_BYTES
 
 WIRE_LIMIT = 48_000
 HANDOFF_WIRE_LIMIT = 131_072
 EXPANDED_LIMIT = 96_000
-HANDOFF_LIMIT = 524_288
+HANDOFF_LIMIT = STORAGE_BYTES
 DOCUMENT_DEPTH = 32
 HANDOFF_DEPTH = DOCUMENT_DEPTH + 2  # accepted_method_handoff.packet wrappers
 FORMAT = "engineering-evidence-zlib-v1"
@@ -65,9 +66,14 @@ def _loads(raw):
 
 
 def decode_engineering_evidence(value):
-    if not isinstance(value, str) or len(value.encode()) > HANDOFF_WIRE_LIMIT:
+    if not isinstance(value, str) or len(value.encode()) > WIRE_BYTES:
         raise ValueError("engineering evidence exceeds bounded handoff wire bytes")
     document = _loads(value)
+    segmented = isinstance(document, dict) and document.get('schema_version') == PACKET_FORMAT
+    if segmented:
+        document = unpack(document, purpose='accepted-method-engineering-evidence')
+        if document_limit(document) != HANDOFF_LIMIT:
+            raise ValueError('Segmented engineering evidence requires an accepted method handoff')
     if isinstance(document, dict) and "_evidence_transport" in document:
         if (set(document) != {"_evidence_transport", "sha256", "expanded_bytes", "payload"}
                 or document["_evidence_transport"] not in {FORMAT, HANDOFF_FORMAT}
@@ -90,7 +96,7 @@ def decode_engineering_evidence(value):
         if isinstance(document, dict) and "_evidence_transport" in document:
             raise ValueError("nested engineering evidence transport is forbidden")
     validate_document(document)
-    if len(value.encode()) > wire_limit(document):
+    if not segmented and len(value.encode()) > wire_limit(document):
         raise ValueError("engineering evidence exceeds 48000 wire bytes")
     if len(canonical(document).encode()) > document_limit(document):
         raise ValueError("engineering evidence expansion bound failed")
@@ -122,6 +128,8 @@ def encode_engineering_evidence(document):
         fallback["payload"] = base64.b64encode(lzma.compress(raw, preset=6)).decode("ascii")
         envelope = canonical(fallback)
     if len(envelope.encode()) > wire_limit(document):
+        if document_limit(document) == HANDOFF_LIMIT:
+            return canonical(pack(document, purpose='accepted-method-engineering-evidence'))
         raise ValueError("engineering evidence exceeds bounded wire bytes")
     return envelope
 

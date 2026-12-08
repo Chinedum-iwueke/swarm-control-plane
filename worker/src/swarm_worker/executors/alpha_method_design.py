@@ -287,10 +287,13 @@ class AlphaMethodDesignExecutor:
             authorized=lambda _: datetime.now(timezone.utc) < contract.valid_until,
             model_permitted=model_permitted, investigate=investigate if catalog else None,
             investigation_catalog=catalog, initial_evidence=contract.evidence_catalog)
+        from swarm_worker.design_choice_revision import validate_revision
+        revision_permission = validate_revision(contract_document)
         adapter = correction_proposer(self.engineering, workspace, heartbeat,
             read_evidence=episode.read_evidence, max_context_bytes=contract.policy.max_context_bytes,
             context_evidence=contract.evidence_catalog, requirements=contract.requirements,
             reasoning_effort=contract.reasoning_effort,
+            choice_revision=revision_permission,
             retrieval_scope=(contract.retrieval_scope.model_dump(mode='json')
                              if contract.retrieval_scope is not None else None))
         permit = await model_capacity_permit()
@@ -317,6 +320,8 @@ class AlphaMethodDesignExecutor:
                     'contract_digest': binding['contract_digest'], 'state': state,
                     'scientific_approval': False, 'execution_authority': False}
         if state['status'] == 'ready_for_independent_review':
+            if revision_permission is not None:
+                validate_revision({**contract_document, 'proposal': state['proposal']})
             # Diagnostic return envelopes duplicate the catalog. Retain them in
             # the audit state, but give reviewers each underlying document once.
             evidence = {k: v for k, v in state['evidence'].items()

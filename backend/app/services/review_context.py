@@ -4,7 +4,7 @@ import json
 from collections import Counter
 
 RAW_LIMIT = 262144
-METHOD_CONTEXT_LIMIT = 1048576
+METHOD_CONTEXT_LIMIT = 3 * 1048576
 CONTEXT_LIMIT = 100000
 REFERENCE = "$review_ref"
 
@@ -20,7 +20,13 @@ def review_context(value, *, context_limit=CONTEXT_LIMIT, retained_history=False
     if type(context_limit) is not int or not 1024 <= context_limit <= (262144 if method else 128000):
         raise ValueError("Invalid context transport bound")
     raw = canonical(value)
-    ordinary_bound = METHOD_CONTEXT_LIMIT if method else CONTEXT_LIMIT
+    qualification = value.get('qualification', {})
+    subject = value.get('subject', {})
+    bound_artifacts = (not method and isinstance(qualification, dict) and all(
+        isinstance(qualification.get(field), dict) and
+        hashlib.sha256(canonical(qualification[field]).encode()).hexdigest() == subject.get(field + '_digest')
+        for field in ('card', 'artifact_bundle')))
+    ordinary_bound = METHOD_CONTEXT_LIMIT if method or bound_artifacts else CONTEXT_LIMIT
     # Episode history may repeat retained documents. Larger inputs may only
     # leave this function as an inline DAG within the unchanged context limit.
     if retained_history and not method:
@@ -64,6 +70,14 @@ def review_context(value, *, context_limit=CONTEXT_LIMIT, retained_history=False
     if len(canonical(result).encode()) > context_limit:
         if len(raw.encode()) > ordinary_bound:
             raise ValueError("Review evidence exceeds the bounded contract")
+        if bound_artifacts:
+            return {'schema_version': 'review-context-file-v1',
+                    'original_digest': hashlib.sha256(raw.encode()).hexdigest(),
+                    'byte_count': len(raw.encode()), 'file': 'review-evidence.json',
+                    'subject': subject, 'packet_digest': hashlib.sha256(canonical(qualification).encode()).hexdigest(),
+                    'requirements': ['complete_card', 'complete_artifact_bundle'],
+                    'evidence_digests': sorted({subject['card_digest'], subject['artifact_bundle_digest']}),
+                    'sections': sorted(value)}
         bundle = value.get("qualification", {}).get("artifact_bundle", {})
         if value.get('subject', {}).get('review_scope') == 'method_escalation_assessment':
             packet = bundle.get('method_escalation_packet', {})

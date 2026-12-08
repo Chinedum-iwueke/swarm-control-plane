@@ -29,9 +29,11 @@ def specification(method):
         raise ValueError('Requirements repair requires immutable planning inputs')
     for name in TEXT_FIELDS:
         value = method[name]
-        if (not isinstance(value, str) or not 20 <= len(value) <= 4000
+        if (not isinstance(value, str) or len(value) < 20
                 or value.strip().lower() in {'to be determined later', 'not yet specified'}):
             raise ValueError('Incomplete requirements definition: ' + name)
+    from .scientific_definitions import require_resource_budget
+    require_resource_budget(method)
     plans = method['quantile_support_plan']
     if not isinstance(plans, list) or len(plans) > 100:
         raise ValueError('Invalid quantile support plans')
