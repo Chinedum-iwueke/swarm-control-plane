@@ -111,7 +111,9 @@ edited paragraph**, nor infer a scientifically validated dependency graph. Revie
 must detect those errors. Existing legacy/custom callbacks remain compatible;
 already completed checkpoints and historical evidence are not rewritten. The
 increment does not change mandates, budgets, source pins or execution authority.
-Live deployment and genuine-candidate commissioning are separate from local tests.
+Deployed in release `37c1d95` on December 8, 2026. Genuine-candidate commissioning
+remains outstanding. Optional method-session continuity remains disabled by
+default; see [continuity audit and rollout](aep-method-session-continuity.md).
 
 Focused verification runs the method, engineering, provider-capacity, billing-lane
 and discovery-contract suites, including the explicit native integration tests.

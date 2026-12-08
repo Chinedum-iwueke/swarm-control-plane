@@ -1,6 +1,6 @@
 # Method session continuity: local opt-in increment
 
-Status: locally implemented; disabled by default, not deployed or commissioned.
+Status: deployed December 8, 2026; disabled by default and not commissioned.
 
 ## Audit
 
@@ -51,6 +51,13 @@ interruption, capacity-before-launch and unchanged review requirements. API and
 worker policy serialization are checked together. No paid model comparison or
 live effectiveness claim is implied by these tests.
 
-No service restart, task policy amendment or production activation is part of
-this increment. Resume definition-preserving commissioning with reconstructed
+Release `37c1d95` was pushed to main and deployed to the VM2 API and VM1 method
+worker on December 8, 2026. The worker restarted at 01:59:55 UTC; the API passed
+its container health check. Both runtime policy imports verified the default is
+`reconstructed` and omitted from serialization. No task policy or campaign was
+activated; the campaign director was not restarted. Verification before rollout:
+216 worker tests and 202 backend task/recovery tests passed. This does not prove
+live session effectiveness or candidate completion.
+
+Resume definition-preserving commissioning with reconstructed
 author context; separately authorize a comparison only if evidence warrants it.
