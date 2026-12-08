@@ -27,6 +27,31 @@ still unfinished; this release must not be described as completing that feature.
 These are release and custody checks, not proof of scientific acceptance,
 complete reviewer reasoning or end-to-end autonomous execution.
 
+### Live R2 Outcome (2026-12-08)
+
+Campaign `b71d880e-9dba-46c4-bd86-621691523bbd` was explicitly activated under
+digest `78d4b4366d043850bf385f4c6e75879e6bbc37a90c86277b145cc120d5ef6d5a`.
+Task `a238b991-541a-46b1-b1a5-4b613117dae9` published verified result
+`46c5f1590c6b4fdb95137eb6380657922f2f5ec2d37ff3fd19eccb15338c1182`.
+Task status was `succeeded`, but the method outcome was **deferred**, not
+scientifically accepted: two model calls, two tools, zero repairs and 500,000
+reserved work units. Seventy-one evidence records survived publication.
+
+The author reported that mandatory `current_evidence` alone occupied 888,285
+bytes across more than 100 segments and requested controller-supported staged
+retrieval. This is an author-reported processing limitation, not proof of a
+provider context-limit error or scientific infeasibility. The adapter still
+requires complete retained evidence to be read; segmentation does not itself
+schedule bounded reasoning stages or track semantic dependency coverage.
+
+Campaign-scoped reconciliation was performed manually to start the method task
+and to record its terminal deferral. The broad campaign director was not enabled.
+The campaign ended `completed_no_candidate`; no independent scientific review,
+engineering, calibration or backtest followed. This proves the catalog/result
+handoff for this run, not autonomous orchestration or completed method repair.
+Do not spend another unchanged retry: staged processing and dependency/coverage
+tracking remain necessary, and additional model calls require fresh authority.
+
 ### Catalog Resource Policy
 
 The follow-up catalog repair replaces fixed 64/65-entry admission limits with
