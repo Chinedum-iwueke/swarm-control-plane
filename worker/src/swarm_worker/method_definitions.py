@@ -28,7 +28,11 @@ def definition_catalog(method, fields):
             'limitation': 'Mechanical legacy blocks; no inferred semantic independence.'}
 
 
-def apply_definition_edits(method, fields, request):
+def _reconstruct_definition_edits(method, fields, request):
+    if (not isinstance(method, dict) or not isinstance(fields, list)
+            or any(not isinstance(field, str) for field in fields)
+            or len(fields) != len(set(fields)) or not isinstance(request, dict)):
+        raise EpisodeIntegrityError('Invalid definition correction inputs')
     catalog = definition_catalog(method, fields)
     if set(request) != {'base_digest', 'edits', 'rechecked_dependencies'}:
         raise EpisodeIntegrityError('Invalid definition correction envelope')
@@ -61,6 +65,23 @@ def apply_definition_edits(method, fields, request):
             or len(rechecked) != len(set(rechecked)) or set(rechecked) != set(entries) - seen):
         raise EpisodeIntegrityError('Complete dependency recheck required')
     changes = {field: ''.join(value) for field, value in parts.items()}
+    return changes, catalog
+
+
+def preview_definition_edits(method, fields, request):
+    """Validate and reconstruct in memory, reporting overflow without an apply receipt."""
+    changes, _ = _reconstruct_definition_edits(method, fields, request)
+    lengths = [{'field': field, 'characters': len(text), 'remaining': 4000-len(text),
+                'ending': text[-120:], 'at_limit': len(text) == 4000,
+                'exceeds_limit': len(text) > 4000} for field, text in changes.items()]
+    return {'schema_version': 'definition-reconstruction-check-v1', 'fields': lengths,
+            'text_limits_satisfied': all(item['characters'] <= 4000 for item in lengths),
+            'scientific_approval': False, 'execution_authority': False,
+            'limitation': 'Preview only. No edit applied or receipt published; independent review required.'}
+
+
+def apply_definition_edits(method, fields, request):
+    changes, catalog = _reconstruct_definition_edits(method, fields, request)
     if any(len(value) > 4000 for value in changes.values()):
         raise EpisodeIntegrityError('Native field limit exceeded; no truncation permitted')
     successor = {**deepcopy(method), **changes}

@@ -60,6 +60,8 @@ async def test_author_uses_definition_schema_and_returns_verified_targeted_chang
         assert schema['properties']['changes']['properties']['estimator'] == {'type': 'null'}
         assert 'definition_edits' in schema['required']
         assert 'not proven independent definitions' in kwargs['prompt']
+        assert 'definition-reconstruction-request-v1' in kwargs['prompt']
+        assert 'full unchanged current method' in kwargs['prompt']
         (kwargs['workspace'].artifacts/'correction.json').write_text(json.dumps({
             'changes': {'estimator': None}, 'definition_edits': request,
             'addressed_findings': ['a'*64], 'rationale': 'Targeted correction'}))

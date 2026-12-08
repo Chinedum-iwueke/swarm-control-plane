@@ -115,6 +115,27 @@ Deployed in release `37c1d95` on December 8, 2026. Genuine-candidate commissioni
 remains outstanding. Optional method-session continuity remains disabled by
 default; see [continuity audit and rollout](aep-method-session-continuity.md).
 
+### Reconstructed-field preflight (December 8 follow-up)
+
+The initial live targeted-edit response failed before application: two individually
+bounded replacements reconstructed a 7,376-character estimator against the native
+4,000-character limit. No correction receipt or review-ready successor was produced.
+
+The local follow-up extends `method_draft_check.py` with the stdin envelope
+`definition-reconstruction-request-v1`: exact current `method`,
+`allowed_method_fields`, and prospective `definition_edits`. It reuses the same
+digest/scope/dependency validation and lossless reconstruction as the application
+path. Feedback reports complete changed-field lengths, remaining characters and
+endings; overflow exits 1, invalid input/bindings exits 2. The author is instructed
+to revise and recheck within its existing call, without truncation or removal of
+scientific obligations. A passing preview is not scientific acceptance.
+
+Offline replay of the retained commissioning response reports 7,376 characters
+and -3,376 remaining; the controller still rejects it. Focused tests passed 177
+cases. This follow-up is local, not yet deployed or live-commissioned. It changes
+neither the field limit nor the approved model/tool budget, and publishes no
+applied-correction receipt from a preview.
+
 Focused verification runs the method, engineering, provider-capacity, billing-lane
 and discovery-contract suites, including the explicit native integration tests.
 The final combined run passed 195 tests on 2026-11-17.

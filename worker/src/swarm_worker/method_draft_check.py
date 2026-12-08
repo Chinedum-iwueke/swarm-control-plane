@@ -45,6 +45,16 @@ def inspect_draft(raw):
                 visit(child, path + [index], depth+1)
 
     visit(value, [], 0)
+    if value.get('schema_version') == 'definition-reconstruction-request-v1':
+        if set(value) != {'schema_version', 'method', 'allowed_method_fields', 'definition_edits'}:
+            raise ValueError('Invalid definition reconstruction request')
+        from swarm_worker.method_definitions import preview_definition_edits
+        from swarm_worker.engineering_episode import EpisodeIntegrityError
+        try:
+            return preview_definition_edits(value['method'], value['allowed_method_fields'],
+                                            value['definition_edits'])
+        except EpisodeIntegrityError as exc:
+            raise ValueError(str(exc)) from exc
     return dict(schema_version='method-draft-size-check-v1', fields=fields,
                 text_limits_satisfied=not any(f['exceeds_limit'] for f in fields),
                 scientific_approval=False, execution_authority=False,
@@ -56,7 +66,7 @@ def main():
     try:
         report = inspect_draft(sys.stdin.buffer.read(MAX_BYTES+1))
     except (ValueError, RecursionError) as exc:
-        print(json.dumps({'error': str(exc), 'scientific_approval': False}))
+        print(json.dumps({'error': str(exc), 'scientific_approval': False, 'execution_authority': False}))
         return 2
     print(json.dumps(report, ensure_ascii=True))
     return 0 if report['text_limits_satisfied'] else 1

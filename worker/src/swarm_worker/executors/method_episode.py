@@ -286,6 +286,19 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 'a definition with a reference to unspecified historical text. The dependency list is '
                 'an auditable assertion, not scientific proof; fresh independent review is mandatory. '
                 'Structured non-prose fields retain their existing correction interface.\n' + prompt)
+            prompt = (
+                'Before submitting definition edits, run the mechanical checker using this JSON '
+                'envelope on stdin: {"schema_version":"definition-reconstruction-request-v1",'
+                '"method":<exact current proposal.method>,"allowed_method_fields":'
+                '<exact allowed_method_fields>,"definition_edits":<prospective definition_edits>}. '
+                'Supply the full unchanged current method, not a shortened base or only edited blocks. '
+                'The checker validates digest bindings and dependency acknowledgements and reports '
+                'the lengths of complete reconstructed native fields, including untouched blocks '
+                'and separators. Individual edits fitting 4000 characters do NOT prove the combined '
+                'field fits. Revise and recheck in this same session until reconstructed fields fit '
+                'without removing scientific obligations; otherwise report the capacity constraint. '
+                'Exit 1 means reconstructed overflow; exit 2 means invalid inputs or edit bindings. '
+                'The checker never applies edits or grants scientific approval.\n' + prompt)
         checker = shlex.join([sys.executable, str(Path(method_draft_check.__file__).resolve())])
         prompt = (
             'Mechanical drafting exception to the command restrictions below: you may run only '
