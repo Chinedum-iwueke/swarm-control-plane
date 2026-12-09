@@ -8,7 +8,7 @@ import re
 
 SEGMENT_BYTES = 16384
 PAGE_BYTES = 131072
-NOTE_BYTES = 4096
+NOTE_CHARS = 4096
 
 
 def encoded(value):
@@ -52,7 +52,7 @@ def validate_receipt(receipt, units, binding):
             or len(set(receipt['unit_digests'])) != len(receipt['unit_digests'])
             or any(ref not in units for ref in receipt['unit_digests'])
             or not isinstance(receipt['notes'], str) or not receipt['notes'].strip()
-            or len(receipt['notes'].encode()) > NOTE_BYTES):
+            or len(receipt['notes']) > NOTE_CHARS):
         raise ValueError('Invalid evidence processing receipt')
     if len(encoded({key: units[key] for key in receipt['unit_digests']})) > PAGE_BYTES:
         raise ValueError('Evidence processing receipt exceeds batch budget')

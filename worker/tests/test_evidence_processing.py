@@ -34,6 +34,19 @@ def test_mirrored_contract():
         root/'backend/app/contracts/evidence_processing.py').read_bytes()
 
 
+@pytest.mark.parametrize('character', ['x', '\u2026', '\U0001d6fc'])
+def test_notes_use_schema_character_limit_not_utf8_bytes(character):
+    from swarm_worker.evidence_processing import validate_receipt, NOTE_CHARS
+    _, units = plan(catalog(10), BIND)
+    value = dict(action='evidence_processed', binding_digest=digest(BIND),
+        unit_digests=list(units), notes=character*NOTE_CHARS,
+        scientific_approval=False, execution_authority=False)
+    validate_receipt(value, units, BIND)
+    value['notes'] += character
+    with pytest.raises(ValueError, match='Invalid evidence processing receipt'):
+        validate_receipt(value, units, BIND)
+
+
 def test_dependency_graph_and_segments_retain_complete_source():
     leaf = {'definition': 'retain all obligations'}
     ref = digest(leaf)
