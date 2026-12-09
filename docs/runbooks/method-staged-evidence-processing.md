@@ -2,7 +2,8 @@
 
 ## Scope and Status
 
-Local implementation, not live commissioned. The opt-in method-author path
+Released in Swarm `a68f68a` on GitHub main; VM2 API health and affected VM1 worker
+restarts verified December 9, 2026. Not live commissioned. The opt-in method-author path
 processes retained evidence in bounded calls before proposing a correction.
 It does not change scientific requirements, authorize execution, or stage every
 downstream reviewer. Independent review still consumes the original evidence.
@@ -86,6 +87,16 @@ Example verification is intentionally narrow: the released worktree at
 a paired YAML, implementation and focused test file. Existence does not establish
 current scientific eligibility or a market-data backtest result. No examples are
 injected into prompts in this increment; the delivery trace records an empty list.
+Focused verification on that source passed 31 tests across
+`tests/test_btc_volume_volatility_accepted_method.py` and
+`tests/hypotheses/test_l2_h1_htf_trend_filter_pullback.py`. This is synthetic/local
+test evidence, not an observed market-data execution or scientific acceptance.
+
+Swarm verification passed 200 worker tests (12 skipped) and 190 backend tests.
+Read-only prospective successor validation preserved R2's exact proposal and
+historical charges (two model calls, two tools, zero repairs, 500,000 reserved
+work units). The 1,139,412-byte serialized contract produced nine initial batches
+at the maximum page budget. No model was invoked and no campaign was activated.
 
 Commissioning proposal `ALPHA004-AEP-STAGED-EVIDENCE-20261209` is pending exact
 approval, not active. Digest:
