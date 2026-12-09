@@ -375,6 +375,7 @@ async def test_alpha_discovery_usage_limit_defers_through_provider_circuit(
         plan=SimpleNamespace(
             attempt_directory=tmp_path,
             resolved_base_commit="a" * 40,
+            repository='swarm-control-plane', task_id='test-discovery', attempt_number=1,
         ),
     )
 

@@ -9,7 +9,7 @@ import re
 import time
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from swarm_worker.engineering_episode import EpisodeIntegrityError, EpisodeStore, canonical_digest
 
@@ -18,7 +18,7 @@ class MethodEpisodePolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     version: Literal[1] = 1
     max_repairs: int = Field(default=2, ge=0, le=4)
-    max_model_calls: int = Field(default=3, ge=0, le=8)
+    max_model_calls: int = Field(default=3, ge=0, le=32)
     max_tool_calls: int = Field(default=4, ge=1, le=12)
     max_work_units: int = Field(default=1000000, ge=1, le=10000000)
     tool_work_limit: int = Field(default=250000, ge=1, le=10000000)
@@ -29,6 +29,16 @@ class MethodEpisodePolicy(BaseModel):
     reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     author_continuity: Literal['reconstructed', 'session'] = Field(
         default='reconstructed', exclude_if=lambda value: value == 'reconstructed')
+    evidence_processing: Literal['inline', 'staged'] = Field(
+        default='inline', exclude_if=lambda value: value == 'inline')
+
+    @model_validator(mode='after')
+    def processing_mode(self):
+        if self.evidence_processing == 'inline' and self.max_model_calls > 8:
+            raise ValueError('Inline method episodes retain their eight-call ceiling')
+        if self.evidence_processing == 'staged' and self.author_continuity != 'reconstructed':
+            raise ValueError('Staged evidence requires reconstructed, separately charged calls')
+        return self
 
     @field_validator("allowed_method_fields", "investigation_tools")
     @classmethod
@@ -120,20 +130,21 @@ class MethodEpisode:
 
     def __init__(self, root: Path, *, binding: dict, proposal: dict,
                  policy: MethodEpisodePolicy, diagnose, propose, authorized, model_permitted=None,
-                 investigate=None, investigation_catalog=None, initial_evidence=None):
+                 investigate=None, investigation_catalog=None, initial_evidence=None, requirements=None):
         if set(proposal) != {"scientific_identity", "support_minima", "method"}:
             raise ValueError("explicit scientific identity, support minima and method required")
         if any(not isinstance(value, dict) for value in proposal.values()):
             raise ValueError("proposal sections must be objects")
         if not {"task_id", "source_commit", "mandate_digest", "findings_digest"} <= set(binding):
             raise ValueError("task, source, mandate and findings bindings required")
-        if policy.author_continuity == 'session' and not re.fullmatch(
+        if (policy.author_continuity == 'session' or policy.evidence_processing == 'staged') and not re.fullmatch(
                 '[a-f0-9]{64}', str(binding.get('contract_digest', ''))):
             raise ValueError('Persistent method sessions require an exact contract binding')
         for key, size in (("source_commit", 40), ("mandate_digest", 64), ("findings_digest", 64)):
             if not isinstance(binding[key], str) or not re.fullmatch(f"[a-f0-9]{{{size}}}", binding[key]):
                 raise ValueError("invalid immutable binding: " + key)
         self.initial, self.policy = deepcopy(bounded(proposal)), policy
+        self.requirements = deepcopy(requirements or {})
         self.binding = deepcopy(bounded(binding))
         self.initial_evidence = deepcopy(initial_evidence or {})
         if self.initial_evidence and 'contract_digest' not in binding:
@@ -227,6 +238,37 @@ class MethodEpisode:
             context['_author_session_state'] = {
                 'model_calls': state['model_calls'] + 1,
                 **({'author_session': deepcopy(state['author_session'])} if state.get('author_session') else {})}
+        if self.policy.evidence_processing == 'staged':
+            context['requirements'] = self.requirements
+            from .evidence_processing import plan, pending_pages, encoded, PAGE_BYTES
+            refs = set(self.initial_evidence) | {f['evidence_digest'] for f in state['findings']}
+            refs.update(ref for observation in state.get('observations', []) for ref in observation['evidence_refs'])
+            progress = state.setdefault('evidence_processing', {
+                'binding': deepcopy(self.binding), 'documents': [], 'receipts': [], 'corrections': []})
+            # Monotonic source coverage: later observations add work; they do
+            # not erase earlier coverage or turn notes into new evidence.
+            refs.update(progress['documents'])
+            documents = {ref: state['evidence'][ref] for ref in sorted(refs)}
+            manifest, units = plan(documents, self.binding)
+            progress.update(documents=sorted(refs), manifest=manifest)
+            try:
+                pages = pending_pages(units, progress['receipts'], self.binding,
+                    page_bytes=min(PAGE_BYTES, self.policy.max_context_bytes - len(encoded(context)) - 16384))
+            except ValueError as exc:
+                raise EpisodeIntegrityError(str(exc)) from exc
+            if pages:
+                if (self.policy.max_model_calls - state['model_calls'] < len(pages) + 1
+                        or not capacity['correct_then_diagnose']):
+                    raise MethodCapacityUnavailable('evidence_processing_budget_exhausted')
+                context['_evidence_stage'] = {'binding_digest': canonical_digest(self.binding),
+                    'units': pages[0], 'remaining_pages': len(pages),
+                    'dependencies': {ref: manifest['dependencies'][ref]
+                        for ref in {unit['document_digest'] for unit in pages[0].values()}}}
+            else:
+                context['_evidence_read_complete'] = {
+                    'catalog_digest': manifest['catalog_digest'],
+                    'documents': manifest['documents'], 'notes': deepcopy(progress['receipts']),
+                    'qualification': 'Source-linked working notes, not scientific evidence or acceptance. Original definitions remain authoritative.'}
         return bounded(context, self.policy.max_context_bytes)
 
     def diagnostic_catalog(self, initial):
@@ -278,6 +320,9 @@ class MethodEpisode:
                         break
                     try:
                         context = self._context(state)
+                    except MethodCapacityUnavailable:
+                        self._stop(state, 'evidence_processing_budget_exhausted')
+                        break
                     except EpisodeIntegrityError:
                         self._stop(state, "context_requires_compaction")
                         break
@@ -321,6 +366,22 @@ class MethodEpisode:
                     # Reading a retained diagnostic must accept its existing
                     # document bound plus the small investigation receipt wrapper.
                     from .scientific_packet import STORAGE_BYTES
+                    if stage == 'propose' and context.get('_evidence_stage') is not None:
+                        from .evidence_processing import validate_receipt
+                        expected = context['_evidence_stage']
+                        validate_receipt(raw, expected['units'], self.binding)
+                        if raw['unit_digests'] != list(expected['units']):
+                            raise EpisodeIntegrityError('Evidence reading must cover its exact assigned batch')
+                        state['evidence_processing']['receipts'].append(deepcopy(raw))
+                        state['events'].append({'stage': stage, 'operation': operation,
+                            'processing_receipt_digest': canonical_digest(raw)})
+                        state['pending'] = None
+                        state['metrics']['model_seconds'] += time.monotonic() - started
+                        state['metrics']['model_calls_without_usage'] += 1
+                        self.store.save(state)
+                        continue
+                    if isinstance(raw, dict) and raw.get('action') == 'evidence_processed':
+                        raise EpisodeIntegrityError('Unassigned evidence processing receipt')
                     reference = self._retain(state, raw, STORAGE_BYTES)
                     if not isinstance(raw, dict):
                         raise EpisodeIntegrityError('episode result must be an object')
@@ -411,6 +472,13 @@ class MethodEpisode:
                             self._stop(state, "unchanged_or_repeated_correction", "blocked")
                         else:
                             state["repairs"] += 1
+                            if self.policy.evidence_processing == 'staged':
+                                progress = state['evidence_processing']
+                                if context.get('_evidence_read_complete') is None:
+                                    raise EpisodeIntegrityError('Correction requires complete staged evidence coverage')
+                                progress['corrections'].append({
+                                    'proposal_digest': digest, 'documents': list(progress['documents']),
+                                    'receipt_count': len(progress['receipts'])})
                             state["proposal"] = successor
                             state["seen_proposals"].append(digest)
                             state["stage"] = "diagnose"

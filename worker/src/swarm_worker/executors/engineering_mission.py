@@ -1352,6 +1352,11 @@ class EngineeringMissionExecutor:
                 "-c", "features.multi_agent=false",
                 "-c", "features.multi_agent_v2=false",
             ]
+        if workspace.plan.repository == 'bulletproof_bt':
+            from swarm_worker.downstream_contract import deliver
+            stage = 'review' if 'review' in name else 'method' if name.startswith('method-') else 'engineering'
+            prompt = deliver(prompt, workspace, stage=stage, name=name,
+                binding={'bulletproof_source_commit': workspace.plan.resolved_base_commit})
         stdout_path = workspace.logs / f"{name}.stdout.log"
         stderr_path = workspace.logs / f"{name}.stderr.log"
         prompt_path = workspace.artifacts / f"{name}.prompt.txt"
@@ -2236,6 +2241,8 @@ class EngineeringMissionExecutor:
         if not success and provider_capacity is not None:
             reason = "provider_capacity"
             summary["provider_capacity"] = provider_capacity
+        from swarm_worker.downstream_contract import trace_artifacts
+        artifacts = sorted(set(artifacts or []) | set(trace_artifacts(workspace)))
         return WorkflowExecutionResult(
             workflow=workflow.name if workflow else "engineering-mission",
             repository=workspace.metadata.repository,

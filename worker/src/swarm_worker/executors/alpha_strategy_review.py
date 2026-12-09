@@ -267,6 +267,10 @@ class AlphaStrategyReviewExecutor:
                if evidence_path else "")
             + canonical(context), encoding="utf-8",
         )
+        from swarm_worker.downstream_contract import deliver
+        prompt.write_text(deliver(prompt.read_text(encoding='utf-8'), workspace,
+            stage='review', name='strategy-review', binding={'subject_digest': contract.subject_digest,
+                'bulletproof_source_commit': contract.base_ref}), encoding='utf-8')
         for path in (schema, prompt):
             path.chmod(0o600)
         started_at, started = datetime.now(UTC), time.monotonic()
@@ -402,7 +406,8 @@ class AlphaStrategyReviewExecutor:
             termination_reason=(None if success else "provider_capacity" if provider_capacity
                                 else "strategy_review_failed"),
             worker_version=__version__, artifacts=(["artifacts/strategy-review.json"] if output.is_file() else [])
-                + (["artifacts/review-evidence.json"] if evidence_path else []),
+                + (["artifacts/review-evidence.json"] if evidence_path else [])
+                + ['artifacts/strategy-review.downstream-delivery.json'],
             retryable=not success and provider_capacity is None,
             summary=({"alpha_strategy_review": result.model_dump(mode="json"),
                       "review_digest": review_digest(result.model_dump(mode="json")),

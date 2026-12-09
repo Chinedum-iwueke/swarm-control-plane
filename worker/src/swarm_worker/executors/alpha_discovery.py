@@ -110,6 +110,10 @@ class AlphaDiscoveryExecutor:
             from swarm_worker.definition_delivery import write_delivery
             delivery = write_delivery(workspace.artifacts/'discovery-context-segments', _prompt_context(contract))
             prompt_document = _prompt(contract, delivery)
+        from swarm_worker.downstream_contract import deliver, digest
+        prompt_document = deliver(prompt_document, workspace, stage=contract.stage,
+            name='alpha-discovery', binding={'mandate_digest': contract.mandate_digest,
+                'context_digest': digest(contract.context)})
         prompt_path.write_text(prompt_document, encoding="utf-8")
         for path in (schema_path, prompt_path):
             path.chmod(0o600)
@@ -257,11 +261,11 @@ class AlphaDiscoveryExecutor:
                 else "alpha_discovery_failed"
             ),
             worker_version=__version__,
-            artifacts=[
+            artifacts=([
                 output_path.relative_to(workspace.plan.attempt_directory).as_posix()
             ]
             if output_path.is_file()
-            else [],
+            else []) + ['artifacts/alpha-discovery.downstream-delivery.json'],
             retryable=not success and provider_capacity is None and not invalid_schema,
             summary=(
                 {"alpha_discovery_output": output}

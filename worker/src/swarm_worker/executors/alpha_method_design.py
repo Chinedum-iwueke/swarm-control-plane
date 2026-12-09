@@ -286,7 +286,8 @@ class AlphaMethodDesignExecutor:
             policy=contract.policy, diagnose=diagnose, propose=propose,
             authorized=lambda _: datetime.now(timezone.utc) < contract.valid_until,
             model_permitted=model_permitted, investigate=investigate if catalog else None,
-            investigation_catalog=catalog, initial_evidence=contract.evidence_catalog)
+            investigation_catalog=catalog, initial_evidence=contract.evidence_catalog,
+            requirements=contract.requirements)
         from swarm_worker.design_choice_revision import validate_revision
         revision_permission = validate_revision(contract_document)
         adapter = correction_proposer(self.engineering, workspace, heartbeat,
@@ -355,8 +356,9 @@ class AlphaMethodDesignExecutor:
             'status': state['status'], 'blocker': state.get('reason'),
             'repairs': state['repairs'], 'model_calls': state['model_calls'],
             'max_model_calls': contract.policy.max_model_calls, 'usage_known': False})
+        from swarm_worker.downstream_contract import trace_artifacts
         return WorkflowExecutionResult(workflow=workflow.name, repository=contract.repository,
             base_commit=contract.base_ref, task_attempt=task.attempt_count,
             total_duration_seconds=time.monotonic()-started, steps=[],
             success=not capacity, termination_reason='provider_capacity' if capacity else None,
-            retryable=False, summary=summary, artifacts=['artifacts/method-episode-result.json'])
+            retryable=False, summary=summary, artifacts=['artifacts/method-episode-result.json'] + trace_artifacts(workspace))

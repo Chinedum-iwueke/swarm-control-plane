@@ -377,6 +377,8 @@ def verified_method_result(task):
                        ('reserved_work', contract.policy.max_work_units)):
         if type(state.get(key)) is not int or not 0 <= state[key] <= limit:
             raise ValueError('Method result exceeds frozen budgets')
+    from app.contracts.evidence_processing import validate_state_progress
+    validate_state_progress(state, contract.model_dump(mode='json'))
     if state.get('status') == 'ready_for_independent_review':
         packet = result.get('review_packet', {})
         retained = state.get('evidence', {})

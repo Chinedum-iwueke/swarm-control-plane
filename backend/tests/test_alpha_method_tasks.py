@@ -22,6 +22,22 @@ def test_method_session_policy_matches_worker_and_preserves_legacy_digest(monkey
     assert ('author_continuity' in api.model_dump()) is (mode == 'session')
 
 
+def test_staged_evidence_requires_explicit_bound_policy(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from app.schemas.method_task import MethodEpisodePolicy as API
+    from swarm_worker.method_episode import MethodEpisodePolicy as Worker
+    for cls in (API, Worker):
+        assert 'evidence_processing' not in cls(allowed_method_fields=['estimator']).model_dump()
+        with pytest.raises(ValueError):
+            cls(allowed_method_fields=['estimator'], max_model_calls=9)
+        with pytest.raises(ValueError):
+            cls(allowed_method_fields=['estimator'], evidence_processing='staged', author_continuity='session')
+        with pytest.raises(ValueError):
+            cls(allowed_method_fields=['estimator'], evidence_processing='staged', max_model_calls=33)
+    values = dict(allowed_method_fields=['estimator'], evidence_processing='staged', max_model_calls=12)
+    assert API(**values).model_dump() == Worker(**values).model_dump()
+
+
 def fixture():
     now = datetime.now(timezone.utc)
     candidate, mandate_id = uuid4(), uuid4()

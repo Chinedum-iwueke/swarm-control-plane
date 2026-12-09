@@ -19,7 +19,7 @@ class MethodEpisodePolicy(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     version: Literal[1] = 1
     max_repairs: int = Field(default=2, ge=0, le=4)
-    max_model_calls: int = Field(default=3, ge=0, le=8)
+    max_model_calls: int = Field(default=3, ge=0, le=32)
     max_tool_calls: int = Field(default=4, ge=1, le=12)
     max_work_units: int = Field(default=1000000, ge=1, le=10000000)
     tool_work_limit: int = Field(default=250000, ge=1, le=10000000)
@@ -30,6 +30,16 @@ class MethodEpisodePolicy(BaseModel):
     reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     author_continuity: Literal['reconstructed', 'session'] = Field(
         default='reconstructed', exclude_if=lambda value: value == 'reconstructed')
+    evidence_processing: Literal['inline', 'staged'] = Field(
+        default='inline', exclude_if=lambda value: value == 'inline')
+
+    @model_validator(mode='after')
+    def processing_mode(self):
+        if self.evidence_processing == 'inline' and self.max_model_calls > 8:
+            raise ValueError('Inline method episodes retain their eight-call ceiling')
+        if self.evidence_processing == 'staged' and self.author_continuity != 'reconstructed':
+            raise ValueError('Staged evidence requires reconstructed, separately charged calls')
+        return self
 
     @field_validator('allowed_method_fields', 'investigation_tools')
     @classmethod

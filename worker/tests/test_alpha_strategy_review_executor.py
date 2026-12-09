@@ -116,7 +116,7 @@ async def test_read_only_reviewer_retains_real_verdict_without_execution_authori
         (tmp_path / name).mkdir()
     workspace = SimpleNamespace(
         artifacts=tmp_path / "artifacts", logs=tmp_path / "logs", repository=tmp_path / "repository",
-        plan=SimpleNamespace(resolved_base_commit=payload["base_ref"]),
+        plan=SimpleNamespace(resolved_base_commit=payload["base_ref"], repository='bulletproof_bt', task_id='test-review', attempt_number=1),
     )
     process = SimpleNamespace(returncode=0)
 
@@ -206,7 +206,7 @@ async def test_reviewer_defers_model_capacity_without_local_retry(tmp_path):
     workspace = SimpleNamespace(
         artifacts=tmp_path / "artifacts", logs=tmp_path / "logs",
         repository=tmp_path / "repository",
-        plan=SimpleNamespace(resolved_base_commit=payload["base_ref"]),
+        plan=SimpleNamespace(resolved_base_commit=payload["base_ref"], repository='bulletproof_bt', task_id='test-review', attempt_number=1),
     )
 
     class Runner:
@@ -265,7 +265,7 @@ async def test_lease_loss_terminates_the_owned_reviewer_process(tmp_path):
         (tmp_path / name).mkdir()
     workspace = SimpleNamespace(
         artifacts=tmp_path / "artifacts", logs=tmp_path / "logs", repository=tmp_path / "repository",
-        plan=SimpleNamespace(resolved_base_commit=payload["base_ref"]),
+        plan=SimpleNamespace(resolved_base_commit=payload["base_ref"], repository='bulletproof_bt', task_id='test-review', attempt_number=1),
     )
 
     class Process:

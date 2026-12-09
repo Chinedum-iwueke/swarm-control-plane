@@ -96,6 +96,59 @@ async def heartbeat(_): pass
 
 
 @pytest.mark.asyncio
+async def test_staged_reader_uses_only_assigned_batch_and_keeps_provider_accounting(tmp_path, monkeypatch):
+    from swarm_worker.evidence_processing import plan, pending_pages, digest
+    executor, _, _, workspace = fixture(tmp_path, '1', 1)
+    monkeypatch.delenv('SWARM_AGENT_TOKEN', raising=False)
+    monkeypatch.setenv('SWARM_OPENAI_BILLING_LANE', 'subscription')
+    binding = {'source_commit':'a'*40, 'contract_digest':'b'*64}
+    doc = {'complete':'x' * 200000}
+    _, units = plan({digest(doc):doc}, binding)
+    batch = pending_pages(units, [], binding)[0]
+    async def model(**kwargs):
+        assert kwargs['name'] == 'method-evidence-reading'
+        assert '--ephemeral' in kwargs['args'] and 'read-only' in kwargs['args']
+        assert len(kwargs['prompt'].encode()) < 150000
+        assert 'not a correction' in kwargs['prompt']
+        (kwargs['workspace'].artifacts/'evidence-reading.json').write_text(json.dumps({
+            'unit_digests':list(batch), 'notes':'Partial document; remaining offsets must be processed.'}))
+        return step(kwargs['name'], kwargs['workspace'])
+    executor._run_codex = model
+    callback = correction_proposer(executor, workspace, heartbeat, read_evidence=lambda _: {},
+                                   context_evidence={digest(doc):doc})
+    result = await callback({'binding':binding, 'proposal':{'method':{}}, 'findings':[],
+        '_evidence_stage':{'binding_digest':digest(binding), 'units':batch}}, 'c'*64, 30)
+    assert result['action'] == 'evidence_processed' and result['unit_digests'] == list(batch)
+    assert result['scientific_approval'] is False
+
+
+@pytest.mark.asyncio
+async def test_staged_correction_retains_original_sources_without_reinjecting_them(tmp_path, monkeypatch):
+    from swarm_worker.evidence_processing import digest
+    executor, _, _, workspace = fixture(tmp_path, '1', 1)
+    monkeypatch.delenv('SWARM_AGENT_TOKEN', raising=False)
+    monkeypatch.setenv('SWARM_OPENAI_BILLING_LANE', 'subscription')
+    doc = {'complete_source':'unique evidence ' * 20000}
+    ref = digest(doc)
+    async def model(**kwargs):
+        assert len(kwargs['prompt'].encode()) < 50000
+        assert 'Do not require all unchanged evidence' in kwargs['prompt']
+        assert (kwargs['workspace'].artifacts/'retained-evidence/manifest.json').is_file()
+        (kwargs['workspace'].artifacts/'correction.json').write_text(json.dumps({
+            'changes_json':'{"lag":1}', 'addressed_findings':['f'*64], 'rationale':'Permitted correction.'}))
+        return step(kwargs['name'], kwargs['workspace'])
+    executor._run_codex = model
+    callback = correction_proposer(executor, workspace, heartbeat, read_evidence=lambda _: doc)
+    context = {'proposal': {'method': {'lag':0}}, 'findings':[{'evidence_digest':ref}],
+        'allowed_method_fields':['lag'], 'finding_digests':['f'*64], 'evidence_refs':[ref],
+        '_evidence_read_complete':{'documents':[ref], 'catalog_digest':digest({ref:doc}),
+            'notes':[{'unit_digests':['a'*64], 'notes':'Working notes; inspect original evidence.'}],
+            'qualification':'Notes are not evidence.'}}
+    result = await callback(context, 'd'*64, 30)
+    assert result['changes'] == {'lag':1}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('conflicting', [False, True])
 @pytest.mark.parametrize('effort', [None, 'high'])
 async def test_requirements_author_receives_frozen_boundary_before_any_model_call(tmp_path, monkeypatch, conflicting, effort):
