@@ -1,7 +1,7 @@
 # Bounded Infrastructure Diagnosis
 
-Implemented locally on 2026-12-10. Opt-in; not deployed or live commissioned by
-this increment. Existing campaign approvals do not grant these tools.
+Deployed on 2026-12-10 at source `a1cf95c`. Opt-in; live commissioning is pending
+exact campaign activation. Existing campaign approvals do not grant these tools.
 
 ## Purpose
 
@@ -92,7 +92,7 @@ file refusal, complete evidence preservation, sanitized process failure receipts
 bounded investigation-to-proposal-to-escalation and duplicate-checkpoint replay.
 Scripted model responses test controller behavior, not reasoning quality.
 
-Next live proof requires deployment and fresh exact-digest authority with useful
+Next live proof requires fresh exact-digest campaign authority with useful
 pinned source files and a bounded investigative budget. Measure source/tool
 choice, observed-versus-inferred diagnosis, reproducibility, proposed regression
 coverage, charged calls, and independent assessment of the repair recommendation.
@@ -102,3 +102,26 @@ Arbitrary sandbox reproduction and autonomous shared-code patch execution are
 not implemented here. Reproduction remains limited to registered trusted native
 diagnostics, approved synthetic fixtures and static boundary checks; the native
 subprocess's minimal environment is not a general-purpose security sandbox.
+
+## Deployment and Commissioning Preparation
+
+- Source `a1cf95c280e532e9561c0a1da7e11d01ed46b0ec` is on GitHub main.
+- VM2 API and the three previously active directors were verified on image
+  `sha256:4057b27118c35a7f39b982f785c53168fa4ad7cad0f1bb868fa977cad500501c`.
+  API health passed. Old director containers exited after their graceful-stop
+  timeout; all three services restarted. This was not a timeout-free rollout.
+- VM1 method worker restarted at 06:20 UTC and resumed `no_work` polling after
+  the brief API recreation interruption. Pre/post rollout active-task checks
+  returned no leases. Existing pause settings were not changed.
+- Founder approved mandate `1666e35b-67ef-470c-a494-640d5ac6a919`, digest
+  `e5f5f6094283e8e51b3449feabdd1bcc17ffc96ac3ca16f95ef3b7ac33968a76`.
+  It expires December 10 at 14:22 UTC. Campaign activation is separate.
+- Preparation preserves 95 evidence records and the unchanged current proposal.
+  The 1,605,752-byte contract validates in both API and worker. Complete initial
+  evidence requires 13 staged-reading calls. Bounds are 32 model calls including
+  reading, eight tools, zero corrections and 2,000,000 reserved work units within
+  two hours, followed by at most one independent escalation assessment.
+- `scripts/prepare_infrastructure_diagnosis_commission.py` validates by default;
+  explicit registration flags create proposals but never approve or activate them.
+
+No live diagnosis result or standard-default eligibility is claimed yet.
