@@ -549,7 +549,8 @@ def test_execution_workspace_is_environment_explicit_and_digest_safe(
     assert "machineInventory" in script
     assert "vps1-execution" in script
     assert "exec2-lagos" not in script
-    assert 'return agent.presence || agent.status || "offline"' in script
+    assert 'Date.parse(agent.last_heartbeat_at)' in script
+    assert 'return agent.presence || "unknown"' in script
     assert "receipt_digest" in script
     assert "projection_digest" in script
     assert "api_key" not in html

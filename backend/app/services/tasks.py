@@ -135,6 +135,7 @@ def utc_now() -> datetime:
 
 
 def serialize_task(task: Task) -> dict[str, Any]:
+    from app.services.task_observation import execution_observation
     return {
         "id": task.id,
         "task_number": task.task_number,
@@ -143,6 +144,7 @@ def serialize_task(task: Task) -> dict[str, Any]:
         "title": task.title,
         "objective": task.objective,
         "status": task.status,
+        "execution_observation": execution_observation(task),
         "priority": task.priority,
         "risk_level": task.risk_level,
         "assigned_agent_id": task.assigned_agent_id,

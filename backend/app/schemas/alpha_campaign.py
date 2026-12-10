@@ -333,6 +333,7 @@ class AlphaCompletedExecutionRecovery(StrictModel):
 
 
 class AlphaCampaignResponse(StrictModel):
+    observation: dict | None = None
     id: uuid.UUID
     campaign_key: str
     version: str

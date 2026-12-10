@@ -972,6 +972,7 @@ def test_requirements_controller_publishes_only_after_accepted_reviews(monkeypat
         publish.assert_called_once_with(db, campaign, task)
         assert campaign.next_action == ('restore_requirements_clock_lineage'
             if verdict == 'missing_clock' else 'authorize_accepted_requirements_successor')
+        assert campaign.phase == 'method_handoff'
 
 
 def test_review_route_reuses_exact_publication_and_materializes_separate_tasks(monkeypatch):

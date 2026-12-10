@@ -12,6 +12,7 @@ from app.db.session import SessionLocal
 from app.models.alpha_campaign import AlphaCampaign
 from app.models.alpha_discovery import AlphaDiscoveryCycle, AlphaResearchMandate
 from app.services.alpha_campaign import PRE_AUTHORING_DEFERRALS, reconcile_campaign
+from app.services.campaign_observation import record_reconciliation_outcome
 
 _AUTO_RECOVERABLE_ATTENTION_CATEGORIES = {
     "governed_pipeline_task_failed",
@@ -74,6 +75,7 @@ def run_once() -> dict:
             try:
                 with db.begin_nested():
                     reconcile_campaign(db, campaign)
+                    record_reconciliation_outcome(db, campaign)
             except (
                 HTTPException,
                 KeyError,
@@ -81,6 +83,8 @@ def run_once() -> dict:
                 ValidationError,
                 ValueError,
             ) as exc:
+                # Persist outside the rolled-back savepoint; keep automatic retry eligible.
+                record_reconciliation_outcome(db, campaign, exc)
                 failure = {
                     "campaign_id": str(campaign.id),
                     "error": type(exc).__name__,

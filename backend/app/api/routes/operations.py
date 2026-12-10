@@ -78,6 +78,8 @@ def list_operations(
 
 @router.get("/summary")
 def read_operation_summary(db: Annotated[Session, Depends(get_db)]):
+    reconcile_task_operations(db)
+    mark_stalled_operations(db)
     return operation_summary(db)
 
 

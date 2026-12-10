@@ -115,6 +115,7 @@ def test_task_reconciliation_distinguishes_approval_running_and_stalled() -> Non
 
     fresh = SimpleNamespace(
         status="running",
+        lease_expires_at=now + timedelta(seconds=120),
         last_execution_heartbeat_at=now - timedelta(seconds=30),
         started_at=now - timedelta(minutes=2),
         leased_at=None,
@@ -123,6 +124,7 @@ def test_task_reconciliation_distinguishes_approval_running_and_stalled() -> Non
 
     stale = SimpleNamespace(
         status="running",
+        lease_expires_at=now + timedelta(seconds=120),
         last_execution_heartbeat_at=now - timedelta(seconds=181),
         started_at=now - timedelta(minutes=5),
         leased_at=None,

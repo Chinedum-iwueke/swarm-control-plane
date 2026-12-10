@@ -35,7 +35,8 @@ def resolve_machine_presence(
     now: datetime,
 ) -> tuple[str, str]:
     observation_fresh = bool(
-        latest_observed_at is not None and now - latest_observed_at <= STALE_AFTER
+        latest_observed_at is not None and latest_observed_at.tzinfo is not None
+        and timedelta(0) <= now - latest_observed_at <= STALE_AFTER
     )
     if observation_fresh or "online" in agent_presences:
         presence = "online"

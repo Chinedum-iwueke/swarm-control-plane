@@ -25,6 +25,8 @@ def calculate_presence(
         return "offline"
 
     current_time = now or datetime.now(UTC)
+    if agent.last_heartbeat_at.tzinfo is None or agent.last_heartbeat_at > current_time:
+        return "unknown"
     elapsed = (
         current_time - agent.last_heartbeat_at
     ).total_seconds()

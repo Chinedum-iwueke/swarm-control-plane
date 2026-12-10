@@ -12,6 +12,7 @@ from app.db.session import SessionLocal
 from app.models.operation import Operation, OperationEvent
 from app.models.task import Task
 from app.schemas.operation import OperationWrite
+from app.services.task_observation import execution_observation
 
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 ACTIVE_STATES = frozenset(
@@ -227,6 +228,9 @@ def reconcile_task_operations(
                 "attempt": task.attempt_count,
                 "max_attempts": task.max_attempts,
                 "required_capabilities": task.required_capabilities,
+                "execution_observation": {key: value for key, value in execution_observation(
+                    task, now=observed_at, stale_after_seconds=stall_after_seconds).items()
+                    if key != 'observed_at'},
             },
             input_digest=task.plan_digest,
         )
@@ -316,19 +320,17 @@ def _task_state(task: Task, now: datetime, stall_after_seconds: int) -> tuple[st
     if status in {"queued", "pending", "leaseable"}:
         return "queued", "queued"
     if status in {"leased", "running", "in_progress", "executing"}:
-        heartbeat = (
-            task.last_execution_heartbeat_at or task.started_at or task.leased_at
-        )
-        if heartbeat is not None and heartbeat < now - timedelta(
-            seconds=stall_after_seconds
-        ):
+        observed = execution_observation(task, now=now, stale_after_seconds=stall_after_seconds)
+        if observed['state'] in {'stalled', 'unknown'}:
             return "stalled", "execution"
+        if observed['state'] == 'awaiting_start':
+            return "queued", "awaiting_worker_start"
         return "running", "execution"
     if status in {"succeeded", "complete", "completed"}:
         return "succeeded", "complete"
     if status == "failed":
         return "failed", "failed"
-    if status in {"cancelled", "canceled", "rejected", "expired"}:
+    if status in {"cancelled", "canceled", "rejected", "expired", "superseded"}:
         return "cancelled", status
     return "blocked", status
 

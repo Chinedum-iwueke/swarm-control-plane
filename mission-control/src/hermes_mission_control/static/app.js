@@ -973,7 +973,7 @@ function openConversationTask(id) {
   const artifacts = (state.conversationWorkspace.artifacts || []).filter((item) => item.task_id === task.id);
   openInspector("Thread task", task.title, `
     <section class="detail-section"><h3>Lifecycle</h3><dl class="detail-grid">
-      <dt>Status</dt><dd>${statusBadge(task.status)}</dd><dt>Task number</dt><dd class="mono">${escapeHtml(task.task_number)}</dd>
+      <dt>Status</dt><dd>${statusBadge(taskDisplayStatus(task))}</dd><dt>Task number</dt><dd class="mono">${escapeHtml(task.task_number)}</dd>
       <dt>Type</dt><dd>${escapeHtml(humanize(task.task_type))}</dd><dt>Attempt</dt><dd>${task.attempt_count} of ${task.max_attempts}</dd>
       <dt>Conversation revision</dt><dd>${task.conversation_revision ?? "Not bound"}</dd><dt>Artifacts</dt><dd>${artifacts.length}</dd>
     </dl></section>
@@ -1693,7 +1693,7 @@ function proofRows(tasks, artifacts) {
     const count = artifacts.filter((artifact) => artifact.task_id === task.id).length;
     return `<button class="entity-row" data-task-id="${task.id}">
       <div class="entity-primary"><strong>${escapeHtml(task.title)}</strong><div class="entity-meta"><span>${count} artifacts</span><span>${relativeTime(task.updated_at)}</span></div></div>
-      <div class="entity-side">${statusBadge(task.status)}</div>
+      <div class="entity-side">${statusBadge(taskDisplayStatus(task))}</div>
     </button>`;
   }).join("");
 }
@@ -1999,7 +1999,7 @@ function renderTasks() {
       <td><strong>${escapeHtml(task.title)}</strong><span class="mono">${escapeHtml(task.task_number)}</span></td>
       <td>${escapeHtml(task.project)}</td>
       <td>${escapeHtml(humanize(task.task_type))}</td>
-      <td>${statusBadge(task.status)}</td>
+      <td>${statusBadge(taskDisplayStatus(task))}</td>
       <td><span class="risk ${task.risk_level >= 3 ? "high" : ""}">${task.risk_level}</span></td>
       <td>${formatDate(task.updated_at)}</td>
       <td class="row-open">›</td>
@@ -2555,7 +2555,7 @@ function backtestCard(item) {
   const classification = completed ? "Completed backtest" : terminalWithoutReceipt ? "Terminal task · receipt missing" : `${humanize(item.category)} execution`;
   const instruments = item.scientific_contract?.dataset?.instruments || [item.instrument].filter(Boolean);
   return `<article class="backtest-card ${completed ? "receipt-complete" : terminalWithoutReceipt ? "receipt-missing" : ""}" data-backtest-id="${escapeHtml(item.task_id)}">
-    <header class="backtest-card-heading"><div><span class="backtest-classification">${escapeHtml(classification)}</span><h3>${escapeHtml(item.question)}</h3></div>${statusBadge(completed ? item.outcome || "completed" : item.status)}</header>
+    <header class="backtest-card-heading"><div><span class="backtest-classification">${escapeHtml(classification)}</span><h3>${escapeHtml(item.question)}</h3></div>${statusBadge(completed ? item.outcome || "completed" : taskDisplayStatus(item))}</header>
     <div class="backtest-card-facts"><span>${escapeHtml(item.tier || "Tier unrecorded")}</span><span>${escapeHtml(instruments.join(", ") || "Universe unrecorded")}</span><span>${escapeHtml(item.scientific_contract?.representation?.research_timeframe || "Timeframe unrecorded")}</span><span>${formatDate(item.window_start)} – ${formatDate(item.window_end)}</span></div>
     <div class="backtest-gate-summary" aria-label="Gate summary"><span class="gate-pass">${passed} passed</span><span class="gate-fail">${failed} failed</span><span class="gate-unrun">${notRun} not run</span></div>
     ${terminalWithoutReceipt ? '<p class="backtest-boundary">This terminal task is retained for diagnosis and is not counted as a completed backtest.</p>' : ""}
@@ -2856,7 +2856,7 @@ function renderResearch() {
       openMandateApproval(mandate);
     });
   });
-  const activeCampaigns = alphaCampaigns.filter((item) => item.status === "running");
+  const activeCampaigns = alphaCampaigns.filter((item) => campaignDisplayStatus(item) === "active");
   document.getElementById("alpha-campaign-count").textContent = `${activeCampaigns.length} active · ${alphaCampaigns.length} total`;
   document.getElementById("alpha-campaigns").innerHTML = alphaCampaigns.length ? alphaCampaigns.map((item) => {
     const datasets = item.specification?.dataset_bindings || [];
@@ -2868,7 +2868,7 @@ function renderResearch() {
         <p>${escapeHtml(item.objective)}</p><p>${escapeHtml(boundary)}</p>
         ${execution ? `<div class="entity-meta"><span>Executor ${escapeHtml(humanize(execution.status))}</span><span>${execution.attempt_count}/${execution.max_attempts} attempts</span><span>${escapeHtml(humanize(execution.disposition || "awaiting receipt"))}</span><span>Worker ${relativeTime(execution.heartbeat_at)}</span><span class="mono">${escapeHtml(execution.task_number)}</span></div>` : ""}
         ${item.terminal_reason?.category ? `<p class="operation-error">${escapeHtml(humanize(item.terminal_reason.category))}</p>` : ""}
-      </div><div class="entity-side">${statusBadge(item.status)}</div>
+      </div><div class="entity-side">${statusBadge(campaignDisplayStatus(item))}</div>
     </article>`;
   }).join("") : empty("No admitted real-data alpha campaign has been registered.");
   document.getElementById("research-datasets").innerHTML = datasetManifests.length ? datasetManifests.map((item) => {
@@ -3046,7 +3046,7 @@ async function openTask(id) {
   const artifacts = (state.dashboard.artifacts || []).filter((item) => item.task_id === task.id);
   openInspector("Task", task.title, `
     <section class="detail-section"><h3>Lifecycle</h3><dl class="detail-grid">
-      <dt>Status</dt><dd>${statusBadge(task.status)}</dd>
+      <dt>Status</dt><dd>${statusBadge(taskDisplayStatus(task))}</dd>
       <dt>Task number</dt><dd class="mono">${escapeHtml(task.task_number)}</dd>
       <dt>Type</dt><dd>${escapeHtml(humanize(task.task_type))}</dd>
       <dt>Project</dt><dd>${escapeHtml(task.project)}</dd>
@@ -4690,7 +4690,7 @@ async function replayGraphEpisode(node) {
     const receipts = replay.receipts || [];
     document.getElementById("graph-replay-result").innerHTML = `<div class="episode-replay">
       <p class="episode-replay-policy">Recorded events only. No inferred causal narrative.</p>
-      <section><p class="section-kicker">Episode and task</p><dl class="detail-grid"><dt>Episode</dt><dd class="mono">${escapeHtml(replay.episode_id)}</dd><dt>Digest</dt><dd class="mono">${escapeHtml(replay.episode_digest)}</dd><dt>Task</dt><dd>${task ? escapeHtml(`${task.task_number} · ${task.title}`) : "No explicit task identifier"}</dd><dt>Status</dt><dd>${task ? statusBadge(task.status) : "Not applicable"}</dd><dt>Boundary</dt><dd>${replay.bounded ? `Bounded: ${escapeHtml(replay.truncation_reasons.join(", "))}` : "Complete within projection limits"}</dd></dl></section>
+      <section><p class="section-kicker">Episode and task</p><dl class="detail-grid"><dt>Episode</dt><dd class="mono">${escapeHtml(replay.episode_id)}</dd><dt>Digest</dt><dd class="mono">${escapeHtml(replay.episode_digest)}</dd><dt>Task</dt><dd>${task ? escapeHtml(`${task.task_number} · ${task.title}`) : "No explicit task identifier"}</dd><dt>Status</dt><dd>${task ? statusBadge(taskDisplayStatus(task)) : "Not applicable"}</dd><dt>Boundary</dt><dd>${replay.bounded ? `Bounded: ${escapeHtml(replay.truncation_reasons.join(", "))}` : "Complete within projection limits"}</dd></dl></section>
       <section><p class="section-kicker">Context manifests</p>${manifests.length ? manifests.map((item) => `<article class="episode-record"><strong>Attempt ${item.attempt_number} · ${escapeHtml(item.purpose)}</strong><span>${item.item_count} items · ${escapeHtml(item.status)}</span><code>${escapeHtml(item.manifest_digest)}</code></article>`).join("") : '<p class="muted">No explicit context manifest is recorded.</p>'}</section>
       <section><p class="section-kicker">Task events</p><ol class="episode-timeline">${events.map((item) => `<li><time>${escapeHtml(formatDate(item.created_at))}</time><strong>${escapeHtml(humanize(item.event_type))}</strong><span>${escapeHtml(item.message)}</span><small>Attempt ${item.attempt_number}</small></li>`).join("") || '<li class="muted">No task events recorded.</li>'}</ol></section>
       <section><p class="section-kicker">Receipt navigation</p>${receipts.length ? receipts.map((item) => `<article class="episode-receipt"><div><strong>${item.registered ? "Registered receipt" : "Recorded reference"}</strong><span>${escapeHtml(item.source)}</span></div><code>${escapeHtml(item.receipt_digest || item.receipt_id || item.receipt_path || "Reference unavailable")}</code>${item.receipt_id ? `<button class="secondary" type="button" data-receipt-id="${escapeHtml(item.receipt_id)}">Open receipt</button>` : ""}</article>`).join("") : '<p class="muted">No explicit receipt references were recorded.</p>'}</section>
@@ -4774,7 +4774,7 @@ function renderDemoSearch(query) {
 function taskEntityRow(task) {
   return `<button class="entity-row" data-task-id="${task.id}">
     <div class="entity-primary"><strong>${escapeHtml(task.title)}</strong><div class="entity-meta"><span class="mono">${escapeHtml(task.task_number)}</span><span>${relativeTime(task.updated_at)}</span></div></div>
-    <div class="entity-side"><span class="risk ${task.risk_level >= 3 ? "high" : ""}">${task.risk_level}</span>${statusBadge(task.status)}</div>
+    <div class="entity-side"><span class="risk ${task.risk_level >= 3 ? "high" : ""}">${task.risk_level}</span>${statusBadge(taskDisplayStatus(task))}</div>
   </button>`;
 }
 
@@ -4791,8 +4791,34 @@ function statusBadge(status) {
 }
 
 function agentStatus(agent) {
-  if (agent.is_enabled === false || agent.enabled === false) return "offline";
-  return agent.presence || agent.status || "offline";
+  if (agentIsRetired(agent) || agent.enabled === false) return "retired";
+  const age = Date.now() - Date.parse(agent.last_heartbeat_at);
+  if (!Number.isFinite(age) || age < 0) return "unknown";
+  if (age > 300000) return "offline";
+  if (age > 90000) return "degraded";
+  return agent.presence || "unknown";
+}
+
+function taskDisplayStatus(task) {
+  if (!["running", "leased"].includes(task.status)) return task.status || "unknown";
+  const observation = task.execution_observation || {};
+  if (!["running", "awaiting_start"].includes(observation.state)) return observation.state || "unknown";
+  const now = Date.now();
+  const lease = Date.parse(observation.lease_expires_at);
+  const heartbeat = Date.parse(observation.execution_heartbeat_at);
+  const observed = Date.parse(observation.observed_at);
+  if (![lease, heartbeat, observed].every(Number.isFinite) || heartbeat > now || observed > now) return "unknown";
+  if (lease <= now || now - heartbeat > 180000 || now - observed > 180000) return "stalled";
+  return observation.state;
+}
+
+function campaignDisplayStatus(campaign) {
+  if (!["running", "needs_attention"].includes(campaign.status)) return campaign.status || "unknown";
+  const observation = campaign.observation || {};
+  if (["unknown", "blocked"].includes(observation.state)) return observation.state;
+  const age = Date.now() - Date.parse(observation.last_reconciled_at);
+  if (!Number.isFinite(age) || age < 0 || age > 120000) return "unknown";
+  return campaign.status === "running" ? "active" : "blocked";
 }
 
 function number(value) {

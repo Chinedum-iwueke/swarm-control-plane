@@ -51,6 +51,8 @@ class TaskCreate(BaseModel):
 class TaskResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    execution_observation: dict | None = None
+
     id: uuid.UUID
     task_number: str
     project: str

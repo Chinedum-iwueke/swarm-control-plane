@@ -90,7 +90,8 @@ def test_campaign_running_does_not_claim_native_backtest_without_live_leaf():
         "backtest_activity": {"items": []},
     }
     item = project_workflows(snapshot, now=NOW)["items"][0]
-    assert item["state"] == "running"
+    assert item["state"] == "unknown"
+    assert item['stale']
     assert item["current_leaf"] is None
     assert item["native_backtest"] == {
         "state": "not_running",
@@ -111,6 +112,11 @@ def test_campaign_marks_native_backtest_running_only_from_live_execute_leaf():
                     "status": "running",
                     "stage": "execute",
                     "heartbeat_at": "2026-10-22T11:59:30+00:00",
+                    "execution_observation": {
+                        "state": "running", "observed_at": "2026-10-22T12:00:00+00:00",
+                        "execution_heartbeat_at": "2026-10-22T11:59:30+00:00",
+                        "lease_expires_at": "2026-10-22T12:01:00+00:00",
+                    },
                     "progress": {"phase": "walk_forward"},
                 }
             ]

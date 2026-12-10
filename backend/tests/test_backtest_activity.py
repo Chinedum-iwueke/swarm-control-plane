@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -36,6 +36,7 @@ def task(status="succeeded", stage="execute"):
         },
         failure={},
         last_execution_heartbeat_at=datetime.now(UTC),
+        lease_expires_at=datetime.now(UTC) + timedelta(seconds=120),
         created_at=datetime.now(UTC),
         completed_at=None,
     )
@@ -46,7 +47,7 @@ def task(status="succeeded", stage="execute"):
     [
         ("pending_approval", "waiting"),
         ("queued", "waiting"),
-        ("leased", "running"),
+        ("leased", "waiting"),
         ("running", "running"),
         ("failed", "finished"),
         ("succeeded", "finished"),
@@ -76,6 +77,20 @@ def test_drafting_success_is_not_execution_or_admission():
     )
     assert result["execution_evidence"] == "no_native_terminal_receipt"
     assert result["promotion"] == "shadow_review_requested"
+
+
+@pytest.mark.parametrize('missing', ['lease', 'heartbeat', 'expired', 'future'])
+def test_backtest_lifecycle_does_not_establish_live_execution(missing):
+    item = task('running')
+    now = datetime.now(UTC)
+    if missing == 'lease': item.lease_expires_at = None
+    if missing == 'heartbeat': item.last_execution_heartbeat_at = None
+    if missing == 'expired': item.lease_expires_at = now
+    if missing == 'future': item.last_execution_heartbeat_at = now + timedelta(seconds=1)
+    result = serialize_backtest(item, now=now)
+    assert result['status'] == 'running'
+    assert result['category'] == 'stalled'
+    assert result['execution_observation']['state'] != 'running'
 
 
 def test_nonterminal_task_cannot_claim_a_complete_native_receipt():
@@ -234,6 +249,11 @@ def test_pagination_and_heartbeat_receipt_are_read_only():
     )
     assert "input_contract" in count_query
     assert "execute" in count_query
+    selection_query = str(db.scalars.call_args_list[0].args[0].compile(
+        compile_kwargs={"literal_binds": True}))
+    assert 'lease_expires_at >' in selection_query
+    assert 'last_execution_heartbeat_at >=' in selection_query
+    assert 'last_execution_heartbeat_at <=' in selection_query
     completed_count_query = str(
         db.scalar.call_args_list[0]
         .args[0]

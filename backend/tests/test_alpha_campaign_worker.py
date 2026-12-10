@@ -25,6 +25,9 @@ class FakeSession:
     def commit(self):
         self.committed = True
 
+    def scalar(self, _query):
+        return None
+
 
 def test_campaign_failure_does_not_block_other_reconciliation(monkeypatch):
     blocked = SimpleNamespace(
@@ -55,6 +58,9 @@ def test_campaign_failure_does_not_block_other_reconciliation(monkeypatch):
 
     monkeypatch.setattr(worker, "SessionLocal", lambda: session)
     monkeypatch.setattr(worker, "reconcile_campaign", reconcile)
+    outcomes = []
+    monkeypatch.setattr(worker, 'record_reconciliation_outcome',
+                        lambda db, campaign, error=None: outcomes.append((campaign.id, error)))
 
     result = worker.run_once()
 
@@ -68,6 +74,8 @@ def test_campaign_failure_does_not_block_other_reconciliation(monkeypatch):
     ]
     assert healthy.phase == "strategy_qualification"
     assert healthy.next_action == "await_independent_review"
+    assert isinstance(outcomes[0][1], ValueError)
+    assert outcomes[1] == (healthy.id, None)
 
 
 def test_recoverable_attention_campaign_is_reconciled_without_operator_post(

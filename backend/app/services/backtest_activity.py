@@ -1,10 +1,11 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Artifact, Task, TaskEvent
 from app.models.alpha_campaign import AlphaCampaign
+from app.services.task_observation import execution_observation
 
 
 def serialize_backtest(
@@ -12,6 +13,7 @@ def serialize_backtest(
     campaign: AlphaCampaign | None = None,
     progress: dict | None = None,
     artifacts: list[Artifact] | None = None,
+    *, now: datetime | None = None,
 ) -> dict:
     contract = task.input_contract or {}
     result = task.result or {}
@@ -33,11 +35,14 @@ def serialize_backtest(
         and stage == "execute"
         and _has_native_receipt(summary, attempt, publication, trial)
     )
+    observed = execution_observation(task, now=now)
     category = (
         "finished"
         if terminal
         else "running"
-        if task.status in {"running", "leased"}
+        if observed['state'] == 'running'
+        else "stalled"
+        if observed['state'] in {'stalled', 'unknown'}
         else "waiting"
     )
     return {
@@ -45,6 +50,7 @@ def serialize_backtest(
         "task_number": task.task_number,
         "question": contract.get("question") or task.title,
         "status": task.status,
+        "execution_observation": observed,
         "category": category,
         "stage": stage,
         "tier": contract.get("tier"),
@@ -327,6 +333,15 @@ def overview(
     # This is a custody projection, never a quantitative evaluator or scheduler.
     # Draft, qualification and engineering tasks share the alpha task type but are
     # not backtests. Only the governed execution stage may enter this projection.
+    observed_at = datetime.now(UTC)
+    current_evidence = and_(
+        Task.lease_expires_at.is_not(None), Task.lease_expires_at > observed_at,
+        Task.last_execution_heartbeat_at.is_not(None),
+        Task.last_execution_heartbeat_at <= observed_at,
+        Task.last_execution_heartbeat_at >= observed_at - timedelta(seconds=180),
+    )
+    live = and_(Task.status == 'running', current_evidence)
+    stalled = and_(Task.status.in_(['running', 'leased']), current_evidence.is_not(True))
     predicate = Task.task_type.in_(["alpha_research_execution", "research_experiment"])
     predicate &= Task.input_contract["stage"].astext == "execute"
     task_status_counts = dict(
@@ -393,13 +408,18 @@ def overview(
         task_status_counts.get(state, 0)
         for state in ("succeeded", "failed", "cancelled")
     )
+    live_count = db.scalar(select(func.count()).select_from(Task).where(predicate, live)) or 0
+    stalled_count = db.scalar(select(func.count()).select_from(Task).where(predicate, stalled)) or 0
     if category == "finished":
         predicate &= Task.status.in_(["succeeded", "failed", "cancelled"])
     elif category == "running":
-        predicate &= Task.status.in_(["running", "leased"])
+        predicate &= live
+    elif category == "stalled":
+        predicate &= stalled
     elif category == "waiting":
-        predicate &= Task.status.not_in(
-            ["succeeded", "failed", "cancelled", "running", "leased"]
+        predicate &= or_(
+            Task.status.not_in(["succeeded", "failed", "cancelled", "running", "leased"]),
+            and_(Task.status == 'leased', current_evidence),
         )
     if tier != "all":
         predicate &= Task.input_contract["tier"].astext == tier
@@ -419,6 +439,8 @@ def overview(
     )
     counts = {
         **task_status_counts,
+        "running": live_count,
+        "stalled": stalled_count,
         "completed_backtests": completed_backtests,
         "completed_backtests_all": completed_backtests_all,
         "terminal_tasks_without_receipt_all": max(
@@ -468,7 +490,8 @@ def overview(
     for artifact in artifacts:
         artifacts_by_task.setdefault(str(artifact.task_id), []).append(artifact)
     return {
-        "generated_at": datetime.now(UTC),
+        "generated_at": observed_at,
+        "recorded_status_counts": task_status_counts,
         "counts": counts,
         "total": total,
         "limit": limit,
@@ -480,6 +503,7 @@ def overview(
                 campaigns.get(str((task.input_contract or {}).get("campaign_id"))),
                 progress.get(str(task.id)),
                 artifacts_by_task.get(str(task.id), []),
+                now=observed_at,
             )
             for task in tasks
         ],

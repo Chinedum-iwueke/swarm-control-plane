@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .freshness import build_snapshot_provenance
-from .workflow_projection import project_workflows
+from .workflow_projection import project_workflows, _heartbeat_stale
+from .state_observation import current_execution
 
 _ACTIVE = frozenset({"leased", "running"})
 
@@ -39,9 +40,10 @@ def project_agent_detail(
     )
     operations = _owned_operations(snapshot.get("operations", []), agent_id)
     current_lease = next((item for item in snapshot.get("tasks", []) + task_history
-               if item.get("status") in _ACTIVE
+               if current_execution(item, observed_at, allow_leased=True)
                and str(item.get("assigned_agent_id")) == str(agent_id)), None) or next(
-        (item for item in operations if item.get("state") in _ACTIVE), None,
+        (item for item in operations if item.get("state") in _ACTIVE
+         and not _heartbeat_stale(item.get('heartbeat_at'), item.get('detail') or {}, observed_at)), None,
     )
     workflow_items = project_workflows(snapshot, now=observed_at).get("items", [])
     memberships = [

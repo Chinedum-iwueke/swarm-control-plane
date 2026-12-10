@@ -583,6 +583,7 @@ def advance_method_task(db, campaign, source, parent, request):
             campaign.next_action = 'await_bounded_method_correction'
             return correction
         if task.input_contract.get('diagnostic') == 'requirements_feasibility_v1':
+            campaign.phase = 'method_handoff'
             from app.services.alpha_method_handoff import (
                 RequirementsClockPending, publish_requirements_handoff,
             )

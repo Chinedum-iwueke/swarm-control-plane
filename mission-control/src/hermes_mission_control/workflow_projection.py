@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from .state_observation import campaign_state, current_execution
 
 _ACTIVE = frozenset({"queued", "waiting_approval", "running", "blocked", "stalled"})
 _TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
@@ -34,12 +35,12 @@ def project_workflows(
         if isinstance(item, dict)
         and item.get("campaign_id")
         and item.get("stage") == "execute"
-        and item.get("status") in {"running", "leased"}
+        and current_execution(item, observed_at)
     }
 
     items = [_operation_instance(operation, observed_at) for operation in operations]
     items.extend(
-        _campaign_instance(campaign, live_by_campaign.get(str(campaign.get("id"))))
+        _campaign_instance(campaign, live_by_campaign.get(str(campaign.get("id"))), observed_at)
         for campaign in campaigns
         if campaign.get("id")
     )
@@ -117,9 +118,9 @@ def _operation_instance(operation: dict[str, Any], now: datetime) -> dict[str, A
 
 
 def _campaign_instance(
-    campaign: dict[str, Any], live_leaf: dict[str, Any] | None
+    campaign: dict[str, Any], live_leaf: dict[str, Any] | None, now: datetime
 ) -> dict[str, Any]:
-    campaign_state = str(campaign.get("status") or "unknown")
+    observed_state, stale = campaign_state(campaign, now)
     phase = campaign.get("phase") or "unknown"
     live = live_leaf is not None
     leaf = (
@@ -137,14 +138,16 @@ def _campaign_instance(
         "instance_id": f"alpha-campaign:{campaign['id']}",
         "instance_kind": "alpha_campaign",
         "workflow": {"name": "alpha-campaign", "version": campaign.get("version")},
-        "state": campaign_state,
-        "stale": False,
+        "state": observed_state,
+        "recorded_status": campaign.get('status'),
+        "stale": stale,
+        "next_action": campaign.get('next_action'),
         "title": campaign.get("campaign_key") or "Alpha campaign",
         "project": campaign.get("project"),
         "owner": {"type": "campaign", "id": str(campaign["id"])},
         "machine": leaf.get("machine") if leaf else None,
         "stages": [
-            _stage(phase, campaign_state),
+            _stage(phase, observed_state),
             _stage("native_bulletproof", "running" if live else "not_running"),
         ],
         "current_leaf": leaf,
@@ -157,12 +160,15 @@ def _campaign_instance(
         "source_event_ids": [],
         "blockers": _campaign_blockers(campaign),
         "retries": {"retryable": False, "attempt": None, "max_attempts": None},
-        "terminal_outcome": campaign_state if campaign_state in _TERMINAL else None,
+        "terminal_outcome": observed_state if observed_state in _TERMINAL else None,
         "updated_at": campaign.get("updated_at") or campaign.get("created_at") or "",
     }
 
 
 def _campaign_blockers(campaign: dict[str, Any]) -> list[str]:
+    observation = campaign.get('observation') or {}
+    if observation.get('state') in {'unknown', 'blocked'}:
+        return [str(observation.get('reason') or 'unverified_campaign_state')]
     reason = campaign.get("terminal_reason")
     if isinstance(reason, dict):
         category = reason.get("category")
@@ -172,7 +178,7 @@ def _campaign_blockers(campaign: dict[str, Any]) -> list[str]:
 
 def _heartbeat_stale(value: Any, detail: dict[str, Any], now: datetime) -> bool:
     if not isinstance(value, str):
-        return False
+        return True
     try:
         heartbeat = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
@@ -181,7 +187,7 @@ def _heartbeat_stale(value: Any, detail: dict[str, Any], now: datetime) -> bool:
         return True
     threshold = detail.get("heartbeat_slo_seconds", 180)
     try:
-        return (now - heartbeat).total_seconds() > float(threshold)
+        return not 0 <= (now - heartbeat).total_seconds() <= float(threshold)
     except (TypeError, ValueError):
         return True
 

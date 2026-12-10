@@ -2198,8 +2198,11 @@ def _advance_governed_pipeline_ready(db: Session, campaign: AlphaCampaign) -> Ta
             or not (mandate.valid_from <= now() < mandate.valid_until)
         ):
             campaign.status = "needs_attention"
-            campaign.next_action = "renew_weekly_research_mandate"
-            campaign.terminal_reason = {"category": "research_mandate_unavailable"}
+            campaign.next_action = ("prepare_authorized_successor" if mandate is not None
+                                    and mandate.status == "superseded"
+                                    else "renew_weekly_research_mandate")
+            campaign.terminal_reason = {"category": "research_mandate_unavailable",
+                                        "bound_mandate_status": mandate.status if mandate else "missing"}
             return None
     queue = campaign.specification["research_queue"]
     if campaign.hypothesis_count >= len(queue):
@@ -3987,6 +3990,7 @@ def cancel_campaign(
 
 
 def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
+    from app.services.campaign_observation import campaign_observation
     attempts = db.scalars(
         select(AlphaCampaignAttempt)
         .where(AlphaCampaignAttempt.campaign_id == campaign.id)
@@ -4014,6 +4018,7 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
         "specification": campaign.specification,
         "budget": campaign.budget,
         "status": campaign.status,
+        "observation": campaign_observation(campaign, events),
         "phase": campaign.phase,
         "next_action": campaign.next_action,
         "hypothesis_count": campaign.hypothesis_count,

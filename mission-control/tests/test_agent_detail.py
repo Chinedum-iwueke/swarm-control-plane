@@ -129,6 +129,11 @@ def tasks() -> list[dict]:
             "project": "bulletproof_bt",
             "task_type": "research_experiment",
             "status": "running",
+            "execution_observation": {
+                "state": "running", "observed_at": "2026-10-22T13:00:00+00:00",
+                "execution_heartbeat_at": "2026-10-22T12:59:30+00:00",
+                "lease_expires_at": "2026-10-22T13:01:00+00:00",
+            },
             "risk_level": 1,
             "attempt_count": 1,
             "max_attempts": 2,
