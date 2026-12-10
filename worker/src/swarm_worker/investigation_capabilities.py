@@ -1,5 +1,7 @@
 """Explicit obligation-to-capability mapping; not scientific acceptance."""
 SOURCES = {
+    'infrastructure_implementation': {'inspect_infrastructure_source'},
+    'diagnostic_boundary': {'inspect_diagnostic_boundary'},
     'runtime_identity': {'inspect_numerical_runtime'},
     'literature': {'search_evidence', 'read_evidence'},
     'native_implementation': {'inspect_native_source'},

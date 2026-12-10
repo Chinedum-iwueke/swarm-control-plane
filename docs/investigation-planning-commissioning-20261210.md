@@ -1,7 +1,8 @@
 # Investigation Planning Commissioning - December 10, 2026
 
-Status: bounded attempt terminated before independent review. Correct runtime
-source selection observed; commissioning acceptance remains incomplete.
+Status: initial bounded attempt blocked before review; the authorized source-bound
+continuation subsequently reached both independent reviews automatically. Mixed
+verdicts withhold overall scientific acceptance. See the final continuation below.
 
 ## Boundaries and Identity
 
@@ -201,3 +202,57 @@ Its source-bound receipt digest is
 Retaining this receipt brings the full successor catalog to 92 entries and its
 contract to approximately 1.41 MB. No evidence was removed. This preparation
 receipt is not a commissioned task result or review acceptance.
+
+## Authorized Review Continuation - Terminal Outcome
+
+The founder approved the mandate and separately approved activation of campaign
+`19daf5c2-05c7-4888-a7e4-abfb162dbb32`,
+`AEP-DISTINCT-EVIDENCE-CAPACITY-20261210`, exact digest
+`23906aa78df7819280d4a052e73ed9879234839c0d9bdee3d02553ee7cdb08a2`.
+Activation occurred at 05:52:25 UTC, with method deadline 07:51:27 UTC.
+
+The director automatically advanced draft `b0a1302c-794f-4591-a75e-7fda9298a5a1`
+to method task `6c350e97-3ef7-4266-94b8-a6af778e49fe`. The latter completed at
+05:53:06 UTC as `ready_for_independent_review`, using **zero model/author calls,
+one native diagnostic and zero corrections**. No manual stage reconciliation
+or candidate scientific edit was made in this continuation.
+
+Verified result digest:
+`fd0dc06c6b049f665d4f87df05e8ae30cbc3c8b38009df49e7a0136c7685deca`.
+Current review packet:
+`ede7f443f67527229e6b89ca079fa14e5eb540edcf847ce809df5975923058b1`.
+All 92 input evidence records are preserved in the verified audit state. The
+review packet contains 85 records: seven repeated catalog-return wrappers are
+not repeated in the review projection, while their underlying documents and
+full wrappers remain in the audit. The numerical-runtime observation is present.
+
+Route `906e8c47-213c-497c-bac2-eaae005c18d4` dispatched both reviewers
+automatically. Both completed and their receipts validate against the exact
+packet and recorded review digests:
+
+- Specification task `91ae6cd1-8250-4d8e-8fdd-582765bdf40e`: **approve**, at
+  05:54:52 UTC. Receipt
+  `d1b80d491e911e03e0710a64ecf1d5fb7d906a98c845766079c9d98cca7c04a9`.
+- Causality task `ad8b9ca0-a508-4c25-b5ea-2aecc1f31677`: **reject**, at
+  05:55:39 UTC. Receipt
+  `b949e9abc4433a72626ba32f3f8e7a05409fad4595eeb801d7df26ecc5545426`.
+  It identifies underspecified binary64 conversion, rounding, operation order
+  and FMA/reassociation rules in training-quantile interpolation. That threshold
+  determines strict held-out tail membership under the retained byte-identical
+  replay requirement. The reviewer requests explicit definitions and boundary
+  fixtures; this report records the finding, not an independent adjudication.
+
+The router enforces agent/package/context separation. Shared provider, model,
+runtime and host dimensions remain disclosed, not statistical independence.
+
+The director retained the rejection and automatically closed the campaign as
+`completed_no_candidate / founder_closeout_review`, terminal reason
+`selected_research_queue_exhausted`. This was not an expiry closeout. Zero-author
+authority correctly prevented an unapproved correction loop. No engineering,
+calibration, backtests or promotion occurred.
+
+**Proven in this case:** corrected-source diagnostic handoff, evidence custody,
+automatic separate review dispatch and terminal rejection handling. **Not proven:**
+overall method acceptance, engineering/backtest completion, general unfamiliar-tool
+selection or autonomous shared-infrastructure repair. The proposed infrastructure
+diagnosis extension remains a separate next increment, not part of this release.

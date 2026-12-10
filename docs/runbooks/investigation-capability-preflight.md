@@ -1,8 +1,11 @@
 # Investigation Capability Preflight
 
 Status: released as `5b7d54a` and deployed December 10, 2026. A bounded live
-commissioning observed appropriate runtime/source selection, but blocked before
-independent review on a native evidence-catalog limit. Acceptance is incomplete.
+commissioning observed appropriate runtime/source selection, initially blocking
+on a native evidence-catalog limit. After the shared-resource repair, an approved
+zero-author continuation reached both reviewers automatically: specification
+accepted and causality rejected a quantile-arithmetic definition. Overall method
+acceptance is incomplete; the corrected-source handoff is demonstrated for this case.
 No expired campaign has been resumed or historical specification overwritten.
 See [commissioning record](../investigation-planning-commissioning-20261210.md).
 
@@ -76,9 +79,10 @@ Structural validation is not proof of correct evidence-selection reasoning.
 Regression tests cover plan retention through investigation/correction and replay;
 The December 10 session selected runtime inspection followed by exact retained
 evidence retrieval without scientific steering from chat. Broader mixed-source
-and unfamiliar-obligation commissioning is still outstanding; independent review
-was not reached because the corrected packet's 19-document dependency catalog
-exceeded the native diagnostic's separate 16-document limit.
+and unfamiliar-obligation commissioning is still outstanding. The initial packet's
+19-document closure exceeded the old 16-document limit; source-bound continuation
+at `82f9557` passed the repaired resource contract and received fresh separate
+reviews, without new author calls. See the commissioning record for mixed verdicts.
 
 ## Verification and Limits
 

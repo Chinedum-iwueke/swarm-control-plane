@@ -17,6 +17,17 @@ TOOLS = frozenset({'design_adequacy_v1', 'event_support_v1',
                    'reproducibility_fixtures_v1'})
 
 
+class NativeDiagnosticProcessFailure(EpisodeIntegrityError):
+    """Sanitized process evidence; never expose raw logs to the model."""
+
+    def __init__(self, *, tool, source_commit, subject_digest, returncode, stderr_digest):
+        self.receipt = dict(schema_version='native-diagnostic-process-failure-v1',
+            tool=tool, source_commit=source_commit, subject_digest=subject_digest,
+            returncode=returncode, stderr_digest=stderr_digest,
+            scientific_approval=False, execution_authority=False)
+        super().__init__(f'native diagnostic exited {returncode}; stderr digest={stderr_digest}')
+
+
 def referenced_catalog(payload, catalog):
     """Keep the transitive hash-reference closure; full history stays in the episode."""
     if any(canonical_digest(value) != key for key, value in catalog.items()):
@@ -122,8 +133,9 @@ class NativeDiagnosticClient:
             stdout, stderr = await asyncio.wait_for(task, timeout)
             if process.returncode:
                 # Do not reinterpret an infrastructure traceback as scientific evidence.
-                raise EpisodeIntegrityError(f'native diagnostic exited {process.returncode}; '
-                    f'stderr digest={canonical_digest(stderr.decode(errors="replace"))}')
+                raise NativeDiagnosticProcessFailure(tool=tool, source_commit=self.source,
+                    subject_digest=subject_digest, returncode=process.returncode,
+                    stderr_digest=canonical_digest(stderr.decode(errors="replace")))
             try:
                 receipt = json.loads(stdout)
             except ValueError as exc:

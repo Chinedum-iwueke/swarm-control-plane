@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from swarm_worker.infrastructure_diagnosis import InfrastructureDiagnosisScope, validate_scope
 
 from swarm_worker.engineering_episode import canonical_digest
 from swarm_worker.method_episode import MethodEpisodePolicy, bounded
@@ -37,6 +38,8 @@ class MethodTaskContract(BaseModel):
     findings_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
     policy: MethodEpisodePolicy
     investigation_obligations: list[dict[str, str]] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
+    infrastructure_diagnosis: InfrastructureDiagnosisScope | None = Field(
+        default=None, exclude_if=lambda value: value is None)
     retrieval_scope: EvidenceRetrievalScope | None = Field(default=None, exclude_if=lambda value: value is None)
     reasoning_effort: Literal['low', 'medium', 'high', 'xhigh'] | None = Field(
         default=None, exclude_if=lambda value: value is None)
@@ -47,6 +50,10 @@ class MethodTaskContract(BaseModel):
     def exact(self):
         from swarm_worker.recovery_investigation import catalog
         catalog(self.policy.investigation_tools)
+        validate_scope(self.infrastructure_diagnosis, self.policy.investigation_tools)
+        if self.policy.investigation_only and (
+                self.policy.max_repairs != 0 or not self.policy.investigation_tools):
+            raise ValueError('Read-only investigation requires zero repairs and explicit tools')
         from swarm_worker.investigation_capabilities import preflight
         preflight(self.model_dump(mode='json'))
         if ('search_evidence' in self.policy.investigation_tools) != (self.retrieval_scope is not None):

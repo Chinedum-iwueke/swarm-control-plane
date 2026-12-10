@@ -1,0 +1,104 @@
+# Bounded Infrastructure Diagnosis
+
+Implemented locally on 2026-12-10. Opt-in; not deployed or live commissioned by
+this increment. Existing campaign approvals do not grant these tools.
+
+## Purpose
+
+Let the existing method investigation session diagnose shared-code and
+producer/consumer boundary failures, rather than interpreting every failure as
+a scientific defect. It uses the same durable observations, lease checks,
+reasoning calls, elapsed-time limits, tool reservations and terminal publication.
+There is no additional orchestrator or automatic infrastructure deployment.
+
+## Authority Contract
+
+`MethodTaskContract.infrastructure_diagnosis` binds:
+
+- `control_plane_commit`: an exact Git commit, not a moving branch.
+- `source_files`: explicit lists for `control_plane` and/or `bulletproof`, at
+  most 32 Python files total.
+- Bulletproof source remains bound by the existing `base_ref`.
+
+Only implementation and test paths are allowed. The model cannot supply a
+repository location, shell command, environment variable or service name.
+The producer must select useful adapter, contract and test files before approval.
+This is a bounded inspection scope, not unrestricted repository exploration.
+An unlisted dependency requires a separately authorized scope extension.
+
+Both API and worker validate the scope. Its presence requires at least one
+infrastructure tool in the approved policy; those tools require the scope.
+Legacy contracts omit the new field and retain their serialized identity.
+The source scope is included in the existing task contract digest.
+
+Assessment-only commissioning sets `policy.investigation_only=true` and
+`max_repairs=0`: reasoning and inspection remain available, but a correction
+response fails closed. The independent escalation assessment receives all
+recorded investigative observations and the authorized infrastructure scope,
+not just the author's repair recommendation.
+
+## Tools
+
+| Tool | Observation or output | Boundary |
+| --- | --- | --- |
+| `inspect_infrastructure_source` | Complete pinned file with component, commit, task binding and operation ID | Explicit scoped path only; regular Git blob; 64 KiB bound; oversized files report unavailable, never partial content |
+| `inspect_diagnostic_boundary` | Resource manifest and complete transitive-evidence capacity preflight, or explicit blocked/unavailable result | Static check only; no calibration or market-data execution |
+| `propose_infrastructure_repair` | Durable unverified diagnosis, affected paths, evidence references, proposed change, regression test and verification plan | Requires a recorded investigative observation; never writes a patch or changes a service |
+
+Existing tools remain separately authorized: numerical runtime inspection,
+retained evidence reading, native source inspection, synthetic RNG fixtures and
+reproduction of the exact registered native diagnostic. Literature is for
+methodological evidence, not identification of installed software.
+
+Pinned source inspection proves what that commit contains, not which commit a
+running service loaded. Runtime identity requires the separate runtime tool.
+Raw service logs, credentials, arbitrary Python/pytest, network tools, database
+access, service restarts and source release are not exposed.
+
+## Failure and Recovery
+
+```mermaid
+flowchart TD
+    A[Exact approved native diagnostic] --> B{Capacity mismatch or nonzero process exit?}
+    B -->|No| C[Existing scientific checks and independent review]
+    B -->|Yes| D{Explicit infrastructure diagnosis scope?}
+    D -->|No| E[Existing deferral or fail-closed behavior]
+    D -->|Yes| F[Retain bound failure evidence]
+    F --> G[Budgeted reasoning chooses approved investigation tools]
+    G --> H[Static boundary replay / pinned source / permitted native diagnostics]
+    H --> G
+    G --> I[Record unverified shared-code repair proposal]
+    I --> J[Explicit infrastructure_repair escalation]
+    J --> K[Separate independent repair verification and release authority]
+```
+
+Native nonzero process exits retain source, subject, tool, exit code and a stderr
+digest. Raw stderr is not delivered to the model. Other integrity failures
+(including forged receipts), timeouts and unregistered commands retain their
+existing fail-closed handling; this extension does not broadly catch every error
+and reinterpret it as repairable.
+
+An infrastructure finding can enter reasoning without pretending the native
+diagnostic passed. Candidate corrections still must rerun native checks.
+Repair proposals remain in the audit and escalation record but are excluded from
+the diagnostic scientific evidence catalog. They do not authorize execution or
+constitute independently verified fixes.
+
+## Verification and Remaining Commissioning
+
+Offline tests cover API/worker scope parity, missing authority, traversal/secret
+paths, immutable source versus dirty working trees, symlink rejection, oversized
+file refusal, complete evidence preservation, sanitized process failure receipts,
+bounded investigation-to-proposal-to-escalation and duplicate-checkpoint replay.
+Scripted model responses test controller behavior, not reasoning quality.
+
+Next live proof requires deployment and fresh exact-digest authority with useful
+pinned source files and a bounded investigative budget. Measure source/tool
+choice, observed-versus-inferred diagnosis, reproducibility, proposed regression
+coverage, charged calls, and independent assessment of the repair recommendation.
+Do not claim infrastructure autonomy until that proof succeeds.
+
+Arbitrary sandbox reproduction and autonomous shared-code patch execution are
+not implemented here. Reproduction remains limited to registered trusted native
+diagnostics, approved synthetic fixtures and static boundary checks; the native
+subprocess's minimal environment is not a general-purpose security sandbox.

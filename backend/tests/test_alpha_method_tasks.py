@@ -11,6 +11,22 @@ from app.schemas.method_task import MethodTaskContract
 from app.services import alpha_method_tasks as service
 
 
+def test_infrastructure_scope_api_worker_parity(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from swarm_worker.method_task import MethodTaskContract as Worker
+    request = deepcopy(ready_task().input_contract)
+    request['policy']['investigation_tools'] = ['inspect_diagnostic_boundary']
+    request['policy'].update(investigation_only=True, max_repairs=0)
+    request.pop('retrieval_scope', None)
+    request['infrastructure_diagnosis'] = dict(control_plane_commit='a' * 40,
+        source_files={'control_plane': ['worker/src/swarm_worker/native_diagnostic_client.py']})
+    assert MethodTaskContract.model_validate(request).model_dump(mode='json') == Worker.model_validate(request).model_dump(mode='json')
+    del request['infrastructure_diagnosis']
+    for cls in (MethodTaskContract, Worker):
+        with pytest.raises(ValueError, match='explicit exclusive'):
+            cls.model_validate(request)
+
+
 def test_investigation_obligation_api_worker_parity(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
     from swarm_worker.method_task import MethodTaskContract as Worker

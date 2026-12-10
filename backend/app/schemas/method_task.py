@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.contracts.infrastructure_diagnosis import InfrastructureDiagnosisScope, validate_scope
 
 from app.services.graph import digest_document as canonical_digest
 from pydantic import field_validator
@@ -28,6 +29,7 @@ class MethodEpisodePolicy(BaseModel):
     allowed_method_fields: list[str] = Field(min_length=1, max_length=20)
     investigation_tools: list[str] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
     reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    investigation_only: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     author_continuity: Literal['reconstructed', 'session'] = Field(
         default='reconstructed', exclude_if=lambda value: value == 'reconstructed')
     evidence_processing: Literal['inline', 'staged'] = Field(
@@ -77,6 +79,8 @@ class MethodTaskContract(BaseModel):
     findings_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
     policy: MethodEpisodePolicy
     investigation_obligations: list[dict[str, str]] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
+    infrastructure_diagnosis: InfrastructureDiagnosisScope | None = Field(
+        default=None, exclude_if=lambda value: value is None)
     retrieval_scope: EvidenceRetrievalScope | None = Field(default=None, exclude_if=lambda value: value is None)
     reasoning_effort: Literal['low', 'medium', 'high', 'xhigh'] | None = Field(
         default=None, exclude_if=lambda value: value is None)
@@ -87,6 +91,10 @@ class MethodTaskContract(BaseModel):
     def exact(self):
         from app.contracts.recovery_investigation import catalog
         catalog(self.policy.investigation_tools)
+        validate_scope(self.infrastructure_diagnosis, self.policy.investigation_tools)
+        if self.policy.investigation_only and (
+                self.policy.max_repairs != 0 or not self.policy.investigation_tools):
+            raise ValueError('Read-only investigation requires zero repairs and explicit tools')
         from app.contracts.investigation_capabilities import preflight
         preflight(self.model_dump(mode='json'))
         if ('search_evidence' in self.policy.investigation_tools) != (self.retrieval_scope is not None):

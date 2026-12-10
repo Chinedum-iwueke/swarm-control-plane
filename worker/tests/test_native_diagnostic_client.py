@@ -43,6 +43,19 @@ async def test_bad_native_results_fail_closed(tmp_path, text):
 
 
 @pytest.mark.asyncio
+async def test_process_failure_exposes_binding_and_hash_not_raw_stderr(tmp_path):
+    from swarm_worker.native_diagnostic_client import NativeDiagnosticProcessFailure
+    with pytest.raises(NativeDiagnosticProcessFailure) as error:
+        await run(client(tmp_path, "raise RuntimeError('SECRET_FIXTURE_DO_NOT_EXPOSE')"))
+    receipt = error.value.receipt
+    assert receipt['source_commit'] == 'a' * 40
+    assert receipt['subject_digest'] == 'b' * 64
+    assert receipt['returncode'] != 0 and len(receipt['stderr_digest']) == 64
+    assert 'SECRET_FIXTURE' not in str(receipt) + str(error.value)
+    assert receipt['scientific_approval'] is receipt['execution_authority'] is False
+
+
+@pytest.mark.asyncio
 async def test_native_subprocess_deadline(tmp_path):
     with pytest.raises(TimeoutError):
         await run(client(tmp_path, 'import time; time.sleep(10)'), timeout=.1)

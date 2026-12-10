@@ -3,6 +3,18 @@ from copy import deepcopy
 import re
 
 TOOLS = {
+    'inspect_infrastructure_source': {
+        'description': 'Read a complete explicitly authorized Python source file from the pinned control-plane or Bulletproof commit. No live logs, secrets, working-tree reads or commands. Scope is in infrastructure_diagnosis.',
+        'arguments': {'component': 'control_plane or bulletproof', 'path': 'Exact approved source_files entry'}},
+    'inspect_diagnostic_boundary': {
+        'description': 'Read the pinned native diagnostic resource contract and reproduce its static complete-evidence capacity preflight against the current proposal. Does not execute model code, calibration or backtests.',
+        'arguments': {}},
+    'propose_infrastructure_repair': {
+        'description': 'Record an unverified shared-code repair proposal, never apply it. Cite retained observations, name scoped files, describe the change, regression test and independent verification plan. Then escalate infrastructure_repair citing this receipt. This proposal is not scientific evidence.',
+        'arguments': {'diagnosis': 'bounded explanation', 'component': 'approved component',
+            'affected_paths': '1..8 approved paths', 'evidence_refs': '1..16 retained digests',
+            'proposed_change': 'recommended change', 'regression_test': 'reproduction and assertions',
+            'verification_plan': 'independent checks and separate release approval; text fields at most 1000 characters'}},
     'inspect_numerical_runtime': {
         'description': 'Inspect the configured native Python numerical runtime and hash its loaded NumPy binaries. No user-selected commands or paths, market data, QR computation, or scientific acceptance. Runtime identity is not proof of numerical replay.',
         'arguments': {}},
@@ -51,6 +63,9 @@ def diagnostic_catalog(initial, state, tools, digest):
             document = retained.get(ref)
             if not isinstance(document, dict) or digest(document) != ref:
                 raise ValueError('Investigation observation custody mismatch')
+            if document.get('schema_version') == 'infrastructure-repair-proposal-v1':
+                # Retained for escalation/audit, not promoted to native scientific evidence.
+                continue
             if request.get('tool') == 'read_evidence' and ref not in result:
                 requested = request.get('arguments', {}).get('digest')
                 # A negative tool receipt is not the missing source or an author claim.

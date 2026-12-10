@@ -44,6 +44,7 @@ def test_packet_builder_preserves_source_and_retained_review_evidence(monkeypatc
     from app.services import method_escalation_assessment as service
     original = {'schema_version': 'retained-review', 'finding': 'Unresolved defect'}
     observation = {'schema_version': 'search-result', 'hits': []}
+    earlier = {'schema_version': 'infrastructure-boundary-inspection-v1', 'status': 'capacity_blocked'}
     contract = {'base_ref': 'a'*40, 'policy': {'max_model_calls': 4},
                 'mandate_id': str(uuid4()), 'mandate_digest': 'c'*64, 'valid_until': '2026-12-02T20:00:00Z',
                 'requirements': {'target': 'Frozen target'}, 'dependencies': {'review': digest(original)},
@@ -51,7 +52,8 @@ def test_packet_builder_preserves_source_and_retained_review_evidence(monkeypatc
     state = dict(status='deferred', proposal={'method': 'unchanged'},
         escalation={'action': 'escalate', 'evidence_refs': [digest(observation)]},
         findings=[{'evidence_digest': digest(original)}],
-        evidence={digest(original): original, digest(observation): observation},
+        evidence={digest(original): original, digest(observation): observation, digest(earlier): earlier},
+        observations=[{'evidence_refs': [digest(earlier)]}],
         model_calls=1, tool_calls=1, repairs=0, reserved_work=250000)
     result = {'state': state, 'result_digest': 'b'*64}
     task = SimpleNamespace(id='fixture', input_contract=contract)
@@ -66,6 +68,7 @@ def test_packet_builder_preserves_source_and_retained_review_evidence(monkeypatc
     assert len(calls) == 1
     assert packet['evidence'][digest(original)] == original
     assert packet['evidence'][digest(observation)] == observation
+    assert packet['evidence'][digest(earlier)] == earlier
     assert packet['accounting']['reserved_work'] == 250000
     assert packet['source_commit'] == 'a'*40
     assert packet['requirements'] == contract['requirements']

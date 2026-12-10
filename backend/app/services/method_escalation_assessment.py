@@ -29,6 +29,10 @@ def build_assessment_packet(task):
     evidence = deepcopy(task.input_contract['evidence_catalog'])
     refs = set(state['escalation']['evidence_refs'])
     refs.update(finding['evidence_digest'] for finding in state['findings'])
+    # Repair proposals cite earlier observations. Review the actual observations,
+    # not only the author's description of what its tools returned.
+    for observation in state.get('observations', []):
+        refs.update(observation['evidence_refs'])
     for reference in refs:
         document = state['evidence'][reference]
         if digest(document) != reference:
@@ -46,6 +50,11 @@ def build_assessment_packet(task):
         valid_until=task.input_contract['valid_until'],
         scientific_approval=False, execution_authority=False)
     evidence[digest(scope)] = scope
+    if task.input_contract.get('infrastructure_diagnosis') is not None:
+        infrastructure = dict(schema_version='infrastructure-assessment-scope-v1',
+            task_id=str(task.id), scope=deepcopy(task.input_contract['infrastructure_diagnosis']),
+            scientific_approval=False, execution_authority=False)
+        evidence[digest(infrastructure)] = infrastructure
     return dict(schema_version='method-escalation-assessment-packet-v1',
         task_id=str(task.id), result_digest=result['result_digest'],
         source_commit=task.input_contract['base_ref'],

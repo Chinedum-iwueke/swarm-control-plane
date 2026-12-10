@@ -27,6 +27,7 @@ class MethodEpisodePolicy(BaseModel):
     allowed_method_fields: list[str] = Field(min_length=1, max_length=20)
     investigation_tools: list[str] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)
     reconsider_escalation: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    investigation_only: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     author_continuity: Literal['reconstructed', 'session'] = Field(
         default='reconstructed', exclude_if=lambda value: value == 'reconstructed')
     evidence_processing: Literal['inline', 'staged'] = Field(
@@ -326,7 +327,8 @@ class MethodEpisode:
                     break
                 stage = state["stage"]
                 if stage == "propose":
-                    if state["repairs"] >= self.policy.max_repairs or state["model_calls"] >= self.policy.max_model_calls:
+                    if ((not self.policy.investigation_only and state["repairs"] >= self.policy.max_repairs)
+                            or state["model_calls"] >= self.policy.max_model_calls):
                         self._stop(state, "repair_or_model_budget_exhausted")
                         break
                     if self.model_permitted is not None and await self.model_permitted() is not True:
@@ -448,6 +450,8 @@ class MethodEpisode:
                         state.setdefault('completed_inspections', []).append(state['inspection_key'])
                         state['stage'] = 'propose'
                     elif stage == "propose":
+                        if self.policy.investigation_only:
+                            raise EpisodeIntegrityError('Read-only investigation cannot submit corrections')
                         correction = Correction.model_validate(raw)
                         valid_findings = {canonical_digest(f) for f in state["findings"]}
                         if (not set(correction.changes) <= set(self.policy.allowed_method_fields)

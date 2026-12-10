@@ -2,7 +2,10 @@
 
 Status: worker `3752ae1` pushed to main and deployed on VM1 December 10, 2026;
 VM2 checkout synchronized. Bulletproof `82f9557` passed its full suite and is on
-GitHub main. Exact-digest source-bound commissioning approval remains pending.
+GitHub main. The separately approved continuation reached native readiness and
+both independent reviews automatically. Specification accepted; causality rejected
+a quantile-arithmetic definition. Resource handoff passed this case; overall
+scientific acceptance remains withheld.
 
 ## Boundary
 

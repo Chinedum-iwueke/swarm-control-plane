@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import os
 import time
+from pathlib import Path
 
 from swarm_worker.engineering_episode import canonical_digest as digest
 from swarm_worker.executors.code_validation import RootExecutionError
@@ -14,18 +15,18 @@ from swarm_worker.method_review import method_review_packet
 from swarm_worker.method_task import MethodTaskContract
 from swarm_worker.model_lane import model_capacity_permit, provider_key
 from swarm_worker.models import WorkflowExecutionResult
-from swarm_worker.native_diagnostic_client import NativeDiagnosticClient
+from swarm_worker.native_diagnostic_client import NativeDiagnosticClient, NativeDiagnosticProcessFailure
 from swarm_worker.native_design_shape import defects, SHAPE
 from swarm_worker.diagnostic_resources import DiagnosticCapacityError
 
 
-def resource_capacity_result(exc, proposal):
+def resource_capacity_result(exc, proposal, *, investigate=False):
     report = dict(schema_version='native-diagnostic-capacity-v1',
         proposal_digest=digest(proposal), reason=str(exc), owner='native-diagnostic-runtime',
         recovery_condition='Source-bound continuation with compatible resource capacity; preserve all evidence',
         scientific_approval=False, execution_authority=False)
     ref = digest(report)
-    return dict(disposition='await_authority_or_capacity', work_units=1,
+    return dict(disposition='repair' if investigate else 'await_authority_or_capacity', work_units=1,
         evidence={ref: report}, findings=[dict(requirement_ref='diagnostic_resources',
         evidence_digest=ref, message=str(exc), verification=report['recovery_condition'])])
 
@@ -40,11 +41,12 @@ def preflight_diagnostic_resources(client, contract, proposal, catalog):
             payload, _ = diagnostic_payload(proposal, catalog, contract.dependencies, contract.base_ref, digest)
         except ValueError:
             # Shape defects may require authoring; the final native call rechecks capacity.
-            return
+            return False
     else:
         payload = proposal['method']
     client.check_resources(tool=contract.diagnostic, subject_digest=digest(proposal),
         payload=payload, catalog=referenced_catalog(payload, catalog))
+    return True
 
 
 def diagnostic_evidence_delta(result, retained):
@@ -249,15 +251,42 @@ class AlphaMethodDesignExecutor:
             try:
                 result = await diagnostic_result(proposal, operation, work, remaining)
             except DiagnosticCapacityError as exc:
-                result = resource_capacity_result(exc, proposal)
+                result = resource_capacity_result(exc, proposal,
+                    investigate=contract.infrastructure_diagnosis is not None)
+            except NativeDiagnosticProcessFailure as exc:
+                if contract.infrastructure_diagnosis is None:
+                    raise
+                report = {**exc.receipt, 'binding': binding, 'operation_id': operation}
+                ref = digest(report)
+                result = dict(disposition='repair', work_units=1, evidence={ref: report},
+                    findings=[dict(requirement_ref='native_diagnostic_process', evidence_digest=ref,
+                        message='Native diagnostic process failed; this does not establish scientific infeasibility',
+                        verification='Inspect approved source and retained failure; propose shared-code repair or evidence-bound escalation')])
             retained = episode.store.load().get('evidence', {})
             return diagnostic_evidence_delta(result, retained)
 
         async def propose(context, operation, remaining):
             await check_lease('method_correction')
             from swarm_worker.investigation_capabilities import SOURCES
-            context = {**context,
-                'native_diagnostic_resources': client.resource_contract(),
+            try:
+                resources = client.resource_contract()
+            except DiagnosticCapacityError as exc:
+                if contract.infrastructure_diagnosis is None:
+                    raise
+                resources = {'status': 'unavailable', 'reason': str(exc)}
+            infrastructure_context = {} if contract.infrastructure_diagnosis is None else {
+                'infrastructure_diagnosis': contract.infrastructure_diagnosis.model_dump(mode='json'),
+                'infrastructure_guidance': 'For shared-code or tool-boundary failures, inspect authorized '
+                    'source and reproduce static boundary checks before proposing a repair. '
+                    'Use retained failure receipts, not literature, for local infrastructure facts. '
+                    'A repair proposal must describe a regression test and independent verification. '
+                    'It is not an applied patch or scientific acceptance. Escalate infrastructure_repair '
+                    'after recording it. Never weaken scientific requirements to bypass a tool failure. '
+                    'Only registered diagnostics and fixtures can execute; there is no arbitrary shell, '
+                    'test runner, live-log access, service control or deployment authority.'}
+            context = {**context, **infrastructure_context,
+                'native_diagnostic_resources': resources,
+                'investigation_only': contract.policy.investigation_only,
                 'resource_guidance': 'Preserve all scientific definitions and evidence dependencies. '
                     'The controller checks the complete transitive diagnostic envelope before execution. '
                     'If capacity is exceeded, report it for source-bound recovery; never omit evidence to fit.',
@@ -301,6 +330,57 @@ class AlphaMethodDesignExecutor:
         async def investigate(request, proposal, operation, work, remaining):
             await check_lease('method_investigation')
             tool, arguments = request['tool'], request['arguments']
+            from swarm_worker.infrastructure_diagnosis import TOOLS, InfrastructureRepairProposal
+            if tool in TOOLS:
+                scope = contract.infrastructure_diagnosis
+                if scope is None:
+                    raise ValueError('Infrastructure diagnosis lacks approved scope')
+                if tool == 'inspect_infrastructure_source' and set(arguments) == {'component', 'path'}:
+                    component, path = arguments['component'], arguments['path']
+                    if path not in scope.source_files.get(component, []):
+                        raise ValueError('Infrastructure source is outside approved scope')
+                    source = contract.base_ref if component == 'bulletproof' else scope.control_plane_commit
+                    repository = (workspace.repository if component == 'bulletproof'
+                                  else Path(__file__).resolve().parents[4])
+                    from swarm_worker.recovery_tools import read_pinned_source
+                    document = await read_pinned_source(repository, source, path,
+                        timeout=min(remaining, 30), component=component)
+                    document = {**document, 'component': component, 'binding': binding,
+                        'operation_id': operation, 'scientific_approval': False}
+                elif tool == 'inspect_diagnostic_boundary' and not arguments:
+                    evidence = episode.diagnostic_catalog(contract.evidence_catalog)
+                    document = {'schema_version': 'infrastructure-boundary-inspection-v1',
+                        'binding': binding, 'operation_id': operation,
+                        'proposal_digest': digest(proposal), 'catalog_digest': digest(evidence),
+                        'catalog_documents': len(evidence),
+                        'scientific_approval': False, 'execution_authority': False}
+                    try:
+                        document['resource_contract'] = client.resource_contract()
+                        checked = preflight_diagnostic_resources(client, contract, proposal, evidence)
+                        document['status'] = ('capacity_preflight_completed_not_scientific_acceptance'
+                            if checked else 'dependency_closure_unavailable_due_to_payload_shape')
+                    except DiagnosticCapacityError as exc:
+                        document.update(status='capacity_blocked', reason=str(exc))
+                elif tool == 'propose_infrastructure_repair':
+                    proposal_record = InfrastructureRepairProposal.model_validate(arguments)
+                    retained_state = episode.store.load()
+                    evidence = retained_state.get('evidence', {})
+                    observed = {ref for observation in retained_state.get('observations', [])
+                        if observation.get('request', {}).get('tool') not in {
+                            'read_evidence', 'propose_infrastructure_repair'}
+                        for ref in observation.get('evidence_refs', [])}
+                    if not observed.intersection(proposal_record.evidence_refs):
+                        raise ValueError('Infrastructure repair needs a recorded investigative observation')
+                    document = {'schema_version': 'infrastructure-repair-proposal-v1',
+                        'binding': binding, 'operation_id': operation,
+                        'source_scope': scope.model_dump(mode='json'),
+                        'proposal': proposal_record.check(scope, evidence),
+                        'status': 'proposed_unverified', 'applied': False,
+                        'required_next_step': 'Independent repair verification and separate source-release authority',
+                        'scientific_approval': False, 'execution_authority': False}
+                else:
+                    raise ValueError('Infrastructure arguments exceed approved tool contract')
+                return {'evidence': {digest(document): document}, 'work_units': 1}
             if tool == 'inspect_numerical_runtime' and not arguments:
                 from swarm_worker.numerical_runtime import inspect_runtime
                 document = await inspect_runtime(self.python, {**binding, 'operation_id': operation}, timeout=remaining)
@@ -344,6 +424,7 @@ class AlphaMethodDesignExecutor:
                 document = {'schema_version': 'recovery-contract-inspection-v1',
                     'binding': binding, 'requirements': contract.requirements,
                     'policy': contract_document['policy'], 'dependencies': contract.dependencies,
+                    'infrastructure_diagnosis': contract_document.get('infrastructure_diagnosis'),
                     'investigation_obligations': contract_document.get('investigation_obligations', []),
                     'scientific_identity': proposal['scientific_identity'],
                     'support_minima': proposal['support_minima'], 'execution_authority': False}
