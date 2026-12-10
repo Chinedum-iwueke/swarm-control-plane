@@ -205,3 +205,20 @@ Source, campaign, review and receipt mismatches still fail closed. A separately
 authorized successor must restore coverage provenance, replay native planning and
 obtain fresh review before engineering. No backtest has been authorized by this
 method acceptance. Regression verification: 237 focused tests passed.
+
+Release `b432399` is on main and deployed to the API and all three API-backed
+directors. Live reconciliation now records `restore_requirements_clock_lineage`
+with no reconciliation errors; repeated ticks retain one blocker event. The API
+is healthy and the four containers share image
+`sha256:f739896ce4fa33ab09bedc847eb27089a158b5a48a29a8e64f7f38d50eacbbe6`.
+
+Next mandate `ffa0c1a7-480c-468c-9e5b-0253950a0587`, digest
+`743cf8e8623ef3ed3b7739c0578aa016b9d84e2c684ef9fb4372ddc41915ad5d`, is
+awaiting founder approval, not active. It proposes one predictor-only coverage
+replay and planning refresh, zero new method-author corrections, fresh reviews,
+and separately approved synthetic engineering (eight calls, two repairs,
+twelve files, 3,200 patch lines). Expiry is December 10 at 15:18:43 UTC.
+Campaign activation remains separate. No market-data backtests, calibration,
+source release, orders or promotion are included. Preparation is reproducible via
+`scripts/prepare_accepted_method_engineering_mandate.py`; default mode validates
+only and `--register` does not approve authority.
