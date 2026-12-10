@@ -144,3 +144,12 @@ correction episodes still reserve a subsequent native check. Regression tests
 cover staged read-only escalation and forbidden edits. No scientific requirement
 or retained proposal was changed. A successor must retain the original deadline
 and charges, using only the remaining allowance.
+
+Repair `114af5f` is on main and deployed to the VM1 method worker. Eighty focused
+tests passed; a read-only replay of the actual terminal task produced its complete
+13-page reading plan without inference or state changes. R2 adds retained charge
+lineage, producing 14 initial reading pages. Proposed campaign
+`e1e4385d-bc3f-4d50-835e-40dfd738877c`, digest
+`ee836582bcd0efdd90137b0dfb27a400bc03b7ee2112df95dc4ae1d47dd4f761`, awaits exact
+activation approval. It retains the original 08:23:59 UTC deadline, 32 unspent
+model calls, seven tools, 1,750,000 reserved work units and zero corrections.
