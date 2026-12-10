@@ -1,7 +1,7 @@
 # Bounded Infrastructure Diagnosis
 
-Deployed on 2026-12-10 at source `a1cf95c`. Opt-in; live commissioning is pending
-exact campaign activation. Existing campaign approvals do not grant these tools.
+Deployed on 2026-12-10 at source `a1cf95c`. Opt-in; the first live commissioning
+attempt deferred before inference. Existing campaign approvals do not grant these tools.
 
 ## Purpose
 
@@ -125,3 +125,22 @@ subprocess's minimal environment is not a general-purpose security sandbox.
   explicit registration flags create proposals but never approve or activate them.
 
 No live diagnosis result or standard-default eligibility is claimed yet.
+
+### First Live Attempt
+
+Campaign `2b37afac-e579-4155-8d30-67dae36f48e4`, exact activation digest
+`687232180f93c2ce3202c89ad2e91444636aa5a6ac11d80bf15fc89285fa6b8f`, was
+explicitly approved and activated. Task `b0ac2a13-0d44-4892-a553-0f3759211433`
+published verified result
+`16633c482c0f0ef59f015afaf8dd1781218f098380661b6d51ef8cd0f7af6918`:
+`deferred / evidence_processing_budget_exhausted`, zero model calls, one static
+diagnostic, zero corrections and 250,000 reserved work units. Campaign closure
+was automatic; no diagnosis or independent assessment was produced.
+
+The controller's staged-reading guard still required correction capacity, despite
+the new read-only mode. The repair permits complete staged reading plus a terminal
+reasoning call without a correction reservation in read-only mode only. Ordinary
+correction episodes still reserve a subsequent native check. Regression tests
+cover staged read-only escalation and forbidden edits. No scientific requirement
+or retained proposal was changed. A successor must retain the original deadline
+and charges, using only the remaining allowance.

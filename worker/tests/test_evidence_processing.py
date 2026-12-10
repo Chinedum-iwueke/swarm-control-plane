@@ -112,6 +112,28 @@ async def test_reading_requires_reserved_native_check_capacity(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_read_only_staged_investigation_needs_no_correction_reservation(tmp_path):
+    p = policy().model_copy(update={'investigation_only': True, 'max_repairs': 0,
+        'max_tool_calls': 1, 'investigation_tools': ['inspect_contract']})
+    async def author(context, *_):
+        if '_evidence_stage' in context:
+            return receipt(context)
+        assert context['remaining_budget']['corrections'] == 0
+        assert not context['action_capacity']['correct_then_diagnose']
+        return dict(action='escalate', disposition='infrastructure_repair', owner='platform-maintainer',
+            recovery_condition='Independent assessment of retained evidence',
+            evidence_refs=context['evidence_refs'][:1], rationale='Read-only diagnosis does not edit science')
+    engine = episode(tmp_path, binding=BIND, initial_evidence=catalog(1000), policy=p,
+        propose=author, investigation_catalog={'inspect_contract': {}}, investigate=lambda *_: None)
+    state = await engine.run()
+    assert state['reason'] == 'infrastructure_repair'
+    assert state['repairs'] == 0 and state['tool_calls'] == 1
+    assert state['model_calls'] == len(state['evidence_processing']['receipts']) + 1
+    assert state['proposal'] == engine.initial
+    assert await engine.run() == state
+
+
+@pytest.mark.asyncio
 async def test_unread_batch_cannot_return_a_correction(tmp_path):
     state = await episode(tmp_path, binding=BIND, initial_evidence=catalog(), policy=policy(), propose=propose).run()
     assert state['status'] == 'blocked' and state['repairs'] == 0

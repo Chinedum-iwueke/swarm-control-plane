@@ -272,8 +272,10 @@ class MethodEpisode:
             except ValueError as exc:
                 raise EpisodeIntegrityError(str(exc)) from exc
             if pages:
+                can_finish = (models >= len(pages) + 1 if self.policy.investigation_only
+                              else capacity['correct_then_diagnose'])
                 if (self.policy.max_model_calls - state['model_calls'] < len(pages) + 1
-                        or not capacity['correct_then_diagnose']):
+                        or not can_finish):
                     raise MethodCapacityUnavailable('evidence_processing_budget_exhausted')
                 context['_evidence_stage'] = {'binding_digest': canonical_digest(self.binding),
                     'units': pages[0], 'remaining_pages': len(pages),
