@@ -3,7 +3,8 @@
 ## Scope and Status
 
 Released in Swarm `a68f68a` on GitHub main; VM2 API health and affected VM1 worker
-restarts verified December 9, 2026. Not live commissioned. The opt-in method-author path
+restarts verified December 9, 2026. A bounded live reading run has since published
+a deferral, not an accepted correction or end-to-end certification. The opt-in method-author path
 processes retained evidence in bounded calls before proposing a correction.
 It does not change scientific requirements, authorize execution, or stage every
 downstream reviewer. Independent review still consumes the original evidence.
@@ -98,9 +99,21 @@ historical charges (two model calls, two tools, zero repairs, 500,000 reserved
 work units). The 1,139,412-byte serialized contract produced nine initial batches
 at the maximum page budget. No model was invoked and no campaign was activated.
 
-Commissioning proposal `ALPHA004-AEP-STAGED-EVIDENCE-20261209` is pending exact
-approval, not active. Digest:
+Historical commissioning proposal `ALPHA004-AEP-STAGED-EVIDENCE-20261209` had digest:
 `d6794d65f173e205b09b23694b5cd1008345a0144845b9db4143eba78266af41`.
-It proposes 16 model calls inclusive of reading, six tools, two corrections and
+It proposed 16 model calls inclusive of reading, six tools, two corrections and
 1,500,000 work units, then fresh separate reviews. Campaign activation remains
 separate; no engineering or backtest is authorized by this proposal.
+
+## Observed Closeout - December 10
+
+R2 campaign `3d57cf38-6477-4116-a219-b26bbf645315`, task
+`ca117467-ac1f-4da9-8fe6-094b2460c7b1`, published 11 reading receipts after 14 model
+calls and three tools, with zero repairs and `await_authority_or_capacity`.
+The numerical investigation did not establish the required replay evidence.
+Operator reconciliation subsequently closed the expired campaign as
+`completed_no_candidate` with `duration_budget_exhausted`; the detailed method
+deferral remains immutable. No fresh independent acceptance, engineering or
+backtest was produced. Further commissioning requires fresh exact authority.
+The [capability preflight and planning increment](investigation-capability-preflight.md)
+addresses tool availability and auditable evidence selection, not scientific acceptance.

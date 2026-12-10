@@ -1,6 +1,6 @@
 # Investigation Capability Preflight
 
-Status: locally implemented and tested; not deployed or commissioned. No expired
+Status: released as `5b7d54a` and deployed December 10, 2026; not live commissioned. No expired
 campaign has been resumed and no historical specification has been changed.
 
 ## Contract and Ownership
@@ -75,7 +75,7 @@ live mixed-source and unfamiliar-obligation commissioning is still outstanding.
 
 ## Verification and Limits
 
-- 88 focused worker tests and 191 backend method-task tests passed.
+- Release verification: 178 focused worker tests and 191 backend method-task tests passed.
 - Tests demonstrate missing-capability deferral before model/native calls,
   source/tool mismatch rejection, later-stage separation, API/worker parity,
   legacy serialization compatibility, bounded probe output and timeout cleanup.
@@ -93,3 +93,20 @@ mappings before this can be claimed as a universal upstream safeguard.
 Implementation: `worker/src/swarm_worker/investigation_capabilities.py`, mirrored
 in backend contracts; `executors/alpha_method_design.py`; `numerical_runtime.py`
 and `numerical_runtime_probe.py`. No new orchestration framework is introduced.
+
+## Deployment receipt - December 10, 2026 UTC
+
+Source `5b7d54a` was pushed to GitHub main and fast-forwarded on VM2. API image
+`sha256:0883594f874a23ccf784d69123d1174756a60c94ba9fdf33cfd246c058a53bf0`
+is healthy; the previously active discovery director and derived-state orchestrator
+were restarted and verified on the identical image. The VM1 method designer was
+restarted and reports `no_work`. Active-task API checks returned no leases before
+and after the API rollout. No schema migration or authority change was needed.
+
+The derived-state service exceeded its graceful-stop timeout before successful
+recreation; its new process reported reconciliation `no_change`. This is a rollout
+caveat, not a silently clean restart. The already failed campaign-director and
+deployment-architect units were not started or repaired by this release. Other
+historical one-off containers are not covered by the parity claim. Existing pause
+and authority settings remain unchanged. No paid inference, backtest or trading
+operation was commissioned.
