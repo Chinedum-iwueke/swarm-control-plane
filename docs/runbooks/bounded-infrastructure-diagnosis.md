@@ -153,3 +153,55 @@ lineage, producing 14 initial reading pages. Proposed campaign
 `ee836582bcd0efdd90137b0dfb27a400bc03b7ee2112df95dc4ae1d47dd4f761`, awaits exact
 activation approval. It retains the original 08:23:59 UTC deadline, 32 unspent
 model calls, seven tools, 1,750,000 reserved work units and zero corrections.
+
+### Replacement With Candidate-Repair Authority
+
+The founder subsequently requested replacing diagnosis-only commissioning with
+bounded repair. Read-only R2 was cancelled without activation; its evidence and
+proposal remain available. It must not be activated using the earlier request.
+
+Prospective mandate `e36f00a5-09ca-48ed-ad04-7fff613738d9`, digest
+`a650c0b798cd612eb857d6ad96f915c937c23616069a90cc0253a7b93f2710fa`, was approved
+by the founder. It permits two new targeted method-correction slots within the existing
+allowed fields, native checks, fresh independent specification/causality reviews
+and bounded automatic review-driven recovery. It retains the unspent 32 model
+calls, seven tools, 1,750,000 work units and original 08:23:59 UTC method deadline.
+All 98 evidence records are preserved; API/worker contract validation, dependency
+closure and the actual staged-context preflight pass (15 initial reading pages).
+
+The new prospective authority explicitly replaces historical read-only directives;
+those records are retained, not rewritten. Frozen science, data, windows and prior
+charges remain unchanged. Shared infrastructure changes remain proposals only:
+arbitrary sandbox patch execution, engineering, calibration, backtests and
+production release are not authorized. Success requires accepted candidate repair
+and automatic handoff to the next authorization gate, not merely a diagnosis.
+
+`scripts/prepare_bounded_repair_commission.py` validates by default. Its explicit
+registration flags never approve or activate authority; its cancellation flag
+targets only the exact unactivated read-only R2.
+
+The founder also approved replacement campaign
+`cf6691f5-813d-4357-8a94-6663f7e7ba6a`, exact digest
+`13d96f9df691b3d9c5892623c58e2383dc28b71ef00224a7d323be6a355295c6`.
+This approval permits candidate-level repairs, not automatic infrastructure patch
+application. Standard-default eligibility remains unproven.
+
+### Accepted Repair and Coverage Handoff Boundary
+
+Task `3636e4de-2de9-45ad-8bfd-3a527388c85d` completed a correction without
+chat-supplied scientific edits: 15 staged-reading calls, one correction call,
+two native diagnostics and one repair. Both independent reviewers accepted
+the packet on route `d0ddd962-c537-440e-959b-3ae7362f9fb5`. No infrastructure
+investigation tools were used, so their live diagnostic effectiveness is not
+established by this result.
+
+The subsequent deterministic publisher rejected the legacy packet's missing
+`requirements_clock` dependency. Existing coverage intervals are not a substitute
+for the explicit admitted-clock custody needed to bind a successor's requirements.
+The controller now records an idempotent `requirements_handoff_blocked` event and
+sets `restore_requirements_clock_lineage`, preserving accepted method reviews and
+the current native receipt without publishing an engineering-ready handoff.
+Source, campaign, review and receipt mismatches still fail closed. A separately
+authorized successor must restore coverage provenance, replay native planning and
+obtain fresh review before engineering. No backtest has been authorized by this
+method acceptance. Regression verification: 237 focused tests passed.

@@ -65,6 +65,30 @@ def test_handoff_publishes_once_without_rewriting_or_authorizing(monkeypatch):
         service.publish_requirements_handoff(db, campaign, task)
 
 
+def test_legacy_clock_gap_preserves_acceptance_without_authorizing(monkeypatch):
+    db, campaign, task, result, _, published, _ = setup(monkeypatch)
+    inputs, _ = service.diagnostic_payload()
+    monkeypatch.setattr(service, 'diagnostic_payload', lambda *_: (inputs, None))
+    before = deepcopy((task.input_contract, result))
+    with pytest.raises(service.RequirementsClockPending):
+        service.publish_requirements_handoff(db, campaign, task)
+    assert len(published) == 1
+    payload = published[0].payload
+    assert payload['reason'] == 'missing_requirements_clock_lineage'
+    assert payload['method_review_accepted']
+    assert not payload['engineering_authority'] and not payload['execution_authority']
+    assert payload['native_receipt_digest']
+    assert len(payload['review_digests']) == 2
+    db.scalar.return_value = published[0]
+    with pytest.raises(service.RequirementsClockPending):
+        service.publish_requirements_handoff(db, campaign, task)
+    assert len(published) == 1
+    assert (task.input_contract, result) == before
+    payload['packet_digest'] = '0'*64
+    with pytest.raises(ValueError, match='blocker changed'):
+        service.publish_requirements_handoff(db, campaign, task)
+
+
 @pytest.mark.parametrize('defect', ['source', 'campaign', 'failed', 'deferred', 'reject', 'missing_review', 'clock', 'native'])
 def test_handoff_fails_closed_without_new_publication(monkeypatch, defect):
     db, campaign, task, result, reviews, published, _ = setup(monkeypatch)

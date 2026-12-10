@@ -583,8 +583,14 @@ def advance_method_task(db, campaign, source, parent, request):
             campaign.next_action = 'await_bounded_method_correction'
             return correction
         if task.input_contract.get('diagnostic') == 'requirements_feasibility_v1':
-            from app.services.alpha_method_handoff import publish_requirements_handoff
-            publish_requirements_handoff(db, campaign, task)
+            from app.services.alpha_method_handoff import (
+                RequirementsClockPending, publish_requirements_handoff,
+            )
+            try:
+                publish_requirements_handoff(db, campaign, task)
+            except RequirementsClockPending:
+                campaign.next_action = 'restore_requirements_clock_lineage'
+                return None
             if engineering_request is None and preparation_request is None:
                 campaign.next_action = 'authorize_accepted_requirements_successor'
                 return None

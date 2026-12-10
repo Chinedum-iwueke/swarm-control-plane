@@ -938,7 +938,7 @@ def test_accepted_method_prepares_execution_only_with_explicit_request(monkeypat
         data_gate.assert_not_called()
 
 
-@pytest.mark.parametrize('verdict', ['approve', 'reject'])
+@pytest.mark.parametrize('verdict', ['approve', 'reject', 'missing_clock'])
 def test_requirements_controller_publishes_only_after_accepted_reviews(monkeypatch, verdict):
     from app.services import alpha_campaign, evaluator_routing, alpha_method_recovery, alpha_method_handoff
     from app.services.alpha_requirements_handoff import RequirementsPending
@@ -953,11 +953,13 @@ def test_requirements_controller_publishes_only_after_accepted_reviews(monkeypat
     monkeypatch.setattr(alpha_method_recovery, 'recorded_successor', lambda *_: None)
     monkeypatch.setattr(evaluator_routing, 'task_producer_identity', lambda *_: {'agent_id': 'producer'})
     monkeypatch.setattr(service, 'route_method_review', lambda *_: (SimpleNamespace(id=uuid4(), status='completed'),
-        [SimpleNamespace(verdict=verdict), SimpleNamespace(verdict='approve')]))
+        [SimpleNamespace(verdict='reject' if verdict == 'reject' else 'approve'), SimpleNamespace(verdict='approve')]))
     monkeypatch.setattr(alpha_campaign, '_append_event', lambda *_: None)
     monkeypatch.setattr(alpha_method_recovery, 'require_recovery_capacity',
                         MagicMock(side_effect=RecoveryDeferred('bounded fixture')))
     publish = MagicMock()
+    if verdict == 'missing_clock':
+        publish.side_effect = alpha_method_handoff.RequirementsClockPending('missing_requirements_clock_lineage')
     monkeypatch.setattr(alpha_method_handoff, 'publish_requirements_handoff', publish)
     db.scalar.side_effect = None
     db.scalar.return_value = None
@@ -968,7 +970,8 @@ def test_requirements_controller_publishes_only_after_accepted_reviews(monkeypat
     else:
         assert service.advance_method_task(db, campaign, source, parent, request) is None
         publish.assert_called_once_with(db, campaign, task)
-        assert campaign.next_action == 'authorize_accepted_requirements_successor'
+        assert campaign.next_action == ('restore_requirements_clock_lineage'
+            if verdict == 'missing_clock' else 'authorize_accepted_requirements_successor')
 
 
 def test_review_route_reuses_exact_publication_and_materializes_separate_tasks(monkeypatch):

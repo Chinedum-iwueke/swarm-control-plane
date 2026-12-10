@@ -6,6 +6,10 @@ from app.models.alpha_campaign import AlphaCampaignEvent
 from app.services.graph import digest_document as digest
 
 
+class RequirementsClockPending(Exception):
+    """Accepted method lacks the custody required for downstream planning."""
+
+
 def publish_requirements_handoff(db, campaign, task):
     from app.services.alpha_campaign import _append_event
     from app.services.alpha_method_tasks import verified_method_result, route_method_review
@@ -30,14 +34,39 @@ def publish_requirements_handoff(db, campaign, task):
         raise ValueError('Requirements handoff requires both independent approvals')
     inputs, lineage = diagnostic_payload(packet['proposal'], contract['evidence_catalog'],
         contract['dependencies'], contract['base_ref'], digest)
-    if lineage is None:
-        raise ValueError('Requirements handoff requires explicit coverage-clock lineage')
     receipts = [value for value in packet['evidence'].values()
                 if value.get('schema_version') == 'native-diagnostic-receipt-v1'
                 and value.get('subject_digest') == digest(packet['proposal'])
                 and value.get('result', {}).get('input_digest') == digest(inputs)]
     if len(receipts) != 1:
         raise ValueError('Requirements handoff lacks unique current native receipt')
+    if lineage is None:
+        payload = {
+            'schema_version': 'requirements-handoff-blocker-v1',
+            'method_task_id': str(task.id), 'campaign_digest': campaign.campaign_digest,
+            'source_commit': contract['base_ref'],
+            'result_digest': result['result_digest'], 'packet_digest': digest(packet),
+            'native_receipt_digest': digest(receipts[0]),
+            'review_route_id': str(route.id), 'review_subject_digest': route.subject_digest,
+            'review_digests': sorted(digest(r.model_dump(mode='json')) for r in reviews),
+            'reason': 'missing_requirements_clock_lineage',
+            'responsible_component': 'requirements_handoff',
+            'reconsideration_condition': (
+                'Bind admitted research clock and coverage provenance in an authorized '
+                'successor, then revalidate native planning and independent review.'),
+            'method_review_accepted': True, 'scientific_certification': False,
+            'engineering_authority': False, 'execution_authority': False,
+        }
+        existing = db.scalar(select(AlphaCampaignEvent).where(
+            AlphaCampaignEvent.campaign_id == campaign.id,
+            AlphaCampaignEvent.event_type == 'requirements_handoff_blocked',
+            AlphaCampaignEvent.payload['method_task_id'].astext == str(task.id)))
+        if existing is None:
+            _append_event(db, campaign, 'requirements_handoff_blocked',
+                          'alpha-method-director', payload)
+        elif existing.payload != payload:
+            raise ValueError('Requirements handoff blocker changed')
+        raise RequirementsClockPending('missing_requirements_clock_lineage')
     payload = {
         'schema_version': 'accepted-requirements-handoff-v1',
         'method_task_id': str(task.id), 'plan_digest': task.plan_digest,
