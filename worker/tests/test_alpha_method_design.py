@@ -468,10 +468,16 @@ async def test_investigation_adapter_carries_observation_through_native_review_h
                          {'cases': [{'preimage_utf8':'abc', 'seed_bytes':8, 'byte_order':'big',
                                      'generator':'PCG64DXSM', 'integer_high':17, 'draw_count':8}]}
                          if tool == 'compute_reproducibility_fixtures' else {})
-            envelope['inspection'] = dict(tool=tool, arguments_json=json.dumps(arguments), rationale='Inspect the recorded constraint before repair')
+            envelope['inspection'] = dict(tool=tool, arguments_json=json.dumps(arguments), rationale='Inspect the recorded constraint before repair',
+                plan=dict(claim='Resolve the retained constraint', required_observation='Bound evidence',
+                    evidence_source='retained evidence or native observation', source_component=tool,
+                    tool_justification='Obtain a bounded observation from this adapter',
+                    interpretation='Compare observation with the requirement before correction',
+                    remaining_uncertainty='Independent review remains required'))
         else:
             observation = context['observations'][-1]
             assert observation['request']['tool'] == tool
+            assert observation['request']['plan']['source_component'] == tool
             assert all(ref in context['current_evidence'] for ref in observation['evidence_refs'])
             if tool == 'inspect_native_source':
                 assert context['current_evidence'][observation['evidence_refs'][0]]['status'] == 'unavailable'

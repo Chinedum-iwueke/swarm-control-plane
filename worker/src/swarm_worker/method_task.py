@@ -36,6 +36,7 @@ class MethodTaskContract(BaseModel):
     dependencies: dict[str, str] = Field(min_length=1, max_length=32)
     findings_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
     policy: MethodEpisodePolicy
+    investigation_obligations: list[dict[str, str]] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
     retrieval_scope: EvidenceRetrievalScope | None = Field(default=None, exclude_if=lambda value: value is None)
     reasoning_effort: Literal['low', 'medium', 'high', 'xhigh'] | None = Field(
         default=None, exclude_if=lambda value: value is None)
@@ -46,6 +47,8 @@ class MethodTaskContract(BaseModel):
     def exact(self):
         from swarm_worker.recovery_investigation import catalog
         catalog(self.policy.investigation_tools)
+        from swarm_worker.investigation_capabilities import preflight
+        preflight(self.model_dump(mode='json'))
         if ('search_evidence' in self.policy.investigation_tools) != (self.retrieval_scope is not None):
             raise ValueError('Evidence search requires an explicit, exclusive retrieval scope')
         if self.valid_until.tzinfo is None:

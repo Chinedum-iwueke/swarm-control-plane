@@ -13,6 +13,11 @@ async def test_reasoning_selects_evidence_then_repairs_without_error_specific_co
     calls = []
     evidence = {'definition': field, 'required': required, 'source_commit': 'a'*40}
     ref = canonical_digest(evidence)
+    plan = dict(claim=f'{field} matches its retained definition',
+        required_observation='The exact versioned definition', evidence_source='retained_evidence',
+        source_component='episode evidence store', tool_justification='Reads the bound definition',
+        interpretation='Compare the definition to the proposed value; a mismatch needs correction',
+        remaining_uncertainty='Independent checks still need to verify the corrected method')
     async def diagnose(proposal, *_):
         report = {'valid': proposal['method'][field] == required}
         key = canonical_digest(report)
@@ -26,7 +31,8 @@ async def test_reasoning_selects_evidence_then_repairs_without_error_specific_co
         if not context.get('observations'):
             assert context['action_capacity']['inspect_then_correct_then_diagnose'] is True
             assert context['action_capacity']['reservable_tool_calls'] == 2
-            return dict(action='inspect', tool='inspect_definition', arguments={'digest': ref}, rationale='Resolve exact definition before changing implementation.')
+            return dict(action='inspect', tool='inspect_definition', arguments={'digest': ref}, rationale='Resolve exact definition before changing implementation.', plan=plan)
+        assert context['observations'][-1]['request']['plan'] == plan
         assert context['action_capacity']['inspect_then_correct_then_diagnose'] is False
         assert context['action_capacity']['reservable_tool_calls'] == 1
         observed = engine.read_evidence(context['observations'][-1]['evidence_refs'][0])
@@ -48,11 +54,32 @@ async def test_reasoning_selects_evidence_then_repairs_without_error_specific_co
     assert state['model_calls'] == 2 and state['tool_calls'] == 3 and state['repairs'] == 1
     assert state['reserved_work'] == 750000
     assert state['proposal']['method'][field] == required
+    assert state['observations'][0]['request']['plan'] == plan
     assert state['proposal']['scientific_identity'] == engine.initial['scientific_identity']
     assert state['proposal']['support_minima'] == engine.initial['support_minima']
     assert state['execution_authority'] is state['scientific_approval'] is False
     assert await engine.run() == state
     assert len(calls) == 2
+
+
+def test_new_inspection_schema_requires_plan_and_rejects_empty_claim():
+    from swarm_worker.executors.method_episode import investigation_schema
+    from swarm_worker.method_episode import InvestigationRequest
+    schema = investigation_schema({'type': 'object'}, {'read_log': {}}, [])
+    action = dict(action='inspect', correction=None, escalation=None,
+        inspection=dict(tool='read_log', arguments_json='{}', rationale='Read evidence'))
+    inspection_schema = schema['properties']['inspection']['anyOf'][0]
+    assert 'plan' in inspection_schema['required']
+    assert inspection_schema['properties']['plan']['additionalProperties'] is False
+    plan = dict(claim='Identify failure', required_observation='Failure receipt',
+        evidence_source='retained_evidence', source_component='task log',
+        tool_justification='Reads the task log', interpretation='Locate the failed check',
+        remaining_uncertainty='A log alone does not prove the repair')
+    action['inspection']['plan'] = plan
+    assert InvestigationRequest.model_validate(unwrap_investigation_action(action)).plan.claim == 'Identify failure'
+    action['inspection']['plan']['claim'] = '   '
+    with pytest.raises(ValueError):
+        InvestigationRequest.model_validate(unwrap_investigation_action(action))
 
 
 @pytest.mark.asyncio

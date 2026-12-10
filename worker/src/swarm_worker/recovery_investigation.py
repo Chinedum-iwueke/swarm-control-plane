@@ -3,6 +3,9 @@ from copy import deepcopy
 import re
 
 TOOLS = {
+    'inspect_numerical_runtime': {
+        'description': 'Inspect the configured native Python numerical runtime and hash its loaded NumPy binaries. No user-selected commands or paths, market data, QR computation, or scientific acceptance. Runtime identity is not proof of numerical replay.',
+        'arguments': {}},
     'compute_reproducibility_fixtures': {
         'description': 'Compute bounded synthetic SHA-256 seed and NumPy integer-stream fixtures at the pinned native source. No arbitrary code, market data, calibration or scientific acceptance. Choose explicit preimages and parameters; the tool does not choose scientific conventions.',
         'arguments': {'cases': '1 to 16 objects: preimage_utf8 (1..4096 UTF-8 bytes), seed_bytes (1..32), byte_order (big/little), generator (PCG64/PCG64DXSM), integer_high (1..2147483648, exclusive), draw_count (1..256). No other fields.'}},

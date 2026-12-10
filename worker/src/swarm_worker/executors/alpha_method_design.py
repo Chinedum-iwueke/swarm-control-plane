@@ -98,6 +98,16 @@ class AlphaMethodDesignExecutor:
 
         async def diagnostic_result(proposal, operation, work, remaining):
             await check_lease('native_diagnosis')
+            from swarm_worker.investigation_capabilities import preflight
+            capability_report = preflight(contract_document)
+            if capability_report['gaps']:
+                capability_report['binding'] = binding
+                ref = digest(capability_report)
+                return dict(disposition='await_authority_or_capacity', work_units=1,
+                    evidence={ref: capability_report}, findings=[dict(
+                        requirement_ref=item['requirement'], evidence_digest=ref,
+                        message='Missing permitted capability: '+item['tool']+'; owner: '+item['owner'],
+                        verification=item['recovery_condition']) for item in capability_report['gaps']])
             evidence_catalog = episode.diagnostic_catalog(contract.evidence_catalog)
             retained = contract.evidence_catalog.get(contract.findings_digest, {})
             from swarm_worker.method_initial_investigation import initial_findings
@@ -212,6 +222,25 @@ class AlphaMethodDesignExecutor:
 
         async def propose(context, operation, remaining):
             await check_lease('method_correction')
+            from swarm_worker.investigation_capabilities import SOURCES
+            context = {**context,
+                'investigation_obligations': contract_document.get('investigation_obligations', []),
+                'evidence_source_routing': {key: sorted(value) for key, value in SOURCES.items()},
+                'investigation_planning': (
+                    'Before each inspection, provide a plan stating the precise claim, the observation '
+                    'needed to establish or falsify it, the evidence source and component holding it, '
+                    'why the selected permitted tool can obtain it, how possible results will be '
+                    'interpreted, and what uncertainty will remain. This is a concise auditable plan, '
+                    'not scientific acceptance. An obligation may need multiple sources: investigate '
+                    'them sequentially within budget. After each observation, compare it with the '
+                    'previous plan and update the next plan or correction; do not equate retrieval '
+                    'with proof. Source categories are guidance, not an exhaustive list of possible '
+                    'obligations. For an unfamiliar obligation explain the evidence needed; never '
+                    'invent a tool or use an unrelated tool as a substitute. Escalate a missing '
+                    'capability with owner and recovery condition. Distinguish method definitions '
+                    'from engineering tests and execution evidence. Do not repeat an unchanged '
+                    'inspection merely by rewording its plan.'),
+                'capability_guidance': 'Use the correct evidence source. Literature cannot identify an installed runtime. If a needed capability is absent, identify the missing tool, evidence, owner and recovery condition; do not invent a tool or infer unavailable evidence. Later-stage verification is not current acceptance.'}
             # The server validates active mandate and exact campaign activation
             # on the lease heartbeat. Expose that scope, not a stale draft flag.
             context = {**context, 'current_authority': {
@@ -235,6 +264,10 @@ class AlphaMethodDesignExecutor:
         async def investigate(request, proposal, operation, work, remaining):
             await check_lease('method_investigation')
             tool, arguments = request['tool'], request['arguments']
+            if tool == 'inspect_numerical_runtime' and not arguments:
+                from swarm_worker.numerical_runtime import inspect_runtime
+                document = await inspect_runtime(self.python, {**binding, 'operation_id': operation}, timeout=remaining)
+                return {'evidence': {digest(document): document}, 'work_units': 1}
             if tool == 'compute_reproducibility_fixtures' and set(arguments) == {'cases'}:
                 receipt = await client.run(tool='reproducibility_fixtures_v1',
                     subject_digest=digest(proposal),
@@ -274,6 +307,7 @@ class AlphaMethodDesignExecutor:
                 document = {'schema_version': 'recovery-contract-inspection-v1',
                     'binding': binding, 'requirements': contract.requirements,
                     'policy': contract_document['policy'], 'dependencies': contract.dependencies,
+                    'investigation_obligations': contract_document.get('investigation_obligations', []),
                     'scientific_identity': proposal['scientific_identity'],
                     'support_minima': proposal['support_minima'], 'execution_authority': False}
                 return {'evidence': {digest(document): document}, 'work_units': 1}

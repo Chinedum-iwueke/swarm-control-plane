@@ -205,7 +205,11 @@ async def test_investigation_model_adapter_preserves_observations_and_routes_act
     observed = {'definition': 'complete retained definition', 'synthetic': True}
     ref = canonical_digest(observed)
     payloads = {
-        'inspect': {'tool': 'read_evidence', 'arguments_json': json.dumps({'digest': ref}), 'rationale': 'Inspect exact evidence'},
+        'inspect': {'tool': 'read_evidence', 'arguments_json': json.dumps({'digest': ref}), 'rationale': 'Inspect exact evidence',
+                    'plan': dict(claim='Recover the exact definition', required_observation='Versioned definition',
+                        evidence_source='retained_evidence', source_component='evidence store',
+                        tool_justification='Reads the bound evidence', interpretation='Compare with proposal',
+                        remaining_uncertainty='Independent review still required')},
         'correct': {'changes': {'dependence_assumptions': 'Completed bars'}, 'addressed_findings': ['a'*64], 'rationale': 'Match evidence'},
         'escalate': {'disposition': 'infrastructure_repair', 'owner': 'platform',
                     'recovery_condition': 'Independent shared-code repair', 'evidence_refs': [ref], 'rationale': 'Frozen parser defect'},

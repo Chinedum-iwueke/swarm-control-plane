@@ -85,12 +85,26 @@ class Correction(BaseModel):
     definition_correction: dict | None = None
 
 
+class InvestigationPlan(BaseModel):
+    """Author's testable evidence-selection rationale, not a verification verdict."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    claim: str = Field(min_length=1, max_length=4000)
+    required_observation: str = Field(min_length=1, max_length=4000)
+    evidence_source: str = Field(min_length=1, max_length=1000)
+    source_component: str = Field(min_length=1, max_length=1000)
+    tool_justification: str = Field(min_length=1, max_length=4000)
+    interpretation: str = Field(min_length=1, max_length=4000)
+    remaining_uncertainty: str = Field(min_length=1, max_length=4000)
+
+
 class InvestigationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["inspect"]
     tool: str = Field(min_length=1, max_length=100)
     arguments: dict
     rationale: str = Field(min_length=1, max_length=4000)
+    # Old durable requests remain replayable; new model schemas require a plan.
+    plan: InvestigationPlan | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RecoveryEscalation(BaseModel):

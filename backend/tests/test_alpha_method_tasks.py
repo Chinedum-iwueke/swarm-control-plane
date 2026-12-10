@@ -11,6 +11,24 @@ from app.schemas.method_task import MethodTaskContract
 from app.services import alpha_method_tasks as service
 
 
+def test_investigation_obligation_api_worker_parity(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from swarm_worker.method_task import MethodTaskContract as Worker
+    request = deepcopy(ready_task().input_contract)
+    assert 'investigation_obligations' not in MethodTaskContract.model_validate(request).model_dump(mode='json')
+    requirement = next(iter(request['requirements']))
+    request['investigation_obligations'] = [dict(requirement=requirement,
+        source='runtime_identity', tool='inspect_numerical_runtime', stage='method',
+        owner='runtime custodian', recovery_condition='Supply an authorized bound runtime observation')]
+    request['policy']['investigation_tools'] = ['inspect_numerical_runtime']
+    request.pop('retrieval_scope', None)
+    assert MethodTaskContract.model_validate(request).model_dump(mode='json') == Worker.model_validate(request).model_dump(mode='json')
+    request['investigation_obligations'][0]['tool'] = 'search_evidence'
+    for cls in (MethodTaskContract, Worker):
+        with pytest.raises(ValueError, match='cannot establish'):
+            cls.model_validate(request)
+
+
 @pytest.mark.parametrize('mode', ['reconstructed', 'session'])
 def test_method_session_policy_matches_worker_and_preserves_legacy_digest(monkeypatch, mode):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))

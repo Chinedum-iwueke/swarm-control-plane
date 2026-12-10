@@ -429,6 +429,11 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         result = json.loads(output.read_text(), object_pairs_hook=unique)
         if tools:
             result = unwrap_investigation_action(result)
+            if result.get('action') == 'inspect':
+                from swarm_worker.method_episode import InvestigationRequest
+                if result.get('plan') is None:
+                    raise EpisodeIntegrityError('New investigation requires an evidence-selection plan')
+                result = InvestigationRequest.model_validate(result).model_dump()
             if result.get('action') in {'inspect', 'escalate'}:
                 if author_state is not None:
                     result['_author_session'] = author_state['author_session']
@@ -464,10 +469,12 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
 
 
 def investigation_schema(correction, tools, evidence_refs):
+    from swarm_worker.method_episode import InvestigationPlan
     text = {'type': 'string', 'minLength': 1, 'maxLength': 4000}
     inspect = {'type': 'object', 'additionalProperties': False,
-        'required': ['tool', 'arguments_json', 'rationale'], 'properties': {
-            'tool': {'type': 'string', 'enum': sorted(tools)}, 'arguments_json': text, 'rationale': text}}
+        'required': ['tool', 'arguments_json', 'rationale', 'plan'], 'properties': {
+            'tool': {'type': 'string', 'enum': sorted(tools)}, 'arguments_json': text, 'rationale': text,
+            'plan': InvestigationPlan.model_json_schema()}}
     escalate = {'type': 'object', 'additionalProperties': False,
         'required': ['disposition', 'owner', 'recovery_condition', 'evidence_refs', 'rationale'],
         'properties': {'disposition': {'type': 'string', 'enum': ['await_data', 'scientifically_infeasible',
