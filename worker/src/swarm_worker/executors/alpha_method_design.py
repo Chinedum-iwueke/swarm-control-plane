@@ -16,6 +16,35 @@ from swarm_worker.model_lane import model_capacity_permit, provider_key
 from swarm_worker.models import WorkflowExecutionResult
 from swarm_worker.native_diagnostic_client import NativeDiagnosticClient
 from swarm_worker.native_design_shape import defects, SHAPE
+from swarm_worker.diagnostic_resources import DiagnosticCapacityError
+
+
+def resource_capacity_result(exc, proposal):
+    report = dict(schema_version='native-diagnostic-capacity-v1',
+        proposal_digest=digest(proposal), reason=str(exc), owner='native-diagnostic-runtime',
+        recovery_condition='Source-bound continuation with compatible resource capacity; preserve all evidence',
+        scientific_approval=False, execution_authority=False)
+    ref = digest(report)
+    return dict(disposition='await_authority_or_capacity', work_units=1,
+        evidence={ref: report}, findings=[dict(requirement_ref='diagnostic_resources',
+        evidence_digest=ref, message=str(exc), verification=report['recovery_condition'])])
+
+
+def preflight_diagnostic_resources(client, contract, proposal, catalog):
+    """Check the computable dependency closure before a review-driven paid repair."""
+    from swarm_worker.native_diagnostic_client import referenced_catalog
+    client.resource_contract()
+    if contract.diagnostic == 'requirements_feasibility_v1':
+        from swarm_worker.requirements_repair import diagnostic_payload
+        try:
+            payload, _ = diagnostic_payload(proposal, catalog, contract.dependencies, contract.base_ref, digest)
+        except ValueError:
+            # Shape defects may require authoring; the final native call rechecks capacity.
+            return
+    else:
+        payload = proposal['method']
+    client.check_resources(tool=contract.diagnostic, subject_digest=digest(proposal),
+        payload=payload, catalog=referenced_catalog(payload, catalog))
 
 
 def diagnostic_evidence_delta(result, retained):
@@ -109,6 +138,7 @@ class AlphaMethodDesignExecutor:
                         message='Missing permitted capability: '+item['tool']+'; owner: '+item['owner'],
                         verification=item['recovery_condition']) for item in capability_report['gaps']])
             evidence_catalog = episode.diagnostic_catalog(contract.evidence_catalog)
+            preflight_diagnostic_resources(client, contract, proposal, evidence_catalog)
             retained = contract.evidence_catalog.get(contract.findings_digest, {})
             from swarm_worker.method_initial_investigation import initial_findings
             review_findings = initial_findings(contract_document, digest, proposal) or None
@@ -216,7 +246,10 @@ class AlphaMethodDesignExecutor:
                 evidence={**contract.evidence_catalog, digest(receipt): receipt})
 
         async def diagnose(proposal, operation, work, remaining):
-            result = await diagnostic_result(proposal, operation, work, remaining)
+            try:
+                result = await diagnostic_result(proposal, operation, work, remaining)
+            except DiagnosticCapacityError as exc:
+                result = resource_capacity_result(exc, proposal)
             retained = episode.store.load().get('evidence', {})
             return diagnostic_evidence_delta(result, retained)
 
@@ -224,6 +257,10 @@ class AlphaMethodDesignExecutor:
             await check_lease('method_correction')
             from swarm_worker.investigation_capabilities import SOURCES
             context = {**context,
+                'native_diagnostic_resources': client.resource_contract(),
+                'resource_guidance': 'Preserve all scientific definitions and evidence dependencies. '
+                    'The controller checks the complete transitive diagnostic envelope before execution. '
+                    'If capacity is exceeded, report it for source-bound recovery; never omit evidence to fit.',
                 'investigation_obligations': contract_document.get('investigation_obligations', []),
                 'evidence_source_routing': {key: sorted(value) for key, value in SOURCES.items()},
                 'investigation_planning': (

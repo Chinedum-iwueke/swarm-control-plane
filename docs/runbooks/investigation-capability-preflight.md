@@ -1,7 +1,10 @@
 # Investigation Capability Preflight
 
-Status: released as `5b7d54a` and deployed December 10, 2026; not live commissioned. No expired
-campaign has been resumed and no historical specification has been changed.
+Status: released as `5b7d54a` and deployed December 10, 2026. A bounded live
+commissioning observed appropriate runtime/source selection, but blocked before
+independent review on a native evidence-catalog limit. Acceptance is incomplete.
+No expired campaign has been resumed or historical specification overwritten.
+See [commissioning record](../investigation-planning-commissioning-20261210.md).
 
 ## Contract and Ownership
 
@@ -71,7 +74,11 @@ so rewording a plan cannot bypass it. Independent review remains separate.
 
 Structural validation is not proof of correct evidence-selection reasoning.
 Regression tests cover plan retention through investigation/correction and replay;
-live mixed-source and unfamiliar-obligation commissioning is still outstanding.
+The December 10 session selected runtime inspection followed by exact retained
+evidence retrieval without scientific steering from chat. Broader mixed-source
+and unfamiliar-obligation commissioning is still outstanding; independent review
+was not reached because the corrected packet's 19-document dependency catalog
+exceeded the native diagnostic's separate 16-document limit.
 
 ## Verification and Limits
 

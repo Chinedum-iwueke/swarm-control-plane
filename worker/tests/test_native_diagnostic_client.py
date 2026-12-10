@@ -24,7 +24,10 @@ def client(tmp_path, text):
     scripts = tmp_path/'scripts'
     scripts.mkdir()
     (scripts/'run_native_diagnostic.py').write_text(text)
-    return NativeDiagnosticClient(tmp_path, Path(sys.executable), 'a'*40)
+    result = NativeDiagnosticClient(tmp_path, Path(sys.executable), 'a'*40)
+    from swarm_worker.diagnostic_resources import CONTRACT
+    result._resources = dict(CONTRACT)
+    return result
 
 
 async def run(c, **kw):

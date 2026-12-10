@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import signal
 import re
+import subprocess
 
 from swarm_worker.engineering_episode import EpisodeIntegrityError, canonical_digest
 from swarm_worker.method_episode import bounded
+from swarm_worker.diagnostic_resources import CONTRACT, DiagnosticCapacityError, validate_resources
 
 
 TOOLS = frozenset({'design_adequacy_v1', 'event_support_v1',
@@ -39,6 +41,34 @@ def referenced_catalog(payload, catalog):
 class NativeDiagnosticClient:
     def __init__(self, repository: Path, python: Path, source_commit: str):
         self.repository, self.python, self.source = repository.resolve(), python.absolute(), source_commit
+        self._resources = None
+
+    def resource_contract(self):
+        if self._resources is not None:
+            return self._resources
+        path = 'src/bt/governance/diagnostic_resources.py'
+        try:
+            listing = subprocess.check_output(['git', '-C', str(self.repository),
+                'ls-tree', self.source, '--', path], stderr=subprocess.PIPE, timeout=10)
+            if not listing.strip():
+                # Old immutable sources retain their actual 16-document boundary.
+                self._resources = {**CONTRACT, 'schema_version': 'native-diagnostic-resources-legacy',
+                                   'max_documents': 16}
+            else:
+                source = subprocess.check_output(['git', '-C', str(self.repository),
+                    'show', f'{self.source}:{path}'], stderr=subprocess.PIPE, timeout=10)
+                from swarm_worker import diagnostic_resources
+                if source != Path(diagnostic_resources.__file__).read_bytes():
+                    raise DiagnosticCapacityError('Pinned native resource contract differs; await compatible source/worker release')
+                self._resources = dict(CONTRACT)
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise DiagnosticCapacityError('Cannot verify pinned native resource contract; await source availability') from exc
+        return self._resources
+
+    def check_resources(self, *, tool, subject_digest, payload, catalog):
+        request = dict(schema_version='native-diagnostic-request-v1', tool=tool,
+            source_commit=self.source, subject_digest=subject_digest, payload=payload)
+        return validate_resources(request, catalog, self.resource_contract())
 
     async def run(self, *, tool, subject_digest, payload, catalog, work_limit, timeout):
         if tool not in TOOLS:
@@ -57,6 +87,7 @@ class NativeDiagnosticClient:
             source_commit=self.source, subject_digest=subject_digest, payload=payload)
         if tool == 'design_adequacy_v1':
             catalog = referenced_catalog(payload, catalog)
+        self.check_resources(tool=tool, subject_digest=subject_digest, payload=payload, catalog=catalog)
         from swarm_worker.scientific_packet import canonical, pack, STORAGE_BYTES, WIRE_BYTES, unpack, FORMAT
         envelope = bounded(dict(request=request, evidence_catalog=catalog), STORAGE_BYTES)
         if len(canonical(envelope)) > 262144:

@@ -12,6 +12,13 @@ from swarm_worker.workflows import WorkflowLoader
 from test_engineering_episode_executor import fixture
 
 
+@pytest.fixture(autouse=True)
+def native_resource_manifest_for_mock_repositories(monkeypatch):
+    from swarm_worker.diagnostic_resources import CONTRACT
+    monkeypatch.setattr('swarm_worker.native_diagnostic_client.NativeDiagnosticClient.resource_contract',
+                        lambda self: dict(CONTRACT))
+
+
 def targeted_mock_output(context, output):
     catalog = context.get('definition_catalog')
     if not catalog or not any(x['editable'] for x in catalog['definitions']):
@@ -318,6 +325,31 @@ async def test_expired_method_authority_never_calls_native(tmp_path, monkeypatch
     result = await AlphaMethodDesignExecutor(engineering, python=Path('/unused'), effective_uid=lambda: 1000).execute(
         task=task, workflow=workflow, workspace=workspace, heartbeat=heartbeat)
     assert result.summary['method_episode']['state']['reason'] == 'authority'
+    assert 'review_packet' not in result.summary['method_episode']
+
+
+@pytest.mark.asyncio
+async def test_incompatible_capacity_defers_before_native_or_paid_author(tmp_path, monkeypatch):
+    from swarm_worker.diagnostic_resources import DiagnosticCapacityError
+    engineering, task, _, workspace = fixture(tmp_path, '1', 1)
+    task.input_contract = contract(workspace.metadata.resolved_base_commit)
+    workflow = WorkflowLoader(Path(__file__).parents[1]/'workflows').load('alpha-method-design')
+    def capacity(*_, **__):
+        raise DiagnosticCapacityError('Pinned native resource contract differs')
+    async def forbidden(*_, **__):
+        pytest.fail('capacity must be checked before native execution or authoring')
+    async def heartbeat(_):
+        pass
+    monkeypatch.setattr('swarm_worker.native_diagnostic_client.NativeDiagnosticClient.resource_contract', capacity)
+    monkeypatch.setattr('swarm_worker.native_diagnostic_client.NativeDiagnosticClient.run', forbidden)
+    engineering._run_codex = forbidden
+    result = await AlphaMethodDesignExecutor(engineering, python=Path('/unused'), effective_uid=lambda: 1000).execute(
+        task=task, workflow=workflow, workspace=workspace, heartbeat=heartbeat)
+    state = result.summary['method_episode']['state']
+    assert state['status'] == 'deferred'
+    assert state['reason'] == 'await_authority_or_capacity'
+    assert state['model_calls'] == 0
+    assert state['findings'][0]['requirement_ref'] == 'diagnostic_resources'
     assert 'review_packet' not in result.summary['method_episode']
 
 
