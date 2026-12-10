@@ -1,5 +1,9 @@
 # Native Diagnostic Resource Contract
 
+Status: worker `3752ae1` pushed to main and deployed on VM1 December 10, 2026;
+VM2 checkout synchronized. Bulletproof `82f9557` passed its full suite and is on
+GitHub main. Exact-digest source-bound commissioning approval remains pending.
+
 ## Boundary
 
 `diagnostic_resources.py` is a versioned, byte-identical validator in the worker
@@ -50,3 +54,5 @@ scientific completeness. Independent review and execution authority are unchange
   review or live source-bound acceptance follows from that test.
 - See [commissioning record](../investigation-planning-commissioning-20261210.md)
   for the original blocked outcome and subsequent release/commissioning status.
+- Release checks: 196 focused worker tests; 31 focused native tests; complete
+  native suite 2,267 passed, 37 skipped, 17 warnings in 1,525.07 seconds.

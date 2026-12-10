@@ -167,3 +167,37 @@ This exercised repaired validator code against retained inputs; it is not a
 registered new-source receipt or independent scientific acceptance. Full native
 release validation and a separately approved source-bound review continuation
 are still required. No historical campaign or charge has been rewritten.
+
+### Release and Prospective Continuation
+
+Worker release `3752ae1` is on main. VM1 method designer was restarted idle at
+04:30 UTC, verified active and reporting `no_work`; VM2 checkout was fast-forwarded
+to the same source. No backend changes required an API recreation. The campaign
+director remains active; the original failed campaign stays closed.
+
+Bulletproof release `82f9557dabd01bfff46cbf9899a72f11ceec7513` passed its complete
+suite: **2,267 passed, 37 skipped, 17 warnings**, in 1,525.07 seconds, then was
+pushed to main. The unchanged BTC dataset was re-attested at that source under
+receipt `038c9d29-f8ae-415d-8d23-8ac676c5b0f9`.
+
+Proposed mandate `4e79ed21-676b-4bba-969b-0203a0be0510`,
+`ALPHA004-AEP-EVIDENCE-CAPACITY-20261210`, awaits exact approval of digest
+`c798ac639a598521bfeba0218a48e908366b02ab4ed955c624d133f8e7fa3828`.
+Expiry: December 10 at 12:55 UTC. It permits a separately activated two-hour
+continuation with **zero new author calls, zero corrections, two static
+diagnostics and 500,000 work units**, then fresh independent specification and
+causality reviews. No engineering, calibration, market-data backtests or promotion.
+
+The prepared successor retains the agent's corrected scientific definitions and
+all evidence, changing only explicit source/admission/planning bindings. A dry
+run validated API and worker contracts, dependency closure and unchanged smoke
+and scientific partitions. The historical method charges remain immutable.
+This is preparation, not campaign activation, fresh review or scientific acceptance.
+
+The clean new-source native CLI also passed the prospective handoff, with all
+19 dependency documents, a 383,348-byte envelope and the same catalog digest.
+Its source-bound receipt digest is
+`84940b66c779016d5c2febbad2337095ef7c6494d7bac44dc90131c484cc3ed9`.
+Retaining this receipt brings the full successor catalog to 92 entries and its
+contract to approximately 1.41 MB. No evidence was removed. This preparation
+receipt is not a commissioned task result or review acceptance.
