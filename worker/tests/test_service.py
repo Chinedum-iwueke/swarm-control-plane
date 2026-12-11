@@ -334,6 +334,10 @@ class FakeAPI:
         self.requests.setdefault("artifacts", []).append(request)
         return object()
 
+    async def artifact_transport_contract(self):
+        from swarm_worker.artifact_publication import check_transport_contract
+        return check_transport_contract()
+
     async def fail_task(self, task_id: UUID, request: object) -> object:
         self.events.append("fail")
         self.requests["fail"].append(request)
@@ -451,6 +455,30 @@ def make_service(
 
 
 @pytest.mark.asyncio
+async def test_saved_publication_replay_does_not_repeat_executor(tmp_path):
+    events = []
+    api = FakeAPI(events)
+    service = make_service(tmp_path, api, events)
+    assert isinstance(await service.run_once(), SucceededOutcome)
+    first = api.requests['complete'][0].result
+    assert isinstance(await service.run_once(), SucceededOutcome)
+    assert events.count('execute') == 1
+    assert api.requests['complete'][1].result == first
+
+
+@pytest.mark.asyncio
+async def test_transport_mismatch_stops_before_paid_work(tmp_path):
+    events = []
+    api = FakeAPI(events)
+    async def mismatch():
+        return {'schema_version': 'unsupported'}
+    api.artifact_transport_contract = mismatch
+    outcome = await make_service(tmp_path, api, events).run_once()
+    assert isinstance(outcome, FailedOutcome)
+    assert 'execute' not in events
+
+
+@pytest.mark.asyncio
 async def test_happy_path_exact_order_and_complete_once(
     tmp_path: Path,
 ) -> None:
@@ -473,7 +501,7 @@ async def test_happy_path_exact_order_and_complete_once(
     ]
     assert len(api.requests["complete"]) == 1
     assert len(api.requests["fail"]) == 0
-    assert len(api.requests["artifacts"]) == 2
+    assert len(api.requests["artifacts"]) == 5  # two logs, page, manifest, archive
     assert api.requests["artifacts"][0].location.startswith("workspace://")
     assert api.closed is True
 
@@ -581,6 +609,8 @@ async def test_failure_path_exact_order_and_fail_once(
         "stderr_log": "logs/run-tests.stderr.log",
         "retryable": False,
         "worker_version": __version__,
+        "execution_evidence": {"summary": {}, "artifacts": [
+            "artifacts/publication/manifest.json", "artifacts/publication/evidence.zip"]},
     }
 
 

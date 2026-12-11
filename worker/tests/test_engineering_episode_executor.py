@@ -83,14 +83,16 @@ def test_episode_artifact_overflow_is_lossless_deterministic_and_bounded(tmp_pat
     result = bounded_episode_artifacts(workspace, paths)
     assert len(result) <= 20
     assert 'artifacts/engineering-episode.json' in result
-    manifest_path = workspace.artifacts / 'engineering-episode-artifacts.json'
+    manifest_path = workspace.artifacts / 'publication/manifest.json'
     first_manifest = manifest_path.read_bytes()
     manifest = json.loads(first_manifest)
-    archive = workspace.plan.attempt_directory / manifest['archive']
-    assert hashlib.sha256(archive.read_bytes()).hexdigest() == manifest['archive_sha256']
+    archive = workspace.plan.attempt_directory / manifest['archive']['path']
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == manifest['archive']['sha256']
+    from swarm_worker.artifact_publication import read_manifest_page
+    entries = read_manifest_page(workspace.plan.attempt_directory)['artifacts']
     with zipfile.ZipFile(archive) as bundle:
-        assert set(bundle.namelist()) == set(paths)
-        for entry in manifest['artifacts']:
+        assert set(bundle.namelist()) == set(paths) | {page['path'] for page in manifest['pages']}
+        for entry in entries:
             content = bundle.read(entry['path'])
             assert content == (workspace.plan.attempt_directory / entry['path']).read_bytes()
             assert hashlib.sha256(content).hexdigest() == entry['sha256']
@@ -438,8 +440,12 @@ async def test_repaired_test_failure_is_not_reported_as_terminal_review_failure(
     assert result.summary['engineering_episode']['terminal_step'] is None
     assert result.summary['engineering_episode']['terminal_receipt_id']
     assert result.summary['independent_review']['approved'] is False
-    assert len(result.artifacts) <= 20
-    assert 'artifacts/engineering-episode-artifacts.zip' in result.artifacts
+    # Executors retain the full inventory; only publication bounds the wire envelope.
+    assert len(result.artifacts) > 20
+    from swarm_worker.artifact_publication import publish_inventory
+    references = publish_inventory(workspace.plan.attempt_directory, result.artifacts)
+    assert len(references) <= 20
+    assert 'artifacts/publication/evidence.zip' in references
     from swarm_worker.models import WorkflowExecutionResult
     assert WorkflowExecutionResult.model_validate(result.model_dump()).termination_reason == result.termination_reason
 

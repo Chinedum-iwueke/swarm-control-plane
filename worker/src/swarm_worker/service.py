@@ -18,6 +18,13 @@ from swarm_worker.api_client import (
     ConflictError,
     SwarmAPIClient,
     WorkerAPIError,
+    ConnectionError as APIConnectionError,
+    ServerError as APIServerError,
+)
+from swarm_worker.artifact_publication import (
+    check_transport_contract, load_publication_checkpoint, save_publication_checkpoint,
+    publish_inventory, publication_records, canonical_bytes, manifest_registration_metadata,
+    acknowledge_publication,
 )
 from swarm_worker.config import WorkerSettings
 from swarm_worker.executors.alpha_research import AlphaResearchExecutor
@@ -45,6 +52,7 @@ from swarm_worker.models import (
     TaskStartRequest,
     StepExecutionResult,
     WorkflowExecutionResult,
+    WorkflowCompletionResult,
 )
 from swarm_worker.policy import (
     ValidatedTaskPolicy,
@@ -193,6 +201,8 @@ class AgentAPI(Protocol):
     ) -> ProviderProbeResponse: ...
 
     async def check_provider_capacity(self) -> dict: ...
+
+    async def artifact_transport_contract(self) -> dict: ...
 
     async def release_task(
         self,
@@ -507,29 +517,37 @@ class WorkerService:
                         heartbeat_task.cancel_reason or "Task graph cancelled."
                     )
 
+            publication_ready = False
             try:
+                check_transport_contract(await api.artifact_transport_contract())
+                binding = dict(task_id=str(task.id), attempt=task.attempt_count,
+                    source=workspace.metadata.resolved_base_commit, workflow=validated.workflow.name,
+                    contract_digest=hashlib.sha256(canonical_bytes(task.input_contract)).hexdigest())
+                saved = load_publication_checkpoint(workspace.plan.attempt_directory, binding)
                 executor = self._executor_factory(settings)
                 from swarm_worker.recovery_tools import bind_recovery_search
                 async def search_recovery_evidence(query, operation_id):
                     return await api.search_recovery_evidence(task.id, lease_token, query, operation_id)
                 with bind_recovery_search(search_recovery_evidence):
-                    execution_result = await executor.execute(
-                        task=task,
-                        workflow=validated.workflow,
-                        workspace=workspace,
-                        heartbeat=send_task_heartbeat,
-                    )
-                execution_result = WorkflowExecutionResult.model_validate(
-                    execution_result.model_dump(mode="python")
-                )
-                await self._register_execution_artifacts(
-                    api,
-                    task,
-                    lease_token,
-                    workspace,
-                    execution_result,
-                    role_package.manifest.version,
-                )
+                    if saved is not None:
+                        execution_result = WorkflowCompletionResult.model_validate(saved)
+                    else:
+                        execution_result = await executor.execute(
+                            task=task, workflow=validated.workflow, workspace=workspace,
+                            heartbeat=send_task_heartbeat)
+                        paths = execution_result.artifacts + [relative
+                            for step in execution_result.steps for relative in (step.stdout_log, step.stderr_log)]
+                        references = publish_inventory(workspace.plan.attempt_directory, paths,
+                            primary=next((p for p in execution_result.artifacts
+                                          if p.endswith('method-episode-result.json')), None))
+                        execution_result = WorkflowCompletionResult.model_validate(
+                            execution_result.model_dump(mode='python') | {'artifacts': references})
+                    save_publication_checkpoint(workspace.plan.attempt_directory, binding,
+                                                execution_result.model_dump(mode='json'))
+                    publication_ready = True
+                await self._retry_publication(lambda: self._register_execution_artifacts(
+                    api, task, lease_token, workspace, execution_result,
+                    role_package.manifest.version), send_task_heartbeat)
             except LeaseLost:
                 return self._lease_lost(task, "execution", workspace)
             except Exception as exc:  # noqa: BLE001 - executor boundary
@@ -538,12 +556,12 @@ class WorkerService:
                     task=task,
                     lease_token=lease_token,
                     workspace=workspace,
-                    category=f"executor_{type(exc).__name__}",
+                    category=('artifact_publication_pending' if publication_ready else f"executor_{type(exc).__name__}"),
                     failed_step=None,
                     return_code=None,
                     stdout_log=None,
                     stderr_log=None,
-                    retryable=False,
+                    retryable=publication_ready,
                     detail=str(exc),
                 )
 
@@ -574,6 +592,7 @@ class WorkerService:
                     )
                 except (AuthenticationError, ConflictError):
                     return self._lease_lost(task, "provider_capacity", workspace)
+                acknowledge_publication(workspace.plan.attempt_directory, binding)
                 return DeferredOutcome(
                     task_id=task.id,
                     task_number=task.task_number,
@@ -609,7 +628,7 @@ class WorkerService:
                     failed_step = (StepExecutionResult.model_validate(episode['terminal_step'])
                                    if episode['terminal_step'] is not None else None)
                 category = execution_result.termination_reason or "step_failed"
-                return await self._fail_or_lease_lost(
+                outcome = await self._fail_or_lease_lost(
                     api=api,
                     task=task,
                     lease_token=lease_token,
@@ -640,19 +659,23 @@ class WorkerService:
                         else None
                     ),
                 )
+                if isinstance(outcome, FailedOutcome):
+                    acknowledge_publication(workspace.plan.attempt_directory, binding)
+                return outcome
 
             try:
-                await api.complete_task(
+                await self._retry_publication(lambda: api.complete_task(
                     task.id,
                     TaskCompleteRequest(
                         lease_token=lease_token,
                         message="Restricted validation workflow succeeded.",
                         result=execution_result.model_dump(mode="json"),
                     ),
-                )
+                ), send_task_heartbeat)
             except (AuthenticationError, ConflictError) as exc:
                 return self._lease_lost(task, "complete", workspace, str(exc))
 
+            acknowledge_publication(workspace.plan.attempt_directory, binding)
             return SucceededOutcome(
                 task_id=task.id,
                 task_number=task.task_number,
@@ -842,60 +865,42 @@ class WorkerService:
         execution: WorkflowExecutionResult,
         workflow_version: str,
     ) -> None:
-        for step in execution.steps:
-            for stream, relative in (
-                ("stdout", step.stdout_log),
-                ("stderr", step.stderr_log),
-            ):
-                attempt_root = workspace.plan.attempt_directory.resolve()
-                log_path = (attempt_root / relative).resolve()
-                if not log_path.is_relative_to(attempt_root):
-                    raise WorkerConfigurationError(
-                        "Execution log path escapes the task workspace."
-                    )
-                safe_relative = log_path.relative_to(attempt_root).as_posix()
-                content = log_path.read_bytes()
-                await api.register_artifact(
-                    task.id,
-                    ArtifactCreateRequest(
-                        lease_token=lease_token,
-                        artifact_type="log",
-                        name=f"{step.name}.{stream}.log",
-                        size_bytes=len(content),
-                        sha256=hashlib.sha256(content).hexdigest(),
-                        location=f"workspace://{safe_relative}",
-                        storage_backend="workspace",
-                        workflow=execution.workflow,
-                        workflow_version=workflow_version,
-                        source_commit=execution.base_commit,
-                        metadata={"step": step.name, "stream": stream},
-                    ),
-                )
-        for relative in execution.artifacts:
-            attempt_root = workspace.plan.attempt_directory.resolve()
-            artifact_path = (attempt_root / relative).resolve()
-            if not artifact_path.is_relative_to(attempt_root):
-                raise WorkerConfigurationError(
-                    "Execution artifact path escapes the task workspace."
-                )
-            safe_relative = artifact_path.relative_to(attempt_root).as_posix()
-            content = artifact_path.read_bytes()
+        publication = manifest_registration_metadata(workspace.plan.attempt_directory)
+        log_metadata = {relative: {'step': step.name, 'stream': stream}
+                        for step in execution.steps
+                        for stream, relative in (('stdout', step.stdout_log), ('stderr', step.stderr_log))}
+        for entry in publication_records(workspace.plan.attempt_directory):
             await api.register_artifact(
                 task.id,
                 ArtifactCreateRequest(
                     lease_token=lease_token,
-                    artifact_type=_artifact_type(artifact_path.name),
-                    name=artifact_path.name,
-                    size_bytes=len(content),
-                    sha256=hashlib.sha256(content).hexdigest(),
-                    location=f"workspace://{safe_relative}",
+                    artifact_type=('log' if entry['purpose'] == 'execution_log'
+                                   else _artifact_type(Path(entry['path']).name)),
+                    name=Path(entry['path']).name,
+                    size_bytes=entry['size_bytes'],
+                    sha256=entry['sha256'],
+                    location=f"workspace://{entry['path']}",
                     storage_backend="workspace",
                     workflow=execution.workflow,
                     workflow_version=workflow_version,
                     source_commit=execution.base_commit,
-                    metadata={"execution_artifact": True},
+                    metadata={**log_metadata.get(entry['path'], {}),
+                              "execution_artifact": True, "purpose": entry['purpose'],
+                              "manifest": 'artifacts/publication/manifest.json',
+                              "publication": publication},
                 ),
             )
+
+    @staticmethod
+    async def _retry_publication(operation, heartbeat):
+        for attempt in range(3):
+            try:
+                return await operation()
+            except (APIConnectionError, APIServerError):
+                if attempt == 2:
+                    raise
+                await heartbeat({'phase': 'publication', 'stage': 'retry', 'attempt': attempt + 1})
+                await asyncio.sleep(2 ** attempt)
 
     @staticmethod
     async def _release_after_cancellation(

@@ -7,7 +7,6 @@ import hashlib
 import re
 import shutil
 import time
-import zipfile
 import zlib
 from dataclasses import replace
 from pathlib import Path
@@ -24,35 +23,13 @@ from swarm_worker.model_lane import model_capacity_permit, provider_key
 
 
 def bounded_episode_artifacts(workspace, paths):
-    """Keep the result bounded without dropping repeated-stage evidence."""
-    paths = sorted(set(paths))
-    if len(paths) <= 20:
-        return paths
-    root = workspace.plan.attempt_directory.resolve()
-    archive = workspace.artifacts / 'engineering-episode-artifacts.zip'
-    manifest = workspace.artifacts / 'engineering-episode-artifacts.json'
-    entries = []
-    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
-        for relative in paths:
-            path = root / relative
-            if (Path(relative).is_absolute() or '..' in Path(relative).parts
-                    or path.is_symlink() or not path.resolve().is_relative_to(root)):
-                raise EpisodeIntegrityError('episode artifact escapes workspace')
-            content = path.read_bytes()
-            info = zipfile.ZipInfo(relative)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o600 << 16
-            bundle.writestr(info, content)
-            entries.append({'path': relative, 'size_bytes': len(content),
-                            'sha256': hashlib.sha256(content).hexdigest()})
-    archive.chmod(0o600)
-    manifest.write_text(json.dumps({'schema_version': 'engineering-episode-artifact-index-v1',
-        'archive': archive.relative_to(root).as_posix(),
-        'archive_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
-        'artifacts': entries}, sort_keys=True))
-    manifest.chmod(0o600)
-    primary = [path for path in paths if not path.startswith('artifacts/episode-')]
-    return primary[:18] + [manifest.relative_to(root).as_posix(), archive.relative_to(root).as_posix()]
+    """Compatibility entry point; all new execution uses central publication."""
+    from swarm_worker.artifact_publication import publish_inventory
+    try:
+        return publish_inventory(workspace.plan.attempt_directory, paths,
+            primary='artifacts/engineering-episode.json' if 'artifacts/engineering-episode.json' in paths else None)
+    except ValueError as exc:
+        raise EpisodeIntegrityError(str(exc)) from exc
 
 
 REVIEW_SCHEMA = {"type": "object", "additionalProperties": False,
@@ -465,7 +442,7 @@ async def execute_episode(executor, task, contract, workflow, workspace, heartbe
     if state['status'] == 'completed' and accepted_method is not None:
         artifact_paths.append('artifacts/accepted-method-native-handoff.json')
         result.summary['accepted_method_native_handoff'] = handoff
-    result.artifacts = bounded_episode_artifacts(workspace, artifact_paths)
+    result.artifacts = sorted(set(artifact_paths))
     if state['status'] == 'deferred' and state.get('reason') == 'capacity':
         result.termination_reason = 'provider_capacity'
         result.summary['provider_capacity'] = {

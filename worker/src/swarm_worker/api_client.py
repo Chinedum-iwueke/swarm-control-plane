@@ -185,6 +185,11 @@ class SwarmAPIClient:
         response.raise_for_status()
         return response.json()
 
+    async def artifact_transport_contract(self) -> dict:
+        response = await self._client.get('/v1/agent/artifacts/transport-contract')
+        response.raise_for_status()
+        return response.json()
+
     async def release_task(
         self,
         task_id: UUID | str,

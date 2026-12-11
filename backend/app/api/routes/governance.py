@@ -235,6 +235,15 @@ def reject_or_revoke_approval(
     return ApprovalResponse.model_validate(approval)
 
 
+@router.get('/v1/agent/artifacts/transport-contract')
+def artifact_transport_contract(agent: Annotated[Agent, Depends(get_current_agent)]):
+    # Cross-package parity is enforced by test_artifact_publication.
+    return dict(schema_version='execution-artifact-manifest-v1', completion_reference_limit=20,
+                manifest_page_size=100, inventory_truncation=False,
+                artifact_size_bytes=10_000_000_000, artifact_metadata_bytes=16_384,
+                artifact_name_chars=200, artifact_location_chars=2000)
+
+
 @router.get(
     "/v1/artifacts",
     dependencies=[Depends(require_orchestrator)],
@@ -244,12 +253,50 @@ def list_artifacts(
     db: Annotated[Session, Depends(get_db)],
     task_id: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    oldest_first: bool = False,
 ) -> list[ArtifactResponse]:
     query = select(Artifact)
     if task_id:
         query = query.where(Artifact.task_id == task_id)
-    artifacts = db.scalars(query.order_by(Artifact.created_at.desc()).limit(limit)).all()
+    artifacts = db.scalars(query.order_by(
+                           Artifact.created_at.asc() if oldest_first else Artifact.created_at.desc(), Artifact.id.asc())
+                           .offset(offset).limit(limit)).all()
     return [ArtifactResponse.model_validate(item) for item in artifacts]
+
+
+@router.get('/v1/tasks/{task_id}/artifact-manifest', dependencies=[Depends(require_orchestrator)])
+def read_artifact_manifest(
+    task_id: UUID,
+    db: Annotated[Session, Depends(get_db)],
+    attempt_number: Annotated[int, Query(ge=1)],
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+):
+    """Retrieve complete evidence metadata without requiring access to worker disks."""
+    from sqlalchemy import func
+    manifest = db.scalar(select(Artifact).where(
+        Artifact.task_id == task_id, Artifact.attempt_number == attempt_number,
+        Artifact.location == 'workspace://artifacts/publication/manifest.json'))
+    if manifest is None:
+        raise HTTPException(status_code=409, detail='Artifact publication is not complete.')
+    publication = manifest.metadata_json.get('publication', {})
+    if publication.get('manifest_sha256') != manifest.sha256:
+        raise HTTPException(status_code=409, detail='Manifest publication identity mismatch.')
+    query = select(Artifact).where(
+        Artifact.task_id == task_id, Artifact.attempt_number == attempt_number,
+        Artifact.metadata_json['publication']['manifest_sha256'].as_string() == manifest.sha256,
+        Artifact.metadata_json['purpose'].as_string().not_in(
+            ['artifact_manifest', 'artifact_manifest_page', 'complete_evidence_archive']))
+    count = db.scalar(select(func.count()).select_from(query.subquery()))
+    if count != publication.get('artifact_count'):
+        raise HTTPException(status_code=409, detail='Artifact inventory is incomplete.')
+    rows = db.scalars(query.order_by(Artifact.location.asc()).offset(offset).limit(limit)).all()
+    return dict(schema_version=publication['schema_version'], manifest_id=str(manifest.id),
+        manifest_sha256=manifest.sha256, inventory_sha256=publication['inventory_sha256'],
+        total=count, offset=offset, next_offset=offset + len(rows) if offset + len(rows) < count else None,
+        artifacts=[dict(path=row.location.split('://', 1)[1], sha256=row.sha256,
+                        size_bytes=row.size_bytes, purpose=row.metadata_json['purpose']) for row in rows])
 
 
 @router.post(
@@ -269,6 +316,23 @@ def register_artifact(
     )
     if not payload.location.startswith(f"{payload.storage_backend}://"):
         raise HTTPException(status_code=422, detail="Storage backend mismatch.")
+    # The task row lock serializes registration and replay after an uncertain response.
+    existing = db.scalar(select(Artifact).where(
+        Artifact.task_id == task.id, Artifact.attempt_number == task.attempt_count,
+        Artifact.agent_id == agent.id, Artifact.location == payload.location))
+    if existing is not None:
+        if (existing.sha256 != payload.sha256 or existing.size_bytes != payload.size_bytes
+                or existing.source_commit != payload.source_commit
+                or existing.artifact_type != payload.artifact_type
+                or existing.workflow != payload.workflow
+                or existing.workflow_version != payload.workflow_version
+                or existing.name != payload.name
+                or existing.storage_backend != payload.storage_backend
+                or existing.confidentiality != payload.confidentiality
+                or existing.retention_class != payload.retention_class
+                or existing.metadata_json != payload.metadata):
+            raise HTTPException(status_code=409, detail="Artifact publication identity changed on retry.")
+        return ArtifactResponse.model_validate(existing)
     artifact = Artifact(
         task_id=task.id,
         agent_id=agent.id,

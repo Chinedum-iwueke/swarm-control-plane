@@ -580,17 +580,32 @@ class FounderProposalResponse(StrictModel):
 class ArtifactCreateRequest(BaseModel):
     lease_token: str = Field(min_length=1)
     artifact_type: Literal["log", "report", "result", "evidence"]
-    name: str = Field(min_length=1, max_length=200)
-    size_bytes: int = Field(ge=0)
+    name: str = Field(min_length=1, max_length=200, pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
+    size_bytes: int = Field(ge=0, le=10_000_000_000)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    location: str = Field(min_length=1, max_length=2000)
+    location: str = Field(min_length=1, max_length=2000, pattern=r'^(workspace|object)://[A-Za-z0-9][A-Za-z0-9/_.-]*$')
     storage_backend: Literal["workspace", "object"]
-    workflow: str
-    workflow_version: str
+    workflow: str = Field(min_length=1, max_length=100)
+    workflow_version: str = Field(min_length=1, max_length=50)
     source_commit: str = Field(pattern=r"^[0-9a-f]{40,64}$")
     confidentiality: Literal["internal", "confidential", "restricted"] = "internal"
     retention_class: Literal["ephemeral", "standard", "audit", "legal"] = "audit"
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator('location')
+    @classmethod
+    def safe_location(cls, location):
+        path = location.split('://', 1)[1]
+        if '..' in path.split('/') or '//' in path:
+            raise ValueError('artifact location contains unsafe path segments')
+        return location
+
+    @field_validator('metadata')
+    @classmethod
+    def bounded_metadata(cls, metadata):
+        if len(json.dumps(metadata, ensure_ascii=True)) > 16_384:
+            raise ValueError('artifact metadata exceeds 16 KiB')
+        return metadata
 
 
 class ArtifactResponse(BaseModel):
@@ -795,7 +810,8 @@ class WorkflowExecutionResult(BaseModel):
     )
     termination_reason: str | None = Field(default=None, max_length=100)
     worker_version: str = Field(default="unknown", min_length=1, max_length=100)
-    artifacts: list[str] = Field(default_factory=list, max_length=20)
+    # Internal inventory. The publication layer converts this to bounded references.
+    artifacts: list[str] = Field(default_factory=list)
     retryable: bool = False
     summary: dict[str, Any] = Field(default_factory=dict)
     downstream_handoff: dict[str, Any] = Field(default_factory=dict)
@@ -831,3 +847,12 @@ class WorkflowExecutionResult(BaseModel):
         if len(json.dumps(handoff, ensure_ascii=True, sort_keys=True)) > 32_768:
             raise ValueError("downstream handoff exceeds 32 KiB")
         return handoff
+
+
+from swarm_worker.artifact_publication import COMPLETION_REFERENCE_LIMIT
+
+
+class WorkflowCompletionResult(WorkflowExecutionResult):
+    """Wire envelope, distinct from the executor's complete evidence inventory."""
+    artifacts: list[str] = Field(default_factory=list, max_length=COMPLETION_REFERENCE_LIMIT)
+    publication_replay: dict[str, Any] = Field(default_factory=dict)
