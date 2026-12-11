@@ -84,3 +84,27 @@ the updated package. Follow `alpha-001-real-data-campaign.md` for the compose AP
 rollout and `m12-research-knowledge.md` for long-lived director image parity.
 No database migration or Bulletproof source transition is needed. Keep model and
 scientific scopes unchanged. Record actual deployment verification separately.
+
+## Deployment Receipt
+
+December 11, 2026: code revision `0b7b2d6` pushed to GitHub main. VM2 API and
+campaign/discovery/derived-state directors run image
+`sha256:8ab978202e61df3a76023ae621ea4951ea850e4f25e24469746b804e4002e8f8`;
+the parity check returned `ready: true`. API health/readiness returned HTTP 200,
+and the authenticated live transport contract exactly matched the worker contract.
+All 14 active VM1 research/engineering/reviewer/capacity workers were restarted;
+no running or leased tasks were present at the rollout check. The focused combined
+suite passed 155 tests; the final publication/service/engineering regression subset
+passed 82 after compatibility cleanup.
+
+The real saved result passed complete backend consumer validation. Its 23 files
+were preserved with three completion references and no additional model calls.
+Manifest SHA-256: `f17fdaf9bbd8ef6c217694490579cb4dd16cb59f94a05e4eb85e105e4ca1c293`.
+This was local checkpoint recovery, not a retroactive successful-task declaration.
+
+Review successor `77400fdb-f941-4fa7-ac04-70d24f27e450` was registered awaiting
+activation, digest `6c298d6b0daa9c4d457f5bfdfd9a7d086cfbdd3cc59f8cbf21b354ceb2c2e1ae`.
+It carries the unchanged corrected proposal and complete retained evidence into
+zero author calls/corrections, one static refresh and fresh independent reviews.
+Its deadline is December 11 at 15:08:10 UTC. Fresh production publication/review
+has **not** yet been observed; activation remains separately required.
