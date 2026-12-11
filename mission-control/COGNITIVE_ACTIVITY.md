@@ -72,6 +72,9 @@ Migration `f2c4d7a05e93` builds a concurrent predicate/time/id relationship inde
 A production read-only probe first exposed the missing index at approximately
 1.4 million edges; do not run the new relationship counters without this migration.
 If interrupted, inspect index validity before retrying the concurrent migration.
+Migration `a3d5e8b16f04` also indexes task type, extracted stage and creation time:
+production timing exposed roughly 1.3 seconds per stage count when PostgreSQL had
+to deserialize large evidence-bearing contracts merely to read their stage.
 
 Tests: `backend/tests/test_cognitive_activity.py`, Mission Control
 `tests/test_knowledge_activity.py`, and `scripts/check_cognitive_activity.py`.
