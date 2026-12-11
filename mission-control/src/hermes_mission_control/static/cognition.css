@@ -1,0 +1,44 @@
+#cognitive-observatory {border-block:1px solid var(--line,#dedbd6); padding:24px 0; margin:20px 0 28px;}
+.cognitive-heading,.cognitive-controls {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;}
+.cognitive-heading h2 {font-size:24px;margin:4px 0;}
+.cognitive-heading h3,.cognitive-learning h3 {font-size:18px;margin:8px 0;}
+.cognitive-controls label {display:flex;gap:8px;align-items:center;font-size:12px;}
+.cognitive-controls select {max-width:150px;padding:8px;background:white;border:1px solid #cbc8c5;border-radius:4px;}
+#cognitive-presentation {width:40px;height:40px;display:grid;place-items:center;border:1px solid #cbc8c5;border-radius:4px;background:white;}
+#cognitive-presentation svg {width:18px;height:18px;}
+#cognitive-status,#cognitive-learning-window,#cognitive-record-note {font-size:12px;color:#615e65;line-height:1.5;}
+.cognitive-layout {display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:32px;align-items:center;}
+.cognitive-dial {position:relative;max-width:340px;width:100%;justify-self:center;}
+#cognitive-ring {width:100%;display:block;overflow:visible;}
+#cognitive-ring path {fill:none;stroke:#d8d0e3;stroke-width:20;cursor:pointer;transition:stroke 160ms,stroke-width 160ms;}
+#cognitive-ring path.has-records {stroke:#9872b5;}
+#cognitive-ring path[aria-pressed="true"] {stroke:#b54c88;stroke-width:26;}
+#cognitive-ring path:focus-visible {outline:none;stroke:#27202f;stroke-width:27;}
+#cognitive-ring path.unavailable {stroke-dasharray:2 4;}
+.cognitive-center {position:absolute;inset:0 23% 48px;display:flex;align-items:center;justify-content:center;flex-direction:column;pointer-events:none;text-align:center;}
+.cognitive-center strong {font-family:'IBM Plex Mono',monospace;font-size:42px;font-weight:400;line-height:1.3;}
+.cognitive-center span {font-size:12px;color:#615e65;}
+#cognitive-highlight {height:40px;margin:0;text-align:center;font-size:13px;line-height:20px;}
+.cognitive-categories {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;}
+.cognitive-categories button,.cognitive-metrics button {text-align:left;background:transparent;border:0;border-bottom:1px solid #dfdbe1;padding:12px 8px;min-width:0;color:inherit;cursor:pointer;}
+.cognitive-categories button {display:grid;grid-template-columns:1fr auto;gap:4px 8px;}
+.cognitive-categories button[aria-pressed="true"],.cognitive-metrics button[aria-pressed="true"] {background:#f0e8f4;box-shadow:inset 3px 0 #9864a9;}
+.cognitive-categories span {font-size:13px;overflow-wrap:anywhere;}
+.cognitive-categories small {grid-column:1/-1;color:#615e65;font-size:11px;}
+.cognitive-categories b {font-family:'IBM Plex Mono',monospace;font-weight:500;}
+.cognitive-config {font-size:12px;margin:12px 0;}
+.cognitive-config label {display:inline-flex;align-items:center;gap:5px;margin:8px 12px 4px 0;}
+.cognitive-learning {border-top:1px solid #dedbd6;margin-top:20px;padding-top:16px;}
+.cognitive-metrics {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0 16px;}
+.cognitive-metrics strong {display:block;font-family:'IBM Plex Mono',monospace;font-size:23px;margin-bottom:8px;font-weight:400;}
+.cognitive-metrics span {font-size:12px;display:block;min-height:34px;}
+.cognitive-metrics small {display:block;color:#615e65;font-size:11px;margin-top:6px;}
+.cognitive-ledger {margin-top:20px;border-top:1px solid #dedbd6;padding-top:12px;}
+.cognitive-record {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid #e3dfda;font-size:12px;}
+.cognitive-record div {min-width:0;overflow-wrap:anywhere;}
+.cognitive-record small {display:block;color:#615e65;margin-top:4px;}
+.cognitive-record button {flex-shrink:0;padding:6px 10px;background:white;border:1px solid #cbc8c5;border-radius:4px;}
+.cognitive-graph-excluded {opacity:.18!important;}
+@media(max-width:1000px) {.cognitive-metrics {grid-template-columns:repeat(3,minmax(0,1fr));}.cognitive-layout {gap:12px;grid-template-columns:280px minmax(0,1fr);}.cognitive-categories {grid-template-columns:1fr;}}
+@media(max-width:650px) {.cognitive-layout {grid-template-columns:1fr;}.cognitive-categories,.cognitive-metrics {grid-template-columns:repeat(2,minmax(0,1fr));}.cognitive-center strong {font-size:36px;}}
+@media(prefers-reduced-motion:reduce) {#cognitive-ring path {transition:none;}}

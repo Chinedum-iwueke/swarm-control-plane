@@ -7,6 +7,7 @@
   <title>Hermes Mission Control</title>
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/institution.css">
+  <link rel="stylesheet" href="/static/cognition.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -517,6 +518,13 @@
           <div><p class="eyebrow">Canonical research intelligence</p><h1>Research workspace</h1><p class="heading-context">Ask, inspect relationships, and curate the institutional corpus in one bounded surface</p></div>
         </div>
         <div class="research-workspace-status" id="research-workspace-status" aria-label="Research intelligence status"></div>
+        <section id="cognitive-observatory" aria-labelledby="cognitive-title">
+          <div class="cognitive-heading"><div><p class="section-kicker">Institutional attention</p><h2 id="cognitive-title">Research Intelligence</h2></div><div class="cognitive-controls"><label>Window <select id="cognitive-window"><option value="current">Current</option><option value="1h">One hour</option><option value="1d">One day</option><option value="7d">Seven days</option><option value="30d">Thirty days</option></select></label><button id="cognitive-presentation" type="button" aria-pressed="false" aria-label="Start attention presentation" title="Start attention presentation"></button></div></div>
+          <p id="cognitive-status" role="status">Awaiting verified observations</p>
+          <div class="cognitive-layout"><div class="cognitive-dial"><svg id="cognitive-ring" viewBox="0 0 320 320" role="group" aria-label="Research activity categories"></svg><div class="cognitive-center"><strong id="cognitive-count">—</strong><span id="cognitive-unit">verified active tasks</span></div><p id="cognitive-highlight">No category selected</p></div><div><div id="cognitive-categories" class="cognitive-categories"></div><details class="cognitive-config"><summary>Visible dimensions</summary><div id="cognitive-dimensions"></div></details></div></div>
+          <div class="cognitive-learning"><h3>Institutional learning</h3><p id="cognitive-learning-window"></p><div id="cognitive-learning" class="cognitive-metrics"></div></div>
+          <section class="cognitive-ledger" aria-labelledby="cognitive-record-title"><div class="cognitive-heading"><h3 id="cognitive-record-title">Underlying records</h3><button id="cognitive-clear" type="button" class="text-button">Clear selection</button></div><p id="cognitive-record-note"></p><div id="cognitive-records"></div><button id="cognitive-more" type="button" hidden>More records</button></section>
+        </section>
         <div class="research-mode-tabs" role="tablist" aria-label="Research workspace mode">
           <button id="research-tab-ask" role="tab" aria-selected="true" aria-controls="research-panel-ask" tabindex="0" data-research-mode="ask"><span>Ask</span><small>Grounded synthesis</small></button>
           <button id="research-tab-explore" role="tab" aria-selected="false" aria-controls="research-panel-explore" tabindex="-1" data-research-mode="explore"><span>Explore</span><small>Canonical relationships</small></button>
@@ -765,6 +773,6 @@
   </aside>
 
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/static/vendor/knowledge-layout.js" defer></script><script src="/static/vendor/motion-icons.js" defer></script><script src="/static/institution-state.js" defer></script><script src="/static/app.js" defer></script><script src="/static/institution.js" defer></script><script src="/static/candidate-blockers.js" defer></script>
+  <script src="/static/vendor/knowledge-layout.js" defer></script><script src="/static/vendor/motion-icons.js" defer></script><script src="/static/institution-state.js" defer></script><script src="/static/app.js" defer></script><script src="/static/institution.js" defer></script><script src="/static/cognition.js" defer></script><script src="/static/candidate-blockers.js" defer></script>
 </body>
 </html>

@@ -2,7 +2,11 @@
 
 ## Scope and Source Audit
 
-Implemented locally; rollout and live commissioning are separate.
+Deployed December 11, 2026 as `34c1e54d9`. VM2 migration
+`e1b3c6f94d82` reached head; the API and all three already-running directors
+passed image-parity verification. The Mac Mission Control installation passed
+its authenticated control-plane check. This verifies deployment, not every
+producer's live-event commissioning.
 
 The existing durable `canonical_evidence_audit_events` table already records
 canonical publication. `AgentContextManifest` records prepared source selection,

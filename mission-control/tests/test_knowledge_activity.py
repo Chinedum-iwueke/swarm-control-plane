@@ -51,3 +51,32 @@ def test_activity_endpoint_passes_only_validated_cursor(settings):
             ).status_code
             == 422
         )
+
+
+def test_cognition_proxy_validates_window_and_preserves_observation(settings):
+    class Client:
+        async def close(self):
+            pass
+
+        async def cognitive_activity(self, params):
+            return params
+
+    with TestClient(create_app(settings, control_plane=Client())) as client:
+        response = client.get(
+            "/api/knowledge/cognition",
+            params={
+                "window": "7d",
+                "metric": "claims",
+                "as_of": "2026-12-11T00:00:00Z",
+                "offset": 25,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json() == {
+            "window": "7d",
+            "metric": "claims",
+            "as_of": "2026-12-11T00:00:00Z",
+            "offset": 25,
+        }
+        assert client.get("/api/knowledge/cognition?window=all").status_code == 422
+        assert client.get("/api/knowledge/cognition?offset=-1").status_code == 422

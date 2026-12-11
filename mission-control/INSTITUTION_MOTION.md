@@ -42,10 +42,11 @@ prompt, model reasoning or credential endpoint is introduced.
 
 ## Remaining Instrumentation
 
-The next local increment adds a typed canonical knowledge activity feed; see
+The December 11 deployment adds a typed canonical knowledge activity feed; see
 [`knowledge-activity-telemetry.md`](../docs/runbooks/knowledge-activity-telemetry.md).
 It covers retrieval returns, prepared contexts, canonical publication and explicit
-edge registration. It has not yet been deployed or live-commissioned.
+edge registration. API/director image parity and the Mac authenticated health
+check passed. Comprehensive live-event commissioning remains separate.
 
 This is not certification of every event requested in the design brief. The
 deployed dashboard does not currently provide a complete typed stream connecting each

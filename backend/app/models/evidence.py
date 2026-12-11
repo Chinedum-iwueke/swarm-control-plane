@@ -76,7 +76,10 @@ class CanonicalIdentityAlias(Base):
 
 class CanonicalEvidenceEdge(Base):
     __tablename__ = "canonical_evidence_edges"
-    __table_args__ = (UniqueConstraint("subject_id", "predicate", "object_id"),)
+    __table_args__ = (
+        UniqueConstraint("subject_id", "predicate", "object_id"),
+        Index("ix_evidence_edges_activity", "predicate", "created_at", "id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

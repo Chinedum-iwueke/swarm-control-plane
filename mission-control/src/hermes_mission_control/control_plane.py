@@ -528,6 +528,9 @@ class ControlPlaneClient:
             params["cursor"] = cursor
         return await self._request("GET", "/v1/research/retrieval/activity", params=params)
 
+    async def cognitive_activity(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self._request("GET", "/v1/research/retrieval/cognition", params=params)
+
     async def research_context_pack(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request(
             "POST", "/v1/research/graph/context-packs", json=payload

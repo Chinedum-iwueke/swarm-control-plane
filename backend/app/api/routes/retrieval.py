@@ -1,3 +1,4 @@
+from datetime import datetime
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
@@ -85,6 +86,19 @@ def knowledge_activity(
     from app.services.knowledge_activity import read_activity
 
     return read_activity(db, ORCHESTRATOR_ACCESS, cursor=cursor, limit=limit)
+
+
+@router.get("/cognition")
+def cognitive_activity(
+    db: Annotated[Session, Depends(get_db)],
+    window: str = Query(default="current", pattern="^(current|1h|1d|7d|30d)$"),
+    as_of: datetime | None = None,
+    metric: str | None = Query(default=None, max_length=40),
+    offset: int = Query(default=0, ge=0, le=1000000),
+):
+    from app.services.cognitive_activity import read_cognition
+
+    return read_cognition(db, ORCHESTRATOR_ACCESS, window=window, as_of=as_of, metric=metric, offset=offset)
 
 
 @router.get(

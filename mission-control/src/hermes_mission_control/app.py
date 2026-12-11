@@ -917,6 +917,20 @@ def create_app(
     async def knowledge_activity(cursor: Optional[str] = Query(default=None, max_length=512)) -> dict:
         return await client.knowledge_activity(cursor)
 
+    @app.get("/api/knowledge/cognition")
+    async def cognitive_activity(
+        window: str = Query(default="current", pattern="^(current|1h|1d|7d|30d)$"),
+        as_of: Optional[str] = Query(default=None, max_length=40),
+        metric: Optional[str] = Query(default=None, max_length=40),
+        offset: int = Query(default=0, ge=0, le=1000000),
+    ) -> dict:
+        params = {"window": window, "offset": offset}
+        if as_of:
+            params["as_of"] = as_of
+        if metric:
+            params["metric"] = metric
+        return await client.cognitive_activity(params)
+
     @app.get("/api/knowledge/hybrid-search")
     async def hybrid_knowledge_search(
         q: Annotated[str, Query(min_length=2, max_length=500)],
