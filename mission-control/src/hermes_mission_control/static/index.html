@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#fbfaf7">
   <title>Hermes Mission Control</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/institution.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -23,6 +24,7 @@
         <span class="activity-pulse" aria-hidden="true"></span>
         <strong id="activity-active-count">0 active</strong>
       </button>
+      <button class="icon-button" data-motion-pause title="Pause motion" aria-label="Pause motion"></button>
       <div class="clock"><strong id="clock">--:--</strong><span>UTC</span></div>
       <div class="connection"><span id="health-dot"></span><span id="health">Connecting</span></div>
     </div>
@@ -44,6 +46,7 @@
       <div class="nav-group">
         <p class="nav-label">Systems</p>
         <button class="nav-item" data-view="agents"><span class="nav-glyph">◇</span>Agents</button>
+        <button class="nav-item" data-view="swarm"><span class="nav-glyph">◉</span>Institution</button>
         <button class="nav-item" data-view="infrastructure"><span class="nav-glyph">▦</span>Infrastructure</button>
         <button class="nav-item" data-view="execution"><span class="nav-glyph">⇄</span>Execution</button>
         <button class="nav-item" data-view="research"><span class="nav-glyph">⌁</span>Research</button>
@@ -97,6 +100,10 @@
           <div class="autonomy-hero-control" id="autonomy-hero-control"></div>
         </section>
 
+        <section class="operational-band institution-home" aria-label="Institutional activity">
+          <div class="band-heading"><div><p class="section-kicker">Hermes / five organizations</p><h2>Institutional activity</h2></div><button class="text-button" data-navigate="swarm">Open institution →</button></div>
+          <div id="institution-summary" class="institution-summary"></div>
+        </section>
         <div class="command-grid">
           <div class="command-canvas">
             <section class="operational-band">
@@ -153,6 +160,15 @@
         </div>
       </section>
 
+      <section id="swarm" class="view">
+        <div class="section-heading"><div><p class="eyebrow">Hermes / institutional operations</p><h1>The institution</h1><p id="institution-freshness" class="heading-context">Awaiting verified telemetry</p></div><div id="institution-motion-controls" class="heading-actions"></div></div>
+        <div id="institution-totals" class="institution-totals"></div>
+        <div class="institution-toolbar"><label>Find an agent or task <input id="institution-search" type="search" placeholder="Name, role, task"></label><label>Status <select id="institution-status"><option value="">All states</option><option>active</option><option>waiting</option><option>queued</option><option>idle</option><option>blocked</option><option>failed</option><option>completed</option><option>disconnected</option><option>stale</option><option>unknown</option></select></label></div>
+        <div id="institution-organizations" class="institution-organizations"></div>
+        <section class="institution-operation-band"><div class="band-heading"><h2>Execution &amp; knowledge operations</h2></div><div id="institution-operations"></div></section>
+        <section class="operational-band"><div class="band-heading"><div><p class="section-kicker">Recorded dependencies</p><h2>Work in transit</h2></div></div><div id="institution-handoffs"></div></section>
+        <section class="operational-band"><div class="band-heading"><h2>Institutional event stream</h2><button id="institution-ticker-pause" class="icon-button" title="Pause ticker" aria-label="Pause ticker"></button></div><div id="institution-ticker" tabindex="0" aria-label="Observed task transitions"></div><div id="institution-events"></div></section>
+      </section>
       <section id="autonomy" class="view">
         <div class="section-heading autonomy-heading">
           <div><p class="eyebrow">Continuous evidence-grounded discovery</p><h1>Autonomous Research</h1><p class="heading-context">From institutional evidence to retained scientific outcome</p></div>
@@ -748,6 +764,6 @@
   </aside>
 
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/static/vendor/knowledge-layout.js" defer></script><script src="/static/app.js" defer></script><script src="/static/candidate-blockers.js" defer></script>
+  <script src="/static/vendor/knowledge-layout.js" defer></script><script src="/static/vendor/motion-icons.js" defer></script><script src="/static/institution-state.js" defer></script><script src="/static/app.js" defer></script><script src="/static/institution.js" defer></script><script src="/static/candidate-blockers.js" defer></script>
 </body>
 </html>

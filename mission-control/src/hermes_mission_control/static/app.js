@@ -1,4 +1,4 @@
-const allowedViews = new Set(["command", "autonomy", "work", "activity", "workflows", "missions", "tasks", "proposals", "approvals", "agents", "infrastructure", "execution", "research", "knowledge", "notes", "evidence"]);
+const allowedViews = new Set(["command", "swarm", "autonomy", "work", "activity", "workflows", "missions", "tasks", "proposals", "approvals", "agents", "infrastructure", "execution", "research", "knowledge", "notes", "evidence"]);
 const requestedView = new URLSearchParams(window.location.search).get("view");
 const allowedResearchModes = new Set(["ask", "explore", "library"]);
 const requestedResearchMode = new URLSearchParams(window.location.search).get("workspace");
@@ -1110,6 +1110,7 @@ async function loadDashboard({ silent = false } = {}) {
     state.dashboard = state.demo ? demoDashboard() : await request("/api/dashboard?refresh=true");
     state.dashboardFetchedAt = Date.now();
     state.dashboardRefreshError = null;
+    window.InstitutionMotion?.observe(state.dashboard);
     if (state.demo) loadDemoConversation();
     renderConnectionStatus();
     document.getElementById("demo-banner").hidden = !state.demo;
@@ -1126,6 +1127,7 @@ async function loadDashboard({ silent = false } = {}) {
     if (!state.demo) startOverviewEvents();
   } catch (error) {
     document.getElementById("health").textContent = "Control plane unavailable";
+    window.InstitutionMotion?.disconnect();
     document.getElementById("health-dot").classList.remove("ok");
     if (silent && state.dashboard) {
       state.dashboardRefreshError = error.message;
@@ -3994,6 +3996,9 @@ function renderGraph(graph) {
   const visual = `
     <div class="graph-canvas-shell">
       <div class="graph-canvas-toolbar" role="group" aria-label="Graph zoom controls">
+        <button type="button" class="icon-button" data-graph-fullscreen aria-label="Expand knowledge graph" title="Expand knowledge graph">${window.missionIcon('Maximize')}</button>
+        <button type="button" class="icon-button" data-graph-motion aria-label="Toggle graph presentation motion" title="Toggle graph presentation motion">${window.missionIcon('Play')}</button>
+        <span class="graph-motion-label" hidden>Presentation motion · not live research</span>
         <button type="button" class="icon-button" data-graph-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
         <button type="button" class="icon-button" data-graph-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
         <button type="button" class="icon-button graph-fit" data-graph-zoom="fit" aria-label="Fit graph" title="Fit graph">Fit</button>
@@ -4021,6 +4026,7 @@ function renderGraph(graph) {
       ${graphSelectionPanel(selected, edges, nodeMap)}
     </div>`;
   bindGraphInteractions(nodeMap);
+  window.InstitutionMotion?.graphControls();
   arrangeGraphLabels();
   populateGraphPathControls(nodes);
   renderGraphFindResults();
