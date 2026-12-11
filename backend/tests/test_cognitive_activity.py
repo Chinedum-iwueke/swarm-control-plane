@@ -49,7 +49,9 @@ def test_current_requires_live_lease_and_fresh_execution_not_status_alone():
     assert "last_execution_heartbeat_at >=" in query
     assert "last_execution_heartbeat_at <=" in query
     assert "intelligence" in query and "allowed" in query
-    assert len([m for m in specs.values() if m["section"] == "activity"]) == 11
+    assert len([m for m in specs.values() if m["section"] == "activity"]) == 13
+    assert "alpha_method_design" in compiled(specs["method_design"]["query"])
+    assert "representation" in compiled(specs["representation"]["query"])
     assert specs["reuse"]["query"] is not None
     assert specs["experiments"]["query"] is None
 

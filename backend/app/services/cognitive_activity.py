@@ -48,6 +48,14 @@ TASKS = {
         ),
     ),
     "review": ("Evidence review", Task.task_type == "alpha_strategy_review"),
+    "method_design": ("Method design", Task.task_type == "alpha_method_design"),
+    "representation": (
+        "Representation design",
+        and_(
+            Task.task_type == "alpha_discovery",
+            Task.input_contract["stage"].astext == "representation",
+        ),
+    ),
     "memory": (
         "Institutional memory updates",
         Task.task_type == "research_memory_sync",

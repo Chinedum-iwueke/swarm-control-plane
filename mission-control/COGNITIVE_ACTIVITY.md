@@ -18,7 +18,9 @@ lifecycle; it is not an immutable historical database snapshot.
 - **Center:** distinct mapped cognitive tasks. Current means running with a live
   lease and execution heartbeat no older than 180 seconds. Historical windows
   count tasks created, never tasks presumed active or successful. Mapping covers
-  discovery intelligence/hypothesis, strategy review and research-memory sync.
+  discovery intelligence/hypothesis/representation, method design, strategy review
+  and research-memory sync. Method and representation design are additional
+  configurable dimensions, so their live reasoning episodes are not omitted.
 - **Task categories:** use explicit task types/stages, never guesses from titles.
 - **Ingestion/recovery:** received jobs, not successful publications or active work.
 - **Retrieval:** one evidence-return event per returned source, not queries or use.
