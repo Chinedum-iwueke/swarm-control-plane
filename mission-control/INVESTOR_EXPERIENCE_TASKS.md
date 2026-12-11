@@ -569,8 +569,9 @@ keyboard and reduced motion. Test out-of-order responses and empty categories.
 ### MCUX-031 - Unified telemetry commissioning and remaining source adapters
 
 **Status:** Read-only four-source projection, snapshot/replay UI, bounded transport,
-demo isolation and regression coverage implemented locally on 2026-12-11.
-Live release and full deployed browser commissioning remain pending.
+demo isolation and regression coverage deployed as `14847f6` on 2026-12-11.
+Live API, Mac proxy, authentication and static-asset checks passed. Full deployed
+browser commissioning remains pending; see the telemetry commissioning receipt.
 **Owner:** Control-plane read models and Mission Control.
 **Evidence:** [Telemetry architecture and coverage matrix](TELEMETRY_ARCHITECTURE.md).
 

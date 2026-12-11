@@ -1,7 +1,25 @@
 # Telemetry Verification Receipt - 2026-12-11
 
-**Status: implemented locally; staged real-record integration passed. Not deployed
-or certified across the production Mac proxy/SSE connection.**
+**Status: release `14847f6` deployed to VM2 and the Mac. Staged real-record
+integration and deployed HTTP/proxy checks passed. Full production-browser
+animation and SSE reconnect commissioning remains open.**
+
+## Deployment Verification
+
+- Release `14847f6` pushed to GitHub `main`; VM2 and Mac updated by fast-forward.
+- VM2 API rebuilt and recreated; database remains at `a3d5e8b16f04` (head),
+  with no schema migration required. API reports healthy.
+- All three previously active directors restarted and report active; final runtime
+  parity check returned `ready: true`, no errors, with API and directors on image
+  `sha256:aa2107786597819461aa93c832fb2c8f02b70fcef120e5cab51dba603544191b`.
+- Mac LaunchAgent installed and restarted. Operator authentication and
+  control-plane connectivity checks passed.
+- Deployed Mac `/api/telemetry/snapshot` returned the non-synthetic v1 snapshot.
+- Deployed Mac one-hour event replay returned eight records, with task,
+  knowledge, approval and health sources all reporting `current`.
+- Served `telemetry.js` SHA-256 matches the release:
+  `1bd37801747952b52173deb0787fa07a79a940a607aafd5e64a42b89af2363df`.
+- No autonomy resume, mandate change, backtest or trading action was performed.
 
 ## Verified
 
@@ -77,8 +95,6 @@ from the direct probe.
 
 ## Open Gates
 
-- Deploy candidate backend/proxy/static assets with normal repository rollout and
-  verify API/director image parity and the authenticated Mac connection.
 - Repeat the real-event receipt through deployed transport, including disconnect,
   cursor recovery and worker/authority expiry observations.
 - Resolve the existing static-asset budget failure without raising limits.
