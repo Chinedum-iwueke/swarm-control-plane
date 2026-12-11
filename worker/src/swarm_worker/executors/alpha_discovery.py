@@ -102,7 +102,8 @@ class AlphaDiscoveryExecutor:
         stdout_path = workspace.logs / "alpha-discovery.stdout.log"
         stderr_path = workspace.logs / "alpha-discovery.stderr.log"
         schema_path.write_text(
-            json.dumps(_schema(contract.stage, context=contract.context), sort_keys=True), encoding="utf-8"
+            json.dumps(_schema(contract.stage, context=contract.context,
+                               maximum_candidates=contract.maximum_candidates), sort_keys=True), encoding="utf-8"
         )
         prompt_document = _prompt(contract)
         delivery = None
@@ -113,7 +114,9 @@ class AlphaDiscoveryExecutor:
         from swarm_worker.downstream_contract import deliver, digest
         prompt_document = deliver(prompt_document, workspace, stage=contract.stage,
             name='alpha-discovery', binding={'mandate_digest': contract.mandate_digest,
-                'context_digest': digest(contract.context)})
+                'context_digest': digest(contract.context)},
+            output_schema=json.loads(schema_path.read_text()),
+            consumer='executors.alpha_discovery._normalize_output -> backend/app/services/alpha_discovery.py')
         prompt_path.write_text(prompt_document, encoding="utf-8")
         for path in (schema_path, prompt_path):
             path.chmod(0o600)
@@ -362,7 +365,9 @@ def _normalize_output(stage: str, output: dict, *, context: dict | None = None) 
     return output
 
 
-def _schema(stage: str, *, context: dict | None = None) -> dict:
+def _schema(stage: str, *, context: dict | None = None, maximum_candidates: int = 20) -> dict:
+    if not 1 <= maximum_candidates <= 20:
+        raise ValueError('Discovery generation budget must be between one and twenty candidates')
     string_array = {"type": "array", "items": {"type": "string"}}
     uuid_string = {
         "type": "string",
@@ -499,6 +504,7 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
             "properties": {
                 "representation_plans": {
                     "type": "array",
+                    "maxItems": maximum_candidates,
                     "items": {
                         "type": "object",
                         "additionalProperties": False,
@@ -536,9 +542,9 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                                 "type": "string",
                                 "enum": ["adaptive-representation-plan-v1.0.0"],
                             },
-                            "candidate_key": {"type": "string"},
+                            "candidate_key": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$"},
                             "venue": {"type": "string", "enum": ["bybit", "binance"]},
-                            "instrument": {"type": "string"},
+                            "instrument": {"type": "string", "pattern": "^[A-Z0-9_-]+$", "maxLength": 50},
                             "instruments": {
                                 "type": "array",
                                 "minItems": 1,
@@ -559,7 +565,7 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                                         "selection_rationale",
                                     ],
                                     "properties": {
-                                        "instrument": {"type": "string"},
+                                        "instrument": {"type": "string", "pattern": "^[A-Z0-9_-]+$", "maxLength": 50},
                                         "role": {
                                             "type": "string",
                                             "enum": [
@@ -577,7 +583,7 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                                                 "enum": ["stable", "volatile"],
                                             },
                                         },
-                                        "selection_rationale": {"type": "string"},
+                                        "selection_rationale": {"type": "string", "minLength": 20, "maxLength": 2000},
                                     },
                                 },
                             },
@@ -590,9 +596,9 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                                 "type": "string",
                                 "enum": ["left_closed_left_labeled_complete_bars"],
                             },
-                            "required_fields": string_array,
-                            "minimum_history_observations": {"type": "integer"},
-                            "liquidity_floor_usd": {"type": "number"},
+                            "required_fields": {**string_array, "minItems": 1, "maxItems": 1024},
+                            "minimum_history_observations": {"type": "integer", "minimum": 500, "maximum": 100_000_000},
+                            "liquidity_floor_usd": {"type": "number", "minimum": 0, "maximum": 10_000_000_000},
                             "transformations": {
                                 "type": "array",
                                 "minItems": 1,
@@ -689,12 +695,12 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                                             "type": "string",
                                             "enum": ["stateless", "train_only"],
                                         },
-                                        "rationale": {"type": "string"},
+                                        "rationale": {"type": "string", "minLength": 20, "maxLength": 2000},
                                     },
                                 },
                             },
-                            "transformation_rationale": {"type": "string"},
-                            "rejected_alternatives": string_array,
+                            "transformation_rationale": {"type": "string", "minLength": 20, "maxLength": 4000},
+                            "rejected_alternatives": {**string_array, "minItems": 1, "maxItems": 20},
                             "selection_data_boundary": {
                                 "type": "string",
                                 "enum": ["metadata_predictors_only_no_targets"],
@@ -708,6 +714,14 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                 }
             },
         }
+        if 'raw_candidates' in (context or {}):
+            keys = [candidate['candidate_key'] for candidate in context['raw_candidates']]
+            if len(set(keys)) != len(keys) or len(keys) > maximum_candidates:
+                raise ValueError('Representation inputs exceed the unique authorized candidate budget')
+            plans = schema['properties']['representation_plans']
+            plans.update(minItems=len(keys), maxItems=len(keys))
+            if keys:
+                plans['items']['properties']['candidate_key']['enum'] = sorted(keys)
         if not recovery and (context or {}).get("method_design_policy", {}).get("require_choice_classification"):
             from swarm_worker.design_decisions import decision_schema
             plan_schema = schema["properties"]["representation_plans"]["items"]
@@ -934,6 +948,7 @@ def _schema(stage: str, *, context: dict | None = None) -> dict:
                  }}]},
             "candidates": {
                 "type": "array",
+                "maxItems": maximum_candidates,
                 "items": {
                     "type": "object",
                     "additionalProperties": False,

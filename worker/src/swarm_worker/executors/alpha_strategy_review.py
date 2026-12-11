@@ -270,7 +270,8 @@ class AlphaStrategyReviewExecutor:
         from swarm_worker.downstream_contract import deliver
         prompt.write_text(deliver(prompt.read_text(encoding='utf-8'), workspace,
             stage='review', name='strategy-review', binding={'subject_digest': contract.subject_digest,
-                'bulletproof_source_commit': contract.base_ref}), encoding='utf-8')
+                'bulletproof_source_commit': contract.base_ref}, output_schema=document,
+            consumer='parse_strategy_review -> stage-specific evidence/coverage validators'), encoding='utf-8')
         for path in (schema, prompt):
             path.chmod(0o600)
         started_at, started = datetime.now(UTC), time.monotonic()

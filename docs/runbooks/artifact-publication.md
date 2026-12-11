@@ -102,9 +102,13 @@ were preserved with three completion references and no additional model calls.
 Manifest SHA-256: `f17fdaf9bbd8ef6c217694490579cb4dd16cb59f94a05e4eb85e105e4ca1c293`.
 This was local checkpoint recovery, not a retroactive successful-task declaration.
 
-Review successor `77400fdb-f941-4fa7-ac04-70d24f27e450` was registered awaiting
-activation, digest `6c298d6b0daa9c4d457f5bfdfd9a7d086cfbdd3cc59f8cbf21b354ceb2c2e1ae`.
+Review successor `77400fdb-f941-4fa7-ac04-70d24f27e450` was activated with founder
+approval at 13:14:35 UTC, digest `6c298d6b0daa9c4d457f5bfdfd9a7d086cfbdd3cc59f8cbf21b354ceb2c2e1ae`.
 It carries the unchanged corrected proposal and complete retained evidence into
 zero author calls/corrections, one static refresh and fresh independent reviews.
-Its deadline is December 11 at 15:08:10 UTC. Fresh production publication/review
-has **not** yet been observed; activation remains separately required.
+Its deadline is December 11 at 15:08:10 UTC. Fresh production publication succeeded,
+and the live manifest endpoint returned HTTP 200. Both reviews completed: causality
+approved, specification rejected a square-root replay-definition finding. The
+campaign deferred at its correction-authority boundary, not publication failure.
+See [pipeline alignment audit](pipeline-producer-consumer-alignment.md) for receipt
+identities, remaining uncertainty and the boundary-by-boundary inspection scope.

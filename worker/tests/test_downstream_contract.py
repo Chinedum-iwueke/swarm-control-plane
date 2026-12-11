@@ -29,3 +29,21 @@ def test_unknown_stage_rejected_before_writing(tmp_path):
     with pytest.raises(ValueError):
         deliver('input', SimpleNamespace(artifacts=tmp_path), stage='invented', name='call')
     assert not list(tmp_path.iterdir())
+
+
+def test_exact_output_schema_and_consumer_are_bound_to_delivery(tmp_path):
+    workspace = SimpleNamespace(artifacts=tmp_path, plan=SimpleNamespace(
+        resolved_base_commit='a'*40, repository='bulletproof_bt', task_id='task', attempt_number=1))
+    schema = {'type': 'object', 'required': ['decision'], 'properties': {
+        'decision': {'type': 'string', 'enum': ['accept', 'reject']}}, 'additionalProperties': False}
+    prompt = deliver('Original context', workspace, stage='review', name='review',
+                     output_schema=schema, consumer='review_validator')
+    trace = json.loads((tmp_path/'review.downstream-delivery.json').read_text())
+    assert trace['output_schema'] == schema
+    expected = trace['contract']['output_expectation']
+    assert expected['output_schema_digest'] == digest(schema)
+    assert expected['consumer'] == 'review_validator'
+    assert expected['required_top_level_fields'] == ['decision']
+    assert digest(schema) in prompt
+    with pytest.raises(ValueError, match='consuming validator'):
+        deliver('input', workspace, stage='review', name='bad', output_schema=schema)

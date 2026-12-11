@@ -1355,8 +1355,18 @@ class EngineeringMissionExecutor:
         if workspace.plan.repository == 'bulletproof_bt':
             from swarm_worker.downstream_contract import deliver
             stage = 'review' if 'review' in name else 'method' if name.startswith('method-') else 'engineering'
+            output_schema = None
+            if '--output-schema' in args:
+                schema_path = Path(args[args.index('--output-schema') + 1])
+                if not schema_path.is_absolute():
+                    schema_path = workspace.repository / schema_path
+                output_schema = json.loads(schema_path.read_text(encoding='utf-8'))
             prompt = deliver(prompt, workspace, stage=stage, name=name,
-                binding={'bulletproof_source_commit': workspace.plan.resolved_base_commit})
+                binding={'bulletproof_source_commit': workspace.plan.resolved_base_commit},
+                output_schema=output_schema,
+                consumer='bounded_episode_action_validation' if stage == 'method' else
+                         'independent_code_review_validation' if stage == 'review' else
+                         'native_strategy_contract_probe_and_focused_tests')
         stdout_path = workspace.logs / f"{name}.stdout.log"
         stderr_path = workspace.logs / f"{name}.stderr.log"
         prompt_path = workspace.artifacts / f"{name}.prompt.txt"

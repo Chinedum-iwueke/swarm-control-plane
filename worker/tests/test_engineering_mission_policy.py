@@ -1539,6 +1539,8 @@ async def test_codex_subprocess_disables_unbudgeted_delegation(
     workspace = SimpleNamespace(**{
         name: tmp_path / name for name in ("repository", "artifacts", "logs")
     })
+    workspace.plan = SimpleNamespace(repository='bulletproof_bt', resolved_base_commit='a' * 40,
+                                     task_id='subprocess-test', attempt_number=1)
     executor = EngineeringMissionExecutor(
         codex_home=tmp_path / "codex-home", codex_model="test",
         timeout_seconds=10, heartbeat_interval_seconds=1,
@@ -1583,6 +1585,8 @@ async def test_codex_subprocess_survives_temporary_heartbeat_outage(
         repository=repository,
         artifacts=artifacts,
         logs=logs,
+        plan=SimpleNamespace(repository='bulletproof_bt', resolved_base_commit='a' * 40,
+                             task_id='heartbeat-test', attempt_number=1),
     )
     codex_home = tmp_path / "codex-home"
     codex_home.mkdir()
@@ -1632,6 +1636,8 @@ async def test_codex_subprocesses_share_credential_read_lock(
             repository=repository,
             artifacts=artifacts,
             logs=logs,
+            plan=SimpleNamespace(repository='bulletproof_bt', resolved_base_commit='a' * 40,
+                                 task_id=name, attempt_number=1),
         )
 
     executor = EngineeringMissionExecutor(
@@ -1844,9 +1850,9 @@ def test_rejected_review_retains_patch_and_structured_findings(tmp_path: Path) -
 
     assert result.retryable is False
     assert result.artifacts == [
+        "artifacts/changes.patch",
         "artifacts/coder-summary.md",
         "artifacts/review.json",
-        "artifacts/changes.patch",
     ]
     assert result.summary["independent_review"]["approved"] is False
 
