@@ -888,7 +888,7 @@ def test_ready_packet_publication_is_idempotent_and_stops_before_engineering(mon
     task.plan_digest = '1'*64
     monkeypatch.setattr(service, 'materialize_method_task', lambda *_: task)
     monkeypatch.setattr(evaluator_routing, 'task_producer_identity', lambda *_: {'agent_id': 'producer'})
-    monkeypatch.setattr(service, 'route_method_review', lambda *_: (SimpleNamespace(status='assigned'), None))
+    monkeypatch.setattr(service, 'route_method_review', lambda *_: (SimpleNamespace(status='assigned', blocked_reason={}), None))
     published = []
     monkeypatch.setattr(alpha_campaign, '_append_event', lambda *args: published.append(args[-1]))
     db.scalar.side_effect = [None]

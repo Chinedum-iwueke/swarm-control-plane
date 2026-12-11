@@ -1753,6 +1753,8 @@ def test_alpha003_compiler_boolean_cannot_authorize_execution(monkeypatch, mutat
 def test_routed_review_tasks_preserve_subject_profile_and_source_without_execution(
     monkeypatch,
 ):
+    dispatch = MagicMock()
+    monkeypatch.setattr('app.services.evaluator_readiness.reconcile_dispatch', dispatch)
     assignment = SimpleNamespace(
         id=uuid4(), evaluator_profile_id=uuid4(), review_kind="strategy_spec"
     )

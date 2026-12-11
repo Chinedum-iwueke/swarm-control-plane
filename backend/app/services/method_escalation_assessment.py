@@ -145,6 +145,9 @@ def assess_escalation(db, campaign, task):
         route = db.get(EvaluationRoute, previous.payload['route_id'])
         if route is None:
             raise ValueError('Escalation assessment route missing')
+    if route.status == 'blocked':
+        from app.services.evaluator_routing import retry_blocked_route
+        route = retry_blocked_route(db, route)
     _materialize_strategy_review_tasks(db, route, subject, qualification)
     reviews = validated_alpha_strategy_reviews(db, route, subject_digest=digest(subject),
         producer_agent_id=identity['agent_id'], required_review_kinds=('method_escalation_assessment',))
@@ -177,7 +180,8 @@ def assess_escalation(db, campaign, task):
                 raise ValueError('Recorded assessment failure changed')
             return {'pending': True}
         campaign.phase = 'independent_method_review'
-        campaign.next_action = ('restore_method_escalation_routing' if route.status == 'blocked'
+        campaign.next_action = ('restore_independent_reviewer_capacity' if route.blocked_reason.get('category') == 'evaluator_dispatch_stalled'
+                                else 'restore_method_escalation_routing' if route.status == 'blocked'
                                 else 'await_independent_method_escalation_assessment')
         return {'pending': True}
     if len(reviews) != 1 or not isinstance(reviews[0], MethodEscalationReview):

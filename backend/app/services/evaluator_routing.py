@@ -428,6 +428,8 @@ def create_route(db: Session, payload: EvaluationRouteCreate) -> EvaluationRoute
 
 
 def _active_profiles(db: Session) -> list[EvaluatorProfile]:
+    from app.services.evaluator_readiness import profile_readiness
+    now = datetime.now(UTC)
     rows = db.execute(
         select(EvaluatorProfile, Agent)
             .join(Agent, Agent.id == EvaluatorProfile.agent_id)
@@ -436,14 +438,7 @@ def _active_profiles(db: Session) -> list[EvaluatorProfile]:
     ).all()
     current = []
     for profile, agent in rows:
-        runtime = (
-            "/".join(filter(None, [agent.runtime, agent.runtime_version]))
-        )
-        if (
-            agent.is_enabled
-            and profile.machine == agent.machine
-            and profile.runtime == runtime
-        ):
+        if profile_readiness(profile, agent, now=now) is None:
             current.append(profile)
     return current
 
@@ -491,7 +486,9 @@ def _assign_route(
 ) -> EvaluationRoute:
     selected, blocked = _route_profiles(profiles, payload)
     if blocked:
-        blocked = {**blocked, "evaluator_catalog_digest": _catalog_digest(profiles)}
+        blocked = {**blocked, "evaluator_catalog_digest": _catalog_digest(profiles),
+            "owner": "evaluator_runtime_operator",
+            "recovery_condition": "An independent evaluator must have an online heartbeat, current identity and required capabilities; routing retries when the eligible catalog changes."}
         route.status = "blocked"
         route.blocked_reason = blocked
         append_event(db, route, "route_blocked", "evaluator-router", blocked)

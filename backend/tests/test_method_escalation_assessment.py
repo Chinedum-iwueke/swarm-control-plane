@@ -122,7 +122,7 @@ def test_independent_route_is_opt_in_idempotent_and_advisory(monkeypatch):
         model_family='fixture', runtime='fixture', context_group=str(uuid4()), package_digest='a'*64)
     monkeypatch.setattr(service, 'build_assessment_packet', lambda _: packet)
     monkeypatch.setattr(evaluator_routing, 'task_producer_identity', lambda *_: producer)
-    route = SimpleNamespace(id=uuid4(), status='assigned')
+    route = SimpleNamespace(id=uuid4(), status='assigned', blocked_reason={})
     create = MagicMock(return_value=route)
     monkeypatch.setattr(evaluator_routing, 'create_route', create)
     validate = MagicMock(return_value=None)
@@ -184,7 +184,7 @@ def test_terminal_review_without_valid_receipt_is_not_an_indefinite_wait(monkeyp
     task = SimpleNamespace(id=uuid4(), input_contract={'candidate_id': str(uuid4())})
     producer = dict(agent_id=str(uuid4()), machine='vm1-developer', provider='codex',
         model_family='fixture', runtime='fixture', context_group=str(uuid4()), package_digest='a'*64)
-    route = SimpleNamespace(id=uuid4(), status='assigned')
+    route = SimpleNamespace(id=uuid4(), status='assigned', blocked_reason={})
     reviewer = SimpleNamespace(id=uuid4(), status=status, failure={'reason': 'synthetic transport failure'})
     monkeypatch.setattr(service, 'require_assessment_authority', lambda *_: packet)
     monkeypatch.setattr(evaluator_routing, 'task_producer_identity', lambda *_: producer)

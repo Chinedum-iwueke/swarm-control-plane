@@ -46,6 +46,8 @@ def campaign_observation(campaign, events, *, now=None):
         state, reason = 'unknown', 'reconciliation_' + freshness
     elif campaign.next_action == 'restore_requirements_clock_lineage':
         state, reason = 'blocked', 'missing_requirements_clock_lineage'
+    elif campaign.next_action == 'restore_independent_reviewer_capacity':
+        state, reason = 'blocked', 'evaluator_dispatch_stalled'
     else:
         state, reason = 'recorded', 'lifecycle_not_execution_activity'
     return {'state': state, 'reason': reason, 'observed_at': current.isoformat(),

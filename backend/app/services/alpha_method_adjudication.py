@@ -49,13 +49,17 @@ def adjudicate_method(db, campaign, task, packet, identity, original_route, revi
         route = db.get(EvaluationRoute, previous.payload['route_id'])
         if route is None:
             raise ValueError('Method adjudication route missing')
+    if route.status == 'blocked':
+        from app.services.evaluator_routing import retry_blocked_route
+        route = retry_blocked_route(db, route)
     _materialize_strategy_review_tasks(db, route, subject, qualification)
     decisions = validated_alpha_strategy_reviews(db, route, subject_digest=digest(subject),
         producer_agent_id=identity['agent_id'], excluded_agent_ids=[i['agent_id'] for i in excluded],
         excluded_identities=excluded, required_review_kinds=('method_adjudication',))
     if decisions is None:
         campaign.phase = 'independent_method_review'
-        campaign.next_action = ('restore_method_adjudication_routing' if route.status == 'blocked'
+        campaign.next_action = ('restore_independent_reviewer_capacity' if route.blocked_reason.get('category') == 'evaluator_dispatch_stalled'
+                                else 'restore_method_adjudication_routing' if route.status == 'blocked'
                                 else 'await_independent_method_adjudication')
         return {'pending': True}
     judges = current_review_identities(db, route, expected_count=1)

@@ -1824,6 +1824,9 @@ def _materialize_strategy_review_tasks(
             raise HTTPException(409, str(exc)) from exc
         persist_new_task(db, task)
 
+    from app.services.evaluator_readiness import reconcile_dispatch
+    reconcile_dispatch(db, route)
+
 
 def _current_agent_runtime(agent: Agent | None) -> str:
     if agent is None:
@@ -2624,7 +2627,9 @@ def _advance_governed_pipeline_ready(db: Session, campaign: AlphaCampaign) -> Ta
         return None
     if not alpha_strategy_reviews_approved(db, review_route, **review_arguments):
         campaign.phase = "independent_strategy_review"
-        campaign.next_action = "route_independent_strategy_review"
+        campaign.next_action = ("restore_independent_reviewer_capacity"
+            if review_route.blocked_reason.get('category') == 'evaluator_dispatch_stalled'
+            else "route_independent_strategy_review")
         campaign.terminal_reason = {
             "category": "independent_strategy_review_pending",
             "subject": subject,

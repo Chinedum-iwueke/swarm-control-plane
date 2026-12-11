@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -73,12 +74,16 @@ def test_active_profiles_excludes_runtime_drift() -> None:
     agents = {
         TWO: SimpleNamespace(
             is_enabled=True,
+            last_heartbeat_at=datetime.now(UTC),
+            capabilities=current.capabilities,
             machine=current.machine,
             runtime="codex-cli",
             runtime_version="pinned",
         ),
         THREE: SimpleNamespace(
             is_enabled=True,
+            last_heartbeat_at=datetime.now(UTC),
+            capabilities=stale.capabilities,
             machine=stale.machine,
             runtime="hermes",
             runtime_version="0.3.2",
@@ -524,6 +529,7 @@ def profile(
 ) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
+        status='active',
         agent_id=agent_id,
         review_kinds=[kind],
         capabilities=["independent-review"],

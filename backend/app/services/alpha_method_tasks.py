@@ -639,6 +639,8 @@ def advance_method_task(db, campaign, source, parent, request):
                 campaign.status = 'needs_attention'
                 campaign.terminal_reason = {'category': campaign.next_action, 'task_id': str(engineering.id)}
             return engineering
+    elif route.blocked_reason.get('category') == 'evaluator_dispatch_stalled':
+        campaign.next_action = 'restore_independent_reviewer_capacity'
     elif route.status == 'blocked':
         campaign.next_action = 'restore_independent_method_review_routing'
     # Accepted review still needs native-plan custody before engineering.

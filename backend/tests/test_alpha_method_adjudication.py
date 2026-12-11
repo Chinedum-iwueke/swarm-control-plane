@@ -113,7 +113,7 @@ def test_adjudication_route_excludes_both_reviewers_and_reuses_publication(monke
                     runtime='fixture', context_group=str(uuid4()), package_digest='a'*64)
     producer, reviewers = identity(), [identity(), identity()]
     original = SimpleNamespace(id=uuid4(), policy={})
-    route = SimpleNamespace(id=uuid4(), status='assigned')
+    route = SimpleNamespace(id=uuid4(), status='assigned', blocked_reason={})
     monkeypatch.setattr(alpha_method_tasks, 'require_current_method_authority', lambda *_: None)
     monkeypatch.setattr(alpha_method_tasks, 'current_review_identities', lambda *_, **__: reviewers)
     create = MagicMock(return_value=route)
