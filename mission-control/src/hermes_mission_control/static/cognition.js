@@ -27,8 +27,8 @@
     const activity=data.measurements.filter(m=>m.section==='activity');
     const shown=activity.filter(m=>!hidden.has(m.key));
     const center=data.measurements.find(m=>m.section==='center');
-    el('cognitive-count').textContent=center?.count ?? 'Unavailable';
-    el('cognitive-unit').textContent=center?.unit || '';
+    el('cognitive-count').textContent=center?.count ?? '\u2014';
+    el('cognitive-unit').textContent=center?.available ? center.unit : 'Activity unavailable';
     el('cognitive-status').textContent=`Observed ${formatDate(data.as_of)}. Counts include currently accessible records only.`;
     el('cognitive-learning-window').textContent=`Published records: ${formatDate(data.since)} to ${formatDate(data.as_of)}${data.window==='current'?' (last 15 minutes)':''}.`;
     const button = m => `<button type="button" data-cognitive-metric="${esc(m.key)}" aria-pressed="${m.key===selected}" title="${esc(m.note || m.unit)}"><span>${esc(m.label)}</span><b>${m.count ?? '\u2014'}</b><small>${esc(m.unit)}</small></button>`;
