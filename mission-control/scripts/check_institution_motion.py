@@ -90,6 +90,7 @@ async def check(url: str, executable: str | None, output: Path) -> None:
         await page.emulate_media(reduced_motion="no-preference")
         await page.evaluate("navigate('knowledge');setResearchMode('explore')")
         event["id"] = "fresh-activity-fixture"
+        await page.locator('#graph').scroll_into_view_if_needed()
         event["occurred_at"] = await page.evaluate("new Date().toISOString()")
         await page.evaluate("InstitutionMotion.refreshKnowledge()")
         assert await page.locator(".institution-graph-event").count() == 1

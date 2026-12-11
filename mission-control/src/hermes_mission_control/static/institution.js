@@ -74,6 +74,8 @@
     if (!enabled()) return;
     [...document.querySelectorAll(selector)].slice(0,3).forEach(el => {
       if (!el.getClientRects().length) return;
+      const bounds = el.getBoundingClientRect();
+      if (bounds.bottom <= 0 || bounds.top >= innerHeight || bounds.right <= 0 || bounds.left >= innerWidth) return;
       el.classList.remove(kind); void el.offsetWidth; el.classList.add(kind);
       el.addEventListener('animationend', () => el.classList.remove(kind), {once:true});
     });
@@ -159,7 +161,7 @@
       if (/ingest/.test(e.type)) pulse('#library');
       e.references.forEach(ref => {
         pulse(`[data-graph-node="${CSS.escape(ref)}"]`, 'institution-graph-event');
-        pulse(`[data-edge-source="${CSS.escape(ref)}"]`, 'institution-traversal');
+        // A task reference is not evidence that an outgoing relationship was traversed.
       });
     });
   }
@@ -202,7 +204,7 @@
   // One slow clock for freshness and explicitly labeled presentation focus; no perpetual force simulation.
   setInterval(() => {
     if (document.hidden) return;
-    pollKnowledge();
+    if (!window.InstitutionTelemetry) pollKnowledge();
     if (snapshot) render();
     if (presentation && enabled() && state.activeView === 'knowledge' && Date.now()-lastRotation>10000) {
       const nodes=[...document.querySelectorAll('.graph-node-svg')];
@@ -215,9 +217,18 @@
       lastRotation=Date.now();
     }
   }, 10000);
-  window.InstitutionMotion = {observe, disconnect(){disconnected=true;render();}, render, graphControls, refreshKnowledge:pollKnowledge};
+  window.InstitutionMotion = {observe, disconnect(){disconnected=true;render();}, render, graphControls, refreshKnowledge:pollKnowledge,
+    recorded(items) {
+      items.slice(0,3).forEach(event => {
+        if (state.graphScope === 'canonical' && event.object_id) pulse(`[data-graph-node="${CSS.escape(event.object_id)}"]`, 'institution-graph-event');
+        if (state.graphScope === 'canonical' && event.details?.edge_id) pulse(`[data-graph-edge="${CSS.escape(event.details.edge_id)}"]`, 'institution-traversal');
+        if (event.agent_id) pulse(`[data-institution-agent="${CSS.escape(event.agent_id)}"]`);
+        if (event.kind.startsWith('experiment.')) pulse('#active-execution');
+      });
+    }
+  };
   if (state.dashboard) observe(state.dashboard);
   if (state.demo) document.getElementById('knowledge-activity-status').textContent='Demonstration mode · canonical events disabled';
-  else pollKnowledge();
+  // The unified telemetry controller owns live polling; the legacy reader remains callable for compatibility.
   applyMotion();
 })();

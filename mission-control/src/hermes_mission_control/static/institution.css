@@ -77,6 +77,13 @@
 @keyframes institution-heartbeat { 50% { box-shadow:0 0 0 3px var(--green-soft); } }
 @keyframes institution-pulse { 25% { background-color:var(--green-soft); box-shadow:inset 3px 0 var(--green); } }
 @keyframes institution-count { 40% { color:var(--green); transform:translateY(-2px); } }
+.telemetry-controls { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:12px 0; }
+.telemetry-controls label { display:flex; align-items:center; gap:8px; }
+#telemetry-inspector pre { max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+#telemetry-panel .institution-event button { text-align:left; overflow-wrap:anywhere; min-width:0; }
+#telemetry-panel .institution-event button { background:transparent; color:inherit; font:inherit; border:0; padding:8px 2px; cursor:pointer; }
+#telemetry-panel .institution-event button:hover { text-decoration:underline; }
+#telemetry-panel .institution-event button:focus-visible { outline:2px solid var(--green); outline-offset:2px; }
 @keyframes institution-traverse { 50% { opacity:.5; transform:translateX(5px); stroke:var(--green); } }
 @keyframes institution-edge-traverse { from { stroke-dashoffset:32; } to { stroke-dashoffset:0; } }
 @keyframes institution-ticker { to { transform:translateX(min(0px,calc(-100% + 500px))); } }

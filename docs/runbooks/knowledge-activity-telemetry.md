@@ -1,5 +1,11 @@
 # Knowledge Activity Telemetry
 
+The unified projection and current UI delivery contract are documented in
+[`mission-control/TELEMETRY_ARCHITECTURE.md`](../../mission-control/TELEMETRY_ARCHITECTURE.md).
+That increment replaces automatic standalone activity polling with shared
+bounded replay and isolates supplemental activity inserts using savepoints.
+The original deployment record below is retained as historical evidence.
+
 ## Scope and Source Audit
 
 Deployed December 11, 2026 as `34c1e54d9`. VM2 migration

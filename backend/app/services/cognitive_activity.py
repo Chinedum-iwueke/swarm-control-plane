@@ -14,9 +14,6 @@ from app.models.evidence import CanonicalEvidenceEdge as Edge
 from app.models.evidence import (
     CanonicalEvidenceObject as Object,
 )
-from app.models.evidence import (
-    EvidenceLifecycleState,
-)
 from app.models.ingestion import (
     ScientificIngestionJob as Ingestion,
 )
@@ -30,6 +27,7 @@ from app.models.surveillance import (
     SurveillanceSource as Source,
 )
 from app.models.task import Task
+from app.services.lifecycle import is_active_expression
 
 WINDOWS = {"current": 900, "1h": 3600, "1d": 86400, "7d": 604800, "30d": 2592000}
 TASKS = {
@@ -97,14 +95,10 @@ def visible_ids(access):
     classes = (
         ["public"] if access.max_access_class == "public" else ["public", "internal"]
     )
-    return (
-        select(Object.id)
-        .join(EvidenceLifecycleState, EvidenceLifecycleState.object_id == Object.id)
-        .where(
-            Object.access_class.in_(classes),
-            EvidenceLifecycleState.state == "active",
-            project_filter(Object, access),
-        )
+    return select(Object.id).where(
+        Object.access_class.in_(classes),
+        is_active_expression(),
+        project_filter(Object, access),
     )
 
 

@@ -3,14 +3,18 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.security import require_orchestrator
 from app.db.session import get_db
 from app.models.observability import AlertRoutingEvent, RoutedServiceAlert
 from app.schemas.observability import AlertAction, ObservabilityEvaluationRequest
-from app.services.observability import evaluate_observability, transition_alert
+from app.services.observability import (
+    evaluate_observability,
+    read_observability,
+    transition_alert,
+)
 
 router = APIRouter(
     prefix="/v1/observability",
@@ -21,7 +25,9 @@ router = APIRouter(
 
 @router.get("/overview")
 def overview(db: Annotated[Session, Depends(get_db)]):
-    return evaluate_observability(db)
+    db.execute(text("SET TRANSACTION READ ONLY"))
+    db.execute(text("SET LOCAL statement_timeout = 1500"))
+    return read_observability(db)
 
 
 @router.post("/evaluate")

@@ -32,6 +32,26 @@ class FakeControlPlane:
     async def close(self) -> None:
         self.closed = True
 
+    async def telemetry_snapshot(self):
+        return {
+            "schema_version": "mission-control-telemetry-v1",
+            "tasks": [],
+            "agents": [],
+            "synthetic": False,
+        }
+
+    async def telemetry_events(self, *, window="live", cursor=None):
+        from hermes_mission_control.control_plane import ControlPlaneError
+
+        if cursor == "expired":
+            raise ControlPlaneError("internal detail must not leak", status_code=409)
+        return {
+            "events": [],
+            "window": window,
+            "next_cursor": cursor,
+            "synthetic": False,
+        }
+
     async def dashboard(self, *, refresh: bool = False) -> dict:
         return {
             "health": {"status": "ok"},
@@ -549,7 +569,7 @@ def test_execution_workspace_is_environment_explicit_and_digest_safe(
     assert "machineInventory" in script
     assert "vps1-execution" in script
     assert "exec2-lagos" not in script
-    assert 'Date.parse(agent.last_heartbeat_at)' in script
+    assert "Date.parse(agent.last_heartbeat_at)" in script
     assert 'return agent.presence || "unknown"' in script
     assert "receipt_digest" in script
     assert "projection_digest" in script
@@ -989,7 +1009,11 @@ def test_landscape_search_uses_canonical_hybrid_retrieval(
     with TestClient(create_app(settings, control_plane=fake)) as client:
         response = client.get(
             "/api/knowledge/hybrid-search",
-            params={"q": "funding momentum", "project": "systematic-research", "limit": 8},
+            params={
+                "q": "funding momentum",
+                "project": "systematic-research",
+                "limit": 8,
+            },
         )
     assert response.status_code == 200
     assert fake.retrieval_payload == {
@@ -1257,6 +1281,23 @@ def test_research_upload_is_canonical_and_reconciled(
     assert fake.ingestion["source"]["title"] == "A bounded research paper"
     assert fake.reconciliation["items"][0]["disposition"] == "canonical"
     assert response.json()["passages"] == 1
+
+
+def test_telemetry_proxy_preserves_reset_status_and_rejects_invalid_bounds(settings):
+    with TestClient(create_app(settings, control_plane=FakeControlPlane())) as client:
+        assert client.get("/api/telemetry/snapshot").json()["synthetic"] is False
+        assert client.get("/api/telemetry/events?window=1d").json()["window"] == "1d"
+        response = client.get("/api/telemetry/events?cursor=expired")
+        assert response.status_code == 409
+        assert "internal detail" not in response.text
+        assert client.get("/api/telemetry/events?window=forever").status_code == 422
+        assert (
+            client.get(
+                "/api/telemetry/events", params={"cursor": "a" * 4097}
+            ).status_code
+            == 422
+        )
+        assert client.post("/api/telemetry/events", json={}).status_code == 405
 
 
 def test_overview_stream_requires_a_same_origin_loopback_session(settings):

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from datetime import UTC, datetime, timedelta
+from functools import wraps
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, load_only
 
 from app.models.agent_context import AgentContextManifest
 from app.models.evidence import CanonicalEvidenceAuditEvent as Event
@@ -17,6 +20,7 @@ from app.models.evidence import CanonicalEvidenceEdge, EvidenceLifecycleState
 from app.models.evidence import CanonicalEvidenceObject as Object
 from app.models.task import Task
 from app.services.evidence import EvidenceAccessContext
+from app.services.lifecycle import INACTIVE_STATES, is_active_expression
 
 KINDS = {
     "created": "knowledge.published",
@@ -27,6 +31,26 @@ KINDS = {
 LEVELS = {"public": 0, "internal": 1, "restricted": 2, "protected": 3}
 
 
+def supplemental_activity(function):
+    """An optional activity insert cannot roll back valid authoritative work."""
+
+    @wraps(function)
+    def record(db, *args, **kwargs):
+        # Flush required parent work outside the optional savepoint: its errors must surface.
+        db.flush()
+        try:
+            with db.begin_nested():
+                function(db, *args, **kwargs)
+                db.flush()
+        except SQLAlchemyError:
+            logging.getLogger(__name__).warning(
+                "Supplemental knowledge activity unavailable: %s", function.__name__
+            )
+
+    return record
+
+
+@supplemental_activity
 def record_retrieval(
     db: Session, hits: list[dict], channels: list[str], actor: str, *, task_id=None
 ) -> None:
@@ -52,6 +76,7 @@ def record_retrieval(
     db.flush()
 
 
+@supplemental_activity
 def record_context(db: Session, manifest) -> None:
     for item in manifest.context_pack["items"]:
         db.add(
@@ -72,6 +97,7 @@ def record_context(db: Session, manifest) -> None:
         )
 
 
+@supplemental_activity
 def record_relationship(db: Session, edge, actor: str) -> None:
     db.add(
         Event(
@@ -144,7 +170,13 @@ def _cursor(stamp: datetime, identifier: UUID) -> str:
 
 
 def read_activity(
-    db: Session, access: EvidenceAccessContext, *, cursor=None, limit=50, now=None
+    db: Session,
+    access: EvidenceAccessContext,
+    *,
+    cursor=None,
+    limit=50,
+    now=None,
+    until=None,
 ):
     now = now or datetime.now(UTC)
     stamp, identifier = _decode(cursor, now)
@@ -157,13 +189,14 @@ def read_activity(
     ]
     statement = (
         select(Event, Object)
+        .options(load_only(Object.id, Object.object_type, Object.project, Object.access_class))
         .join(Object, Object.id == Event.object_id)
-        .join(EvidenceLifecycleState, EvidenceLifecycleState.object_id == Object.id)
         .where(
             Event.event_type.in_(KINDS),
             Object.access_class.in_(classes),
-            EvidenceLifecycleState.state == "active",
-            Event.created_at <= now,
+            is_active_expression(),
+            Event.created_at >= stamp,
+            Event.created_at <= (until or now),
             or_(
                 Event.created_at > stamp,
                 and_(Event.created_at == stamp, Event.id > identifier),
@@ -226,8 +259,7 @@ def read_activity(
                 )
                 if (
                     not endpoint
-                    or not lifecycle
-                    or lifecycle.state != "active"
+                    or (lifecycle is not None and lifecycle.state in INACTIVE_STATES)
                     or endpoint.access_class not in classes
                     or (
                         "*" not in access.projects

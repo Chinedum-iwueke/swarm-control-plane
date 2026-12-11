@@ -1153,12 +1153,14 @@ function startOverviewEvents() {
   const source = new EventSource(`/api/overview/events${query}`);
   state.overviewEventSource = source;
   source.onopen = () => {
+    document.dispatchEvent(new CustomEvent('institution.transport', {detail:'connected'}));
     state.overviewReconnectAttempts = 0;
     state.overviewPollingFallback = false;
   };
   source.addEventListener("overview.changed", queueOverviewRefresh);
   source.addEventListener("overview.unavailable", queueOverviewRefresh);
   source.addEventListener("overview.cursor_expired", () => {
+    document.dispatchEvent(new CustomEvent('institution.transport', {detail:'reset'}));
     state.overviewEventCursor = null;
     queueOverviewRefresh();
   });
@@ -1167,11 +1169,13 @@ function startOverviewEvents() {
     source.close();
     state.overviewEventSource = null;
     state.overviewPollingFallback = true;
+    document.dispatchEvent(new CustomEvent('institution.transport', {detail:'disconnected'}));
     scheduleOverviewReconnect();
   };
 }
 
 function queueOverviewRefresh(event) {
+  document.dispatchEvent(new CustomEvent('institution.changed'));
   const eventId = event?.lastEventId;
   if (eventId) {
     const previous = Number(state.overviewEventCursor || 0);

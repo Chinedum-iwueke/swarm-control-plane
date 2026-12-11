@@ -107,7 +107,12 @@ def test_query_filters_before_pagination_and_uses_deterministic_order():
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )
     sql = str(query)
-    assert "evidence_lifecycle_states.state = 'active'" in sql
+    assert "canonical_evidence_objects.id NOT IN" in sql
+    assert "evidence_lifecycle_states.state IN" in sql
+    assert "'deleted'" in sql and "'superseded'" in sql
+    assert "JOIN evidence_lifecycle_states" not in sql
+    assert "canonical_evidence_audit_events.created_at >=" in sql
+    assert "canonical_evidence_objects.payload" not in sql
     assert "canonical_evidence_objects.project IN ('allowed')" in sql
     assert "canonical_evidence_objects.access_class IN ('public', 'internal')" in sql
     assert (

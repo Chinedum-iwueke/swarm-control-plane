@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from enum import StrEnum
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from app.models.observability import ServiceSLOState
@@ -10,8 +10,30 @@ from app.services.observability import (
     _persist_state,
     _route_state,
     _service_rows,
+    read_observability,
     sanitized,
 )
+
+
+def test_dashboard_read_does_not_evaluate_commit_or_route_alerts():
+    db = MagicMock()
+    now = datetime.now(UTC)
+    catalog = SimpleNamespace(
+        catalog_version="v1",
+        manifest_digest="a" * 64,
+        manifest={"entries": [entry(heartbeat_seconds=60)]},
+    )
+    db.scalars.return_value.all.return_value = []
+    with (
+        patch("app.services.observability._active_catalog", return_value=catalog),
+        patch("app.services.observability._route_state") as route,
+    ):
+        result = read_observability(db, now)
+    assert result["generated_at"] is None
+    assert result["summary"] == {"unknown": 1}
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+    route.assert_not_called()
 
 
 class RouteDB:

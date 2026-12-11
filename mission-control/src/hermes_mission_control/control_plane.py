@@ -17,6 +17,10 @@ from .models import ApprovalDecision, IntakeRequest, ProposalDecision
 class ControlPlaneError(RuntimeError):
     """A safe, credential-free control-plane error."""
 
+    def __init__(self, message: str, *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class ControlPlaneClient:
     def __init__(
@@ -66,8 +70,16 @@ class ControlPlaneClient:
         )
 
     async def candidate_blockers(self, *, category="all", query="", offset=0) -> dict:
-        return await self._request("GET", "/v1/research/alpha-campaigns/candidates/blockers",
-                                   params={"category": category, "query": query, "offset": offset, "limit": 25})
+        return await self._request(
+            "GET",
+            "/v1/research/alpha-campaigns/candidates/blockers",
+            params={
+                "category": category,
+                "query": query,
+                "offset": offset,
+                "limit": 25,
+            },
+        )
 
     async def venue_event_history(
         self,
@@ -100,9 +112,14 @@ class ControlPlaneClient:
         )
 
     async def agent_current_tasks(self, agent_id: str) -> list[dict[str, Any]]:
-        return await self._request("GET", f"/v1/tasks/agent-history/{agent_id}", params={
-            "current_only": True, "limit": 100,
-        })
+        return await self._request(
+            "GET",
+            f"/v1/tasks/agent-history/{agent_id}",
+            params={
+                "current_only": True,
+                "limit": 100,
+            },
+        )
 
     async def dashboard(self, *, refresh: bool = False) -> dict[str, Any]:
         if refresh:
@@ -487,9 +504,7 @@ class ControlPlaneClient:
         )
 
     async def knowledge_landscape(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return await self._request(
-            "POST", "/v1/research/graph/landscape", json=payload
-        )
+        return await self._request("POST", "/v1/research/graph/landscape", json=payload)
 
     async def episode_replay(self, episode_id: str) -> dict[str, Any]:
         return await self._request(
@@ -526,10 +541,25 @@ class ControlPlaneClient:
         params = {"limit": 50}
         if cursor:
             params["cursor"] = cursor
-        return await self._request("GET", "/v1/research/retrieval/activity", params=params)
+        return await self._request(
+            "GET", "/v1/research/retrieval/activity", params=params
+        )
 
     async def cognitive_activity(self, params: dict[str, Any]) -> dict[str, Any]:
-        return await self._request("GET", "/v1/research/retrieval/cognition", params=params)
+        return await self._request(
+            "GET", "/v1/research/retrieval/cognition", params=params
+        )
+
+    async def telemetry_snapshot(self) -> dict[str, Any]:
+        return await self._request("GET", "/v1/mission-control/telemetry/snapshot")
+
+    async def telemetry_events(self, *, window="live", cursor=None) -> dict[str, Any]:
+        params = {"window": window}
+        if cursor:
+            params["cursor"] = cursor
+        return await self._request(
+            "GET", "/v1/mission-control/telemetry/events", params=params
+        )
 
     async def research_context_pack(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request(
@@ -823,7 +853,8 @@ class ControlPlaneClient:
             return response.json()
         detail = _safe_detail(response)
         raise ControlPlaneError(
-            f"Control plane returned HTTP {response.status_code}: {detail}"
+            f"Control plane returned HTTP {response.status_code}: {detail}",
+            status_code=response.status_code,
         )
 
     async def scientific_ingestion_by_id(self, job_id: str) -> dict[str, Any] | None:

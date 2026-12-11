@@ -1,12 +1,33 @@
 from __future__ import annotations
 
-import pytest
 import asyncio
 
+import pytest
+
 from hermes_mission_control.overview_events import (
+    OverviewEvent,
     OverviewEventBroker,
     SubscriberLimitExceeded,
 )
+
+
+@pytest.mark.asyncio
+async def test_future_cursor_requests_reset_and_full_queue_closes():
+    async def loader():
+        return snapshot()
+
+    broker = OverviewEventBroker(loader, queue_capacity=1)
+    first = await broker.publish_snapshot(snapshot())
+    future = await broker.subscribe(str(first.event_id + 10000))
+    assert future.cursor_state == "reset_required"
+    await broker.publish_snapshot(snapshot(active=2))
+    await broker.publish_snapshot(snapshot(active=3))
+    assert not isinstance(future.queue.get_nowait(), OverviewEvent)
+    assert future.queue not in broker._subscribers
+    restarted = OverviewEventBroker(loader)
+    assert (
+        await restarted.subscribe(str(first.event_id))
+    ).cursor_state == "reset_required"
 
 
 def snapshot(*, active: int = 1, freshness: str = "current") -> dict:

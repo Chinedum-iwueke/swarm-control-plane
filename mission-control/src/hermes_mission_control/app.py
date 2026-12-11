@@ -305,7 +305,8 @@ def create_app(
         limit: Annotated[int, Query(ge=1, le=100)] = 25,
     ) -> dict:
         snapshot, history, current = await asyncio.gather(
-            client.dashboard(), client.agent_tasks(agent_id, offset=offset, limit=limit),
+            client.dashboard(),
+            client.agent_tasks(agent_id, offset=offset, limit=limit),
             client.agent_current_tasks(agent_id),
         )
         snapshot = {**snapshot, "tasks": current}
@@ -440,7 +441,9 @@ def create_app(
         query: Annotated[str, Query(max_length=200)] = "",
         offset: Annotated[int, Query(ge=0)] = 0,
     ):
-        return await client.candidate_blockers(category=category, query=query, offset=offset)
+        return await client.candidate_blockers(
+            category=category, query=query, offset=offset
+        )
 
     @app.get("/api/execution/events")
     async def venue_event_history(
@@ -914,8 +917,26 @@ def create_app(
         }
 
     @app.get("/api/knowledge/activity")
-    async def knowledge_activity(cursor: Optional[str] = Query(default=None, max_length=512)) -> dict:
+    async def knowledge_activity(
+        cursor: Optional[str] = Query(default=None, max_length=512),
+    ) -> dict:
         return await client.knowledge_activity(cursor)
+
+    @app.get("/api/telemetry/snapshot")
+    async def telemetry_snapshot() -> dict:
+        return await client.telemetry_snapshot()
+
+    @app.get("/api/telemetry/events")
+    async def telemetry_events(
+        window: str = Query("live", pattern="^(live|1h|1d|7d)$"),
+        cursor: Optional[str] = Query(None, max_length=4096),
+    ) -> dict:
+        try:
+            return await client.telemetry_events(window=window, cursor=cursor)
+        except ControlPlaneError as exc:
+            if exc.status_code == 409:
+                raise HTTPException(409, "Telemetry replay reset required") from exc
+            raise
 
     @app.get("/api/knowledge/cognition")
     async def cognitive_activity(

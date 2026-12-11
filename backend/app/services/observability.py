@@ -84,6 +84,57 @@ def _latest_reconciliation(db: Session) -> ServiceCatalogReconciliation | None:
     )
 
 
+def read_observability(db: Session, now: datetime | None = None) -> dict[str, Any]:
+    """Reading a dashboard must not increment SLO counters or route notifications."""
+    now = now or datetime.now(UTC)
+    catalog = _active_catalog(db)
+    if catalog is None:
+        return {
+            "generated_at": None,
+            "observed_at": now,
+            "catalog": None,
+            "summary": {"unknown": 1},
+            "services": [],
+            "alerts": [],
+        }
+    keys = [entry["service_key"] for entry in catalog.manifest["entries"][:500]]
+    states = list(
+        db.scalars(
+            select(ServiceSLOState)
+            .where(ServiceSLOState.service_key.in_(keys))
+            .order_by(ServiceSLOState.service_key, ServiceSLOState.indicator)
+            .limit(4001)
+        ).all()
+    )
+    alerts = list(
+        db.scalars(
+            select(RoutedServiceAlert)
+            .where(
+                RoutedServiceAlert.service_key.in_(keys),
+                RoutedServiceAlert.state != "recovered",
+            )
+            .order_by(RoutedServiceAlert.updated_at.desc())
+            .limit(501)
+        ).all()
+    )
+    summary: dict[str, int] = {}
+    for item in states[:4000]:
+        summary[item.status] = summary.get(item.status, 0) + 1
+    return {
+        "generated_at": min((s.evaluated_at for s in states[:4000]), default=None),
+        "observed_at": now,
+        "catalog": {
+            "version": catalog.catalog_version,
+            "digest": catalog.manifest_digest,
+        },
+        "summary": summary or {"unknown": 1},
+        "services": [_state_doc(s) for s in states[:4000]],
+        "alerts": [_alert_doc(a) for a in alerts[:500]],
+        "truncated": len(states) > 4000 or len(alerts) > 500,
+        "claim_boundary": "Persisted observations, not a new evaluation. Freshness uses the oldest included evaluation; individual timestamps remain authoritative.",
+    }
+
+
 def evaluate_observability(db: Session, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     catalog = _active_catalog(db)

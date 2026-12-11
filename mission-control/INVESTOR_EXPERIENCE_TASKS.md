@@ -566,6 +566,28 @@ action. Do not treat the first loaded record page as the entire selected categor
 partial/loading scope, survive graph redraws, clear coherently and work with
 keyboard and reduced motion. Test out-of-order responses and empty categories.
 
+### MCUX-031 - Unified telemetry commissioning and remaining source adapters
+
+**Status:** Read-only four-source projection, snapshot/replay UI, bounded transport,
+demo isolation and regression coverage implemented locally on 2026-12-11.
+Live release and full deployed browser commissioning remain pending.
+**Owner:** Control-plane read models and Mission Control.
+**Evidence:** [Telemetry architecture and coverage matrix](TELEMETRY_ARCHITECTURE.md).
+
+Federate existing operation, conversation, control/mandate, laboratory, venue and
+provider-capacity journals without duplicating their authority. Add missing native
+runner milestones, exact handoff causation, tool/runtime consumption receipts and
+acquisition/extraction/revision lineage only where genuine producers exist.
+Keep MCUX-025 through MCUX-030 open; publication does not fill those semantic gaps.
+
+**Acceptance:** Real authorized event, durable identity, permission-filtered
+projection, deployed proxy delivery, exact graph animation and historical inspection
+are linked in one commissioning receipt. Test delayed commits, scope changes,
+subscriber overflow, database budget exhaustion and hidden-tab recovery. Document
+the bounded replay horizon; do not claim commit-ordered exactly-once delivery.
+The existing MCUX-022 `app.js` asset-size failure must be resolved without silently
+raising its budget. No research execution, mandate changes or trading is required.
+
 ## Dependency Summary
 
 ```mermaid

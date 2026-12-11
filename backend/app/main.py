@@ -100,6 +100,9 @@ from app.api.routes import (
     venue_identities_router,
     workload_identities_router,
 )
+from app.api.routes.mission_control_telemetry import (
+    router as mission_control_telemetry_router,
+)
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -192,6 +195,7 @@ app.include_router(reference_data_router)
 app.include_router(research_router)
 app.include_router(research_bridge_router)
 app.include_router(retrieval_router)
+app.include_router(mission_control_telemetry_router)
 app.include_router(research_programs_router)
 app.include_router(research_utilization_router)
 app.include_router(runbook_packages_router)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -57,7 +58,7 @@ class OverviewEventBroker:
         self._events: deque[OverviewEvent] = deque(maxlen=replay_capacity)
         self._subscribers: set[asyncio.Queue[OverviewEvent | object]] = set()
         self.__lock: asyncio.Lock | None = None
-        self._next_event_id = 1
+        self._next_event_id = time.time_ns() // 1_000_000
         self._last_fingerprint: str | None = None
         self._task: asyncio.Task[None] | None = None
         self._stopped: asyncio.Event | None = None
@@ -92,7 +93,7 @@ class OverviewEventBroker:
                 try:
                     queue.put_nowait(_CLOSE)
                 except asyncio.QueueFull:
-                    pass
+                    self._close_queue(queue)
             self._subscribers.clear()
 
     async def subscribe(self, cursor: str | None) -> OverviewSubscription:
@@ -159,7 +160,14 @@ class OverviewEventBroker:
                     queue.put_nowait(record)
                 except asyncio.QueueFull:
                     self._subscribers.discard(queue)
+                    self._close_queue(queue)
             return record
+
+    @staticmethod
+    def _close_queue(queue) -> None:
+        while not queue.empty():
+            queue.get_nowait()
+        queue.put_nowait(_CLOSE)
 
     def _replay_after(
         self, cursor: int | None, cursor_state: str | None
@@ -178,6 +186,8 @@ class OverviewEventBroker:
         if not cursor.isdecimal():
             return None, "invalid"
         value = int(cursor)
+        if not self._events or value > self._events[-1].event_id:
+            return value, "reset_required"
         if self._events and value < self._events[0].event_id - 1:
             return value, "expired"
         return value, None

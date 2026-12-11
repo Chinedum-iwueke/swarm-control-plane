@@ -77,7 +77,8 @@ def test_canonical_and_relationships_recheck_visibility_and_never_select_payload
     ]:
         query = compiled(specs[key]["query"])
         assert "'public', 'internal'" in query and "'protected'" not in query
-        assert "'allowed'" in query and "'active'" in query
+        assert "'allowed'" in query and "'deleted'" in query
+        assert "canonical_evidence_objects.id NOT IN" in query
     query = compiled(specs["contradictions"]["query"])
     assert (
         "= canonical_evidence_edges.subject_id" in query
@@ -107,7 +108,12 @@ def test_drilldown_and_count_use_same_query_and_bounded_page():
     assert m["records"][0]["id"] == str(identity)
     count_sql = compiled(db.scalar.call_args.args[0])
     page_sql = compiled(db.execute.call_args.args[0])
-    for term in ["'source'", "'allowed'", "'active'"]:
+    for term in [
+        "'source'",
+        "'allowed'",
+        "'deleted'",
+        "canonical_evidence_objects.id NOT IN",
+    ]:
         assert term in count_sql and term in page_sql
     assert "LIMIT 25" in page_sql
 
