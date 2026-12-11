@@ -172,6 +172,10 @@ def create_context(db: Session, request: AgentContextCreate) -> AgentContextMani
         created_by=request.created_by,
     )
     db.add(record)
+    db.flush()
+    from app.services.knowledge_activity import record_context
+
+    record_context(db, record)
     db.commit()
     db.refresh(record)
     return record

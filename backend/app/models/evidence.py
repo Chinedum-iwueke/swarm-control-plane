@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Index,
     String,
     Text,
     UniqueConstraint,
@@ -115,6 +116,7 @@ class CanonicalEvidenceEdge(Base):
 
 class CanonicalEvidenceAuditEvent(Base):
     __tablename__ = "canonical_evidence_audit_events"
+    __table_args__ = (Index("ix_evidence_activity_order", "created_at", "id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

@@ -414,6 +414,10 @@ def register_edge(
         record_digest=record_digest,
     )
     db.add(record)
+    db.flush()
+    from app.services.knowledge_activity import record_relationship
+
+    record_relationship(db, record, access.actor)
     if commit:
         db.commit()
         db.refresh(record)

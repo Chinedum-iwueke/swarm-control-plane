@@ -101,7 +101,7 @@ def retrieve_scoped_evidence(db, *, scope, query, task_id, operation_id):
                                     limit=scope.max_results, scientific_types=scope.scientific_types)
     access = EvidenceAccessContext(actor='recovery-task:' + str(task_id),
         projects=frozenset({scope.project}), max_access_class=scope.max_access_class)
-    result = hybrid_search(db, request, access)
+    result = hybrid_search(db, request, access, activity_task_id=task_id)
     response = HybridRetrievalResponse.model_validate(result).model_dump(mode='json')
     if response['stale'] is not False:
         raise ValueError('Recovery retrieval requires a current projection')

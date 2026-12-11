@@ -913,6 +913,10 @@ def create_app(
             },
         }
 
+    @app.get("/api/knowledge/activity")
+    async def knowledge_activity(cursor: Optional[str] = Query(default=None, max_length=512)) -> dict:
+        return await client.knowledge_activity(cursor)
+
     @app.get("/api/knowledge/hybrid-search")
     async def hybrid_knowledge_search(
         q: Annotated[str, Query(min_length=2, max_length=500)],

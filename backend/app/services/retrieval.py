@@ -510,6 +510,8 @@ def hybrid_search(
     db: Session,
     request: HybridRetrievalRequest,
     access: EvidenceAccessContext,
+    *,
+    activity_task_id=None,
 ) -> dict:
     if not _SEARCH_CAPACITY.acquire(timeout=0.1):
         raise HTTPException(
@@ -517,7 +519,11 @@ def hybrid_search(
             detail="Retrieval capacity is temporarily exhausted.",
         )
     try:
-        return _hybrid_search(db, request, access)
+        result = _hybrid_search(db, request, access)
+        from app.services.knowledge_activity import record_retrieval
+
+        record_retrieval(db, result["hits"], request.channels, access.actor, task_id=activity_task_id)
+        return result
     finally:
         _SEARCH_CAPACITY.release()
 

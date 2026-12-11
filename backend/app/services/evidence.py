@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -168,6 +169,7 @@ def register_evidence_object(
             event_type="created",
             actor=access.actor,
             detail="Canonical evidence object registered.",
+            created_at=datetime.now(UTC),
         )
     )
     if commit:

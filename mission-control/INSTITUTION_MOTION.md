@@ -42,8 +42,13 @@ prompt, model reasoning or credential endpoint is introduced.
 
 ## Remaining Instrumentation
 
+The next local increment adds a typed canonical knowledge activity feed; see
+[`knowledge-activity-telemetry.md`](../docs/runbooks/knowledge-activity-telemetry.md).
+It covers retrieval returns, prepared contexts, canonical publication and explicit
+edge registration. It has not yet been deployed or live-commissioned.
+
 This is not certification of every event requested in the design brief. The
-dashboard does not currently provide a complete typed stream connecting each
+deployed dashboard does not currently provide a complete typed stream connecting each
 retrieval, accepted literature item, extracted claim/contradiction, experiment
 receipt and agent tool call to graph object IDs. Those animations require an
 authorized, replayable producer contract before they can be enabled truthfully.

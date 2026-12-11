@@ -49,7 +49,8 @@ def test_search_scope_is_explicit_and_preserves_legacy_contract(monkeypatch):
 def test_scientific_type_filter_is_bound_and_enforced(monkeypatch, hit_type):
     original = response()
     original['hits'][0]['scientific_type'] = hit_type
-    def search(db, request, access):
+    def search(db, request, access, *, activity_task_id):
+        assert activity_task_id is not None
         assert request.scientific_types == ['paragraph']
         assert access.projects == frozenset({'systematic-research'})
         return original
@@ -125,7 +126,8 @@ def test_parent_context_lookup_enforces_scope_lifecycle_and_type():
 
 def test_scoped_search_retains_citation_and_marks_excerpt(monkeypatch):
     original = response()
-    def search(db, request, access):
+    def search(db, request, access, *, activity_task_id):
+        assert activity_task_id is not None
         assert request.project == 'systematic-research' and request.limit == 3
         assert access.projects == frozenset({'systematic-research'})
         assert access.max_access_class == 'public' and not access.may_write
@@ -145,7 +147,7 @@ def test_scoped_search_retains_citation_and_marks_excerpt(monkeypatch):
 @pytest.mark.parametrize('enabled', [False, True])
 def test_search_attaches_parent_only_under_explicit_scope(monkeypatch, enabled):
     original = response()
-    monkeypatch.setattr(service, 'hybrid_search', lambda *_: original)
+    monkeypatch.setattr(service, 'hybrid_search', lambda *_, **kwargs: original)
     calls = []
     def contextualize(db, hit, scope):
         calls.append(hit['object_id'])
@@ -164,7 +166,7 @@ def test_search_attaches_parent_only_under_explicit_scope(monkeypatch, enabled):
 def test_empty_search_distinguishes_query_from_authorized_scope(monkeypatch, available):
     data = response()
     data.update(hits=[], abstained=True)
-    monkeypatch.setattr(service, 'hybrid_search', lambda *_: data)
+    monkeypatch.setattr(service, 'hybrid_search', lambda *_, **kwargs: data)
     def availability(db, request, access):
         assert request.project == 'systematic-research'
         assert access.max_access_class == 'public'
@@ -204,7 +206,7 @@ def test_retrieval_rejects_scope_drift_and_stale_results(monkeypatch, defect):
     if defect == 'citation': data['hits'][0]['citation']['object_id'] = str(uuid4())
     if defect == 'stale': data['stale'] = True
     if defect == 'count': data['hits'] *= 4
-    monkeypatch.setattr(service, 'hybrid_search', lambda *_:data)
+    monkeypatch.setattr(service, 'hybrid_search', lambda *_, **kwargs:data)
     with pytest.raises(ValueError):
         service.retrieve_scoped_evidence(None,
             scope=EvidenceRetrievalScope(project='systematic-research'), query='dependence',

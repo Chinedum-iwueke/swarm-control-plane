@@ -8,6 +8,56 @@
   if (!['normal','subtle','quiet'].includes(intensity)) intensity = 'normal';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let paused = false;
+  let knowledgeCursor = null, knowledgeBusy = false, knowledgeEvents = [], knowledgeSeen = new Set();
+  const observationStarted = Date.now();
+  let replayCursor = null, lastReplay = Date.now();
+  let lastKnowledgeGraphRefresh = 0;
+  const knowledgeLabels = {'evidence.retrieved':'Retrieved evidence', 'context.prepared':'Prepared context', 'knowledge.published':'Published knowledge', 'relationship.published':'Published relationship'};
+  function renderKnowledge() {
+    const html = knowledgeEvents.slice(0,12).map(e=>`<button class="institution-event" data-knowledge-object="${esc(e.object_id)}"><time>${esc(formatDate(e.occurred_at))}</time><span><strong>${esc(knowledgeLabels[e.kind] || 'Evidence event')}</strong> · ${esc(e.object_type)} · ${esc(e.object_id.slice(0,8))}${e.channels.length ? ` · ${esc(e.channels.join(', '))}` : ''}</span><b>${Date.now()-Date.parse(e.occurred_at)>30000 ? 'Recorded' : 'Recent'}</b></button>`).join('');
+    document.getElementById('knowledge-activity-events').innerHTML = html || '<p class="muted">No canonical evidence events in this replay window.</p>';
+  }
+  async function pollKnowledge() {
+    if (knowledgeBusy || state.demo || document.hidden || !['command','swarm','knowledge'].includes(state.activeView)) return;
+    knowledgeBusy = true;
+    try {
+      if (replayCursor && Date.now()-lastReplay >= 60000) {
+        knowledgeCursor = replayCursor; lastReplay = Date.now();
+        knowledgeEvents=[]; renderKnowledge();
+      }
+      const page = await request(`/api/knowledge/activity${knowledgeCursor ? `?cursor=${encodeURIComponent(knowledgeCursor)}` : ''}`);
+      if (page.schema_version !== 'knowledge-activity-v1' || !Array.isArray(page.items)) throw new Error('Unsupported activity projection');
+      const freshEvents = page.items.filter(e=>!knowledgeSeen.has(e.id) && Date.parse(e.occurred_at)>=observationStarted && S.fresh(e.occurred_at,Date.now(),30));
+      if (state.activeView === 'knowledge' && state.graphScope === 'canonical' &&
+          freshEvents.some(e=>['knowledge.published','relationship.published'].includes(e.kind)) &&
+          Date.now()-lastKnowledgeGraphRefresh>30000) {
+        lastKnowledgeGraphRefresh=Date.now();
+        // Read the existing projection only. Publication never authorizes a rebuild.
+        await loadGraph();
+      }
+      for (const event of page.items) {
+        const duplicate = knowledgeSeen.has(event.id);
+        knowledgeSeen.add(event.id);
+        if (!knowledgeEvents.some(e=>e.id===event.id)) knowledgeEvents.unshift(event);
+        const at = Date.parse(event.occurred_at), age = Date.now()-at;
+        if (!duplicate && at >= observationStarted && age >= 0 && age <= 30000) {
+          pulse(`[data-graph-node="${CSS.escape(event.object_id)}"]`,'institution-graph-event');
+          if (event.edge_id) pulse(`[data-graph-edge="${CSS.escape(event.edge_id)}"]`,'institution-traversal');
+          if (event.agent_id) pulse(`[data-institution-agent="${CSS.escape(event.agent_id)}"]`);
+        }
+      }
+      knowledgeEvents = knowledgeEvents.slice(0,100);
+      if (knowledgeSeen.size > 1000) knowledgeSeen = new Set(knowledgeEvents.map(e=>e.id));
+      knowledgeCursor = page.next_cursor;
+      replayCursor = page.has_more ? null : page.replay_cursor;
+      document.getElementById('knowledge-activity-status').textContent = page.has_more ? 'Replaying recorded events' : `Observed ${formatDate(page.observed_at)}`;
+      renderKnowledge();
+    } catch (_) {
+      // Do not retain potentially inaccessible event metadata after an authorization failure.
+      knowledgeEvents=[]; knowledgeSeen.clear(); knowledgeCursor=null; renderKnowledge();
+      document.getElementById('knowledge-activity-status').textContent='Evidence activity unavailable';
+    } finally {knowledgeBusy=false;}
+  }
   function enabled() { return !paused && intensity !== 'quiet' && !reduced.matches && !document.hidden; }
   function applyMotion() {
     document.body.dataset.motion = enabled() ? intensity : 'quiet';
@@ -127,6 +177,10 @@
     if (target.dataset.organization) {navigate('swarm');document.querySelector(`[data-org-panel="${target.dataset.organization}"]`)?.scrollIntoView({block:'nearest'});}
     if (target.dataset.institutionAgent) openAgent(target.dataset.institutionAgent);
     if (target.dataset.institutionTask) openTask(target.dataset.institutionTask);
+    if (target.dataset.knowledgeObject) {
+      navigate('knowledge'); setResearchMode('explore');
+      await queryGraphRoot(target.dataset.knowledgeObject);
+    }
     if (target.hasAttribute('data-graph-fullscreen')) {
       const graph = document.getElementById('graph');
       try { if (document.fullscreenElement) await document.exitFullscreen(); else await graph.requestFullscreen(); }
@@ -148,6 +202,7 @@
   // One slow clock for freshness and explicitly labeled presentation focus; no perpetual force simulation.
   setInterval(() => {
     if (document.hidden) return;
+    pollKnowledge();
     if (snapshot) render();
     if (presentation && enabled() && state.activeView === 'knowledge' && Date.now()-lastRotation>10000) {
       const nodes=[...document.querySelectorAll('.graph-node-svg')];
@@ -160,7 +215,9 @@
       lastRotation=Date.now();
     }
   }, 10000);
-  window.InstitutionMotion = {observe, disconnect(){disconnected=true;render();}, render, graphControls};
+  window.InstitutionMotion = {observe, disconnect(){disconnected=true;render();}, render, graphControls, refreshKnowledge:pollKnowledge};
   if (state.dashboard) observe(state.dashboard);
+  if (state.demo) document.getElementById('knowledge-activity-status').textContent='Demonstration mode · canonical events disabled';
+  else pollKnowledge();
   applyMotion();
 })();

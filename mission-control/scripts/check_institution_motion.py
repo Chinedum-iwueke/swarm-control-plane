@@ -66,6 +66,40 @@ async def check(url: str, executable: str | None, output: Path) -> None:
         await page.screenshot(path=str(output / "institution-mobile.png"), full_page=True)
         await page.evaluate("InstitutionMotion.disconnect()")
         assert await page.locator("[data-active-total]").inner_text() == "0"
+        # Verify the canonical-event UI separately from synthetic task transitions.
+        await page.unroute("**/api/**")
+        event = await page.evaluate("""() => ({id:'activity-fixture',kind:'evidence.retrieved',
+          object_id:String(state.graphData.nodes[0].id), object_type:'scientific_object',
+          occurred_at:new Date(Date.now()-120000).toISOString(),observed_at:new Date().toISOString(),
+          channels:['lexical'],agent_id:null,edge_id:null})""")
+        async def activity_route(route):
+            if "/api/knowledge/activity" in route.request.url:
+                await route.fulfill(json={"schema_version":"knowledge-activity-v1", "items":[event],
+                    "next_cursor":"fixture", "replay_cursor":"fixture", "has_more":False,
+                    "observed_at":event["observed_at"]})
+            else:
+                await route.abort()
+        await page.route("**/api/**", activity_route)
+        await page.evaluate("async () => {state.demo=false; await InstitutionMotion.refreshKnowledge();}")
+        assert await page.locator("#knowledge-activity-events .institution-event").count() == 1, await page.locator("#knowledge-activity-status").inner_text()
+        assert "Retrieved evidence" in await page.locator("#knowledge-activity-events").inner_text()
+        assert "Recorded" in await page.locator("#knowledge-activity-events").inner_text()
+        await page.evaluate("InstitutionMotion.refreshKnowledge()")
+        assert await page.locator("#knowledge-activity-events .institution-event").count() == 1
+        assert await page.locator(".institution-graph-event").count() == 0
+        await page.emulate_media(reduced_motion="no-preference")
+        await page.evaluate("navigate('knowledge');setResearchMode('explore')")
+        event["id"] = "fresh-activity-fixture"
+        event["occurred_at"] = await page.evaluate("new Date().toISOString()")
+        await page.evaluate("InstitutionMotion.refreshKnowledge()")
+        assert await page.locator(".institution-graph-event").count() == 1
+        await page.wait_for_timeout(900)
+        await page.evaluate("InstitutionMotion.refreshKnowledge()")
+        assert await page.locator(".institution-graph-event").count() == 0
+        await page.unroute("**/api/**")
+        await page.route("**/api/**", lambda route: route.abort())
+        await page.evaluate("InstitutionMotion.refreshKnowledge()")
+        assert await page.locator("#knowledge-activity-events .institution-event").count() == 0
         assert not errors, errors
         await browser.close()
         print("Institution motion browser checks passed (synthetic, no production access).")

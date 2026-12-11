@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -10,6 +10,7 @@ from app.core.security import require_orchestrator
 from app.db.session import get_db
 from app.ingestion import ScientificIngestionPipeline
 from app.schemas.ingestion import CoordinateReplayResponse
+from app.schemas.knowledge_activity import KnowledgeActivityPage
 from app.schemas.retrieval import (
     HybridRetrievalRequest,
     HybridRetrievalResponse,
@@ -70,7 +71,20 @@ def query_canonical_evidence(
     payload: HybridRetrievalRequest,
     db: Annotated[Session, Depends(get_db)],
 ):
-    return hybrid_search(db, payload, ORCHESTRATOR_ACCESS)
+    result = hybrid_search(db, payload, ORCHESTRATOR_ACCESS)
+    db.commit()
+    return result
+
+
+@router.get("/activity", response_model=KnowledgeActivityPage)
+def knowledge_activity(
+    db: Annotated[Session, Depends(get_db)],
+    cursor: str | None = Query(default=None, max_length=512),
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    from app.services.knowledge_activity import read_activity
+
+    return read_activity(db, ORCHESTRATOR_ACCESS, cursor=cursor, limit=limit)
 
 
 @router.get(

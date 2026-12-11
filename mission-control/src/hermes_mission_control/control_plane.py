@@ -522,6 +522,12 @@ class ControlPlaneClient:
     async def research_retrieval(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", "/v1/research/retrieval/query", json=payload)
 
+    async def knowledge_activity(self, cursor: str | None = None) -> dict[str, Any]:
+        params = {"limit": 50}
+        if cursor:
+            params["cursor"] = cursor
+        return await self._request("GET", "/v1/research/retrieval/activity", params=params)
+
     async def research_context_pack(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request(
             "POST", "/v1/research/graph/context-packs", json=payload
