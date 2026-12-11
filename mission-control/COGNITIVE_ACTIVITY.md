@@ -46,6 +46,11 @@ are also explicitly unavailable: canonical runs/successful tasks do not prove na
 terminal BT-009 completion, and absent reviews do not prove a review obligation.
 These measures are not silently filled with zero or substituted proxies.
 
+The remaining work is explicitly deferred in
+[MCUX-025 through MCUX-030](INVESTOR_EXPERIENCE_TASKS.md#track-5-cognitive-observatory-follow-ups).
+That backlog also covers the production 30-day recorded-derivation query exceeding
+its read budget and the remaining cross-panel selection integration.
+
 Category selection filters the panel's underlying record list. Task records open
 the existing task inspector; evidence records open their canonical graph neighborhood.
 It does not claim to filter every unrelated global panel. Historical activity is

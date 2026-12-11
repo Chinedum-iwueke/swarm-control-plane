@@ -472,6 +472,100 @@ participant profile at an appropriate non-identifying level, observed failure
 points and prioritized remediation. No investor-readiness claim is made while
 critical tasks fail or the evidence boundary is misunderstood.
 
+## Track 5: Cognitive Observatory Follow-ups
+
+Deferred by founder request on December 11, 2026. The initial panels and telemetry
+are deployed through `c53449a`; this does not complete the measurements below.
+Contract and current limitations: [COGNITIVE_ACTIVITY.md](COGNITIVE_ACTIVITY.md).
+Keep unsupported or budget-exhausted measurements explicitly unavailable, never
+zero or simulated activity. These items are future updates, not active work.
+
+### [ ] MCUX-025 - Connect completed-experiment measurements to native receipts
+
+**Status:** Deferred / future update.
+**Depends on:** MCUX-009.
+**Owner:** Control-plane backtest projection and Mission Control.
+
+Reuse the existing native terminal-receipt classification in
+`backend/app/services/backtest_activity.py`. Define the counting unit explicitly
+(experiment, run or execution task), deduplicate retry/publication lineage, and
+distinguish smoke, scientific execution and invalid terminal outcomes. Do not count
+drafting success or registration of a run as a completed experiment.
+
+**Acceptance:** Counts resolve to qualified receipts and their runs; negative,
+invalid and inconclusive outcomes remain distinguishable. Tests cover missing
+receipts, draft tasks, retries, time windows, access restrictions and pagination.
+
+### [ ] MCUX-026 - Project findings with outstanding review obligations
+
+**Status:** Deferred / future update.
+**Owner:** Review lifecycle projection and Mission Control.
+
+Join each finding to an explicit review obligation and its current authoritative
+state. Distinguish queued, assigned, blocked, expired, superseded and completed
+reviews. An absent review record alone does not establish an obligation.
+
+**Acceptance:** Every counted finding opens its review requirement and current
+task or blocker. Multiple reviewers do not silently multiply the finding count.
+Test completion, supersession, expiry and reconciliation with no fabricated zero.
+
+### [ ] MCUX-027 - Map verified experiment-analysis activity
+
+**Status:** Deferred / future update.
+**Owner:** Research workflow producers and cognitive activity projection.
+
+Inspect actual analysis execution paths and map typed stages/events to this
+category. Add recorded telemetry only where it is absent. Do not infer analysis
+from an experiment's existence, a task title or a successful backtest.
+
+**Acceptance:** A real analysis task/event resolves to its experiment and evidence;
+current activity requires verified execution freshness. Historical records, queued
+work, stale workers and disconnected observations remain distinct.
+
+### [ ] MCUX-028 - Connect contradiction investigations to their evidence
+
+**Status:** Deferred / future update.
+**Owner:** Knowledge/research workflow producers and cognitive activity projection.
+
+Record the explicit relationship between a contradiction and its investigation
+task or episode. Existing contradiction edges establish knowledge relationships,
+not that an investigation is currently running.
+
+**Acceptance:** Active investigations resolve to their tasks and permitted evidence;
+recorded contradictions without an investigation do not illuminate an active lane.
+Test lifecycle transitions, permissions and duplicate event delivery.
+
+### [ ] MCUX-029 - Make historical knowledge-derivation counts efficient
+
+**Status:** Deferred / future update.
+**Owner:** Canonical graph query/projection service.
+
+The recorded-derivation metric is wired, but the production 30-day query can exceed
+its read budget. Benchmark query plans at real corpus scale and compare targeted
+query/index improvements with an incrementally maintained projection. Preserve
+endpoint/provenance permissions, lifecycle validity, observation timestamps and
+the distinction between a recorded derivation and proof of model consumption.
+
+**Acceptance:** All supported windows return exact counts and matching paginated
+records within declared budgets on the benchmark corpus. Test concurrent updates,
+revocation and projection lag. Do not solve this by removing read limits or using
+partial counts as complete totals.
+
+### [ ] MCUX-030 - Extend category selection across related workspace panels
+
+**Status:** Deferred / future update.
+**Depends on:** MCUX-017 and the relevant telemetry mappings above.
+**Owner:** Mission Control interaction layer and bounded projection APIs.
+
+Current selection filters the cognitive panel's record list; records can open task
+inspectors or graph neighborhoods. Extend selection to related graph, activity and
+task surfaces using explicit recorded identities, with a shared clear-selection
+action. Do not treat the first loaded record page as the entire selected category.
+
+**Acceptance:** Filters preserve the chosen time window and permissions, disclose
+partial/loading scope, survive graph redraws, clear coherently and work with
+keyboard and reduced motion. Test out-of-order responses and empty categories.
+
 ## Dependency Summary
 
 ```mermaid
