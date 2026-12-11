@@ -311,9 +311,13 @@ def register_artifact(
     db: Annotated[Session, Depends(get_db)],
 ) -> ArtifactResponse:
     task = lock_task(db, task_id)
-    verify_task_lease(
-        task, agent, payload.lease_token, allowed_statuses={"leased", "running"}
-    )
+    if payload.metadata.get('authority_expired_cleanup') is True:
+        from app.services.task_expiry import verify_expiry_cleanup
+        verify_expiry_cleanup(db, task, agent, payload.lease_token)
+    else:
+        verify_task_lease(
+            task, agent, payload.lease_token, allowed_statuses={"leased", "running"}
+        )
     if not payload.location.startswith(f"{payload.storage_backend}://"):
         raise HTTPException(status_code=422, detail="Storage backend mismatch.")
     # The task row lock serializes registration and replay after an uncertain response.

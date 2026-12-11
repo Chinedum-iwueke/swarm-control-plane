@@ -1,5 +1,30 @@
 # Independent evaluator readiness
 
+## Review execution progress
+
+Reviewer Codex calls emit JSON events. The worker streams these through an
+allowlist into `logs/review-progress.jsonl`: startup, response activity, tool
+activity, completion and provider-error markers. It does not persist reasoning,
+message contents, tool arguments or tool outputs in this telemetry. Oversized or
+malformed event records are skipped; absence of telemetry is not proof of no
+provider computation. Heartbeats and terminal summaries include first observed
+response time, last progress time and tool/error counts.
+
+Timeouts distinguish `review_timeout_no_observable_response`,
+`review_timeout_after_progress` and `review_timeout_after_provider_error`.
+Known provider-capacity errors retain precedence and the existing circuit path.
+A zero process exit code after termination is not successful review: a validated
+verdict is still required. These categories describe observations, not a claim
+about the provider's internal cause.
+
+Before an operator-authorized retry after a silent timeout, the bounded
+`worker/scripts/review_runtime_probe.py` can verify one read-only response under
+the reviewer's runtime/authentication/resource configuration. It requires an
+explicit `REVIEW_PROBE_DIRECTORY`, makes one call capped at 120 seconds and saves
+a receipt. It is not a scientific test or authority to retry a campaign.
+Attach the receipt and its digest to the ordinary task-resume diagnostic context;
+preserve old attempts and check campaign expiry before resuming.
+
 Evaluator registration is not evidence that a worker is available. New routes
 require the registered agent to be enabled, online under the shared 90-second
 heartbeat threshold, and consistent with its evaluator profile's machine,

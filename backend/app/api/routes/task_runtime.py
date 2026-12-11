@@ -354,6 +354,10 @@ def heartbeat_task(
     db: Annotated[Session, Depends(get_db)],
 ) -> TaskMutationResponse:
     task = lock_task(db, task_id)
+    from app.services.task_expiry import expire_task, authority_deadline
+    if expire_task(db, task) or (task.failure or {}).get('error_category') == 'authority_expired':
+        db.commit()
+        raise HTTPException(409, detail={'code': 'authority_expired'})
     from app.services.alpha_method_tasks import require_current_method_authority
     require_current_method_authority(db, task)
 
@@ -366,6 +370,9 @@ def heartbeat_task(
 
     task.last_execution_heartbeat_at = now
     task.lease_expires_at = now + timedelta(seconds=payload.lease_seconds)
+    deadline = authority_deadline(db, task)
+    if deadline is not None:
+        task.lease_expires_at = min(task.lease_expires_at, deadline)
 
     event = append_task_event(
         db,
@@ -472,6 +479,29 @@ def fail_task(
     db: Annotated[Session, Depends(get_db)],
 ) -> TaskMutationResponse:
     task = lock_task(db, task_id)
+    if payload.failure.get('error_category') == 'authority_expired':
+        from app.services.task_expiry import verify_expiry_cleanup
+        verify_expiry_cleanup(db, task, agent, payload.lease_token)
+        if payload.retryable:
+            raise HTTPException(422, 'Expiry cleanup cannot requeue work.')
+        evidence = payload.failure.get('execution_evidence', {})
+        prior = task.failure.get('execution_evidence')
+        if prior is not None and prior != evidence:
+            raise HTTPException(409, 'Expiry checkpoint changed on replay.')
+        task.failure = {**task.failure, 'execution_evidence': evidence, 'cleanup_pending': False}
+        from sqlalchemy import select
+        from app.models import TaskEvent
+        event = db.scalar(select(TaskEvent).where(TaskEvent.task_id == task.id,
+            TaskEvent.attempt_number == task.attempt_count,
+            TaskEvent.event_type == 'task_expiry_checkpoint_published').limit(1))
+        if event is None:
+            event = append_task_event(db, task, 'task_expiry_checkpoint_published',
+                'Retained expiry checkpoint published; no execution or scientific acceptance.',
+                agent_id=agent.id, payload=task.failure)
+        db.commit()
+        db.refresh(task)
+        return TaskMutationResponse(task=TaskResponse.model_validate(serialize_task(task)),
+            event=TaskEventResponse.model_validate(event))
 
     now = verify_task_lease(
         task,

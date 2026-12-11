@@ -32,6 +32,45 @@ def contract():
     }
 
 
+@pytest.mark.asyncio
+async def test_review_timeout_publishes_progress_category(tmp_path):
+    payload = contract()
+    for name in ('artifacts', 'logs', 'repository'):
+        (tmp_path / name).mkdir()
+    workspace = SimpleNamespace(artifacts=tmp_path/'artifacts', logs=tmp_path/'logs',
+        repository=tmp_path/'repository', plan=SimpleNamespace(
+            resolved_base_commit=payload['base_ref'], repository='bulletproof_bt',
+            task_id='timeout-review', attempt_number=1))
+
+    class Process:
+        returncode = None
+        stdout = asyncio.StreamReader()
+
+        async def wait(self):
+            await asyncio.Event().wait()
+
+    class Runner:
+        async def start(self, args, **kwargs):
+            assert '--json' in args
+            return SimpleNamespace(process=Process())
+
+        async def terminate(self, running, **kwargs):
+            running.process.returncode = 0
+            running.process.stdout.feed_eof()
+
+    async def heartbeat(_):
+        pass
+
+    result = await AlphaStrategyReviewExecutor(codex_home=tmp_path, codex_model='test',
+        heartbeat_interval_seconds=1, process_runner=Runner(), effective_uid=lambda:1000).execute(
+            task=SimpleNamespace(input_contract=payload, assigned_agent_id=UUID(payload['evaluator_agent_id']),
+                attempt_count=1), workspace=workspace,
+            workflow=SimpleNamespace(name=payload['workflow'], steps=[], timeout_seconds=0.01), heartbeat=heartbeat)
+    assert not result.success and result.steps[0].timed_out
+    assert result.termination_reason == 'review_timeout_no_observable_response'
+    assert result.summary['review_execution_progress']['first_response_at'] is None
+
+
 def test_strategy_review_uses_allowlisted_workflow_and_typed_policy():
     from pathlib import Path
 

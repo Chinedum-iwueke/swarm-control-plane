@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 
 from swarm_worker.engineering_episode import canonical_digest as digest
-from swarm_worker.executors.code_validation import RootExecutionError
+from swarm_worker.executors.code_validation import RootExecutionError, LeaseLost
+from swarm_worker.api_client import ConflictError
 from swarm_worker.executors.method_episode import correction_proposer
 from swarm_worker.method_episode import MethodEpisode
 from swarm_worker.method_review import method_review_packet
@@ -122,6 +123,8 @@ class AlphaMethodDesignExecutor:
         root = workspace.plan.attempt_directory.parent / 'method-episode'
 
         async def check_lease(stage):
+            if datetime.now(timezone.utc) >= contract.valid_until:
+                raise TimeoutError('Method authority expired')
             await heartbeat({'phase': 'method_design', 'stage': stage,
                              'candidate_id': str(contract.candidate_id)})
             if datetime.now(timezone.utc) >= contract.valid_until:
@@ -467,8 +470,26 @@ class AlphaMethodDesignExecutor:
 
         # Revalidate the lease even when a completed checkpoint is reused.
         await heartbeat({'phase': 'method_design', 'stage': 'authorization'})
-        state = await asyncio.wait_for(run_with_lease(), timeout=min(
-            workflow.timeout_seconds, contract.policy.max_duration_seconds))
+        expired = False
+        try:
+            state = await asyncio.wait_for(run_with_lease(), timeout=max(0, min(
+                workflow.timeout_seconds, contract.policy.max_duration_seconds,
+                (contract.valid_until - datetime.now(timezone.utc)).total_seconds())))
+        except (TimeoutError, LeaseLost, ConflictError):
+            if datetime.now(timezone.utc) < contract.valid_until:
+                raise
+            expired = True
+            # The cancelled run has drained before taking the store lock. No callbacks.
+            with episode.store.locked():
+                state = episode.store.load()
+                state.setdefault('proposal', contract.proposal)
+                state.setdefault('evidence', contract.evidence_catalog)
+                state.setdefault('repairs', 0)
+                state.setdefault('model_calls', 0)
+                state.setdefault('tool_calls', 0)
+                state.setdefault('reserved_work', 0)
+                state.update(status='deferred', reason='authority_expired', stage='terminal_cleanup')
+                episode.store.save(state)
         document = {'schema_version': 'method-task-result-v1',
                     'contract_digest': binding['contract_digest'], 'state': state,
                     'scientific_approval': False, 'execution_authority': False}
@@ -504,13 +525,15 @@ class AlphaMethodDesignExecutor:
         if capacity:
             summary['provider_capacity'] = {'provider': provider_key(),
                 'failure_summary': 'Method episode awaits provider recovery', 'retry_after_seconds': 21600}
-        await heartbeat({'phase': 'method_design', 'stage': state['stage'],
-            'status': state['status'], 'blocker': state.get('reason'),
-            'repairs': state['repairs'], 'model_calls': state['model_calls'],
-            'max_model_calls': contract.policy.max_model_calls, 'usage_known': False})
+        if not expired:
+            await heartbeat({'phase': 'method_design', 'stage': state['stage'],
+                'status': state['status'], 'blocker': state.get('reason'),
+                'repairs': state['repairs'], 'model_calls': state['model_calls'],
+                'max_model_calls': contract.policy.max_model_calls, 'usage_known': False})
         from swarm_worker.downstream_contract import trace_artifacts
         return WorkflowExecutionResult(workflow=workflow.name, repository=contract.repository,
             base_commit=contract.base_ref, task_attempt=task.attempt_count,
             total_duration_seconds=time.monotonic()-started, steps=[],
-            success=not capacity, termination_reason='provider_capacity' if capacity else None,
+            success=not capacity and not expired,
+            termination_reason='authority_expired' if expired else 'provider_capacity' if capacity else None,
             retryable=False, summary=summary, artifacts=['artifacts/method-episode-result.json'] + trace_artifacts(workspace))

@@ -3613,6 +3613,8 @@ def reconcile_campaign(db: Session, campaign: AlphaCampaign) -> None:
         campaign.next_action = "operator_review"
         campaign.completed_at = campaign.heartbeat_at
         campaign.terminal_reason = {"category": "consecutive_failure_limit"}
+        from app.services.task_expiry import reconcile_expired_tasks
+        reconcile_expired_tasks(db)
         _append_event(
             db,
             campaign,
@@ -3633,6 +3635,8 @@ def reconcile_campaign(db: Session, campaign: AlphaCampaign) -> None:
         campaign.next_action = "founder_closeout_review"
         campaign.completed_at = campaign.heartbeat_at
         campaign.terminal_reason = reason
+        from app.services.task_expiry import reconcile_expired_tasks
+        reconcile_expired_tasks(db)
         _append_event(
             db,
             campaign,
@@ -3957,6 +3961,8 @@ def cancel_campaign(
         "category": "operator_cancelled",
         "reason": payload.reason,
     }
+    from app.services.task_expiry import reconcile_expired_tasks
+    reconcile_expired_tasks(db)
     task = db.scalar(
         select(Task)
         .where(Task.task_number.like(f"A%-{str(campaign.id)[:8]}-%"))

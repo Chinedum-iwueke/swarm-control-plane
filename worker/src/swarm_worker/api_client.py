@@ -52,6 +52,10 @@ class ConflictError(WorkerAPIError):
     """The requested task transition conflicts with current server state."""
 
 
+class AuthorityExpiredError(ConflictError):
+    """Execution authority ended; only authenticated terminal cleanup is permitted."""
+
+
 class ValidationError(WorkerAPIError):
     """The control plane rejected the request body."""
 
@@ -322,6 +326,11 @@ class SwarmAPIClient:
         if response.status_code in (401, 403):
             raise AuthenticationError(message)
         if response.status_code == 409:
+            try:
+                if response.json().get('detail', {}).get('code') == 'authority_expired':
+                    raise AuthorityExpiredError(message)
+            except (ValueError, AttributeError):
+                pass
             raise ConflictError(message)
         if response.status_code == 422:
             raise ValidationError(message)

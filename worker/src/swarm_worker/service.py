@@ -15,6 +15,7 @@ from pydantic import ValidationError as PydanticValidationError
 from swarm_worker import __version__
 from swarm_worker.api_client import (
     AuthenticationError,
+    AuthorityExpiredError,
     ConflictError,
     SwarmAPIClient,
     WorkerAPIError,
@@ -499,6 +500,9 @@ class WorkerService:
             async def send_task_heartbeat(
                 progress: dict[str, object],
             ) -> None:
+                if (progress.get('phase') == 'publication' and publication_ready
+                        and execution_result.termination_reason == 'authority_expired'):
+                    return  # Cleanup retries never renew execution authority.
                 heartbeat_result = await api.heartbeat_task(
                     task.id,
                     TaskExecutionHeartbeatRequest(
@@ -548,6 +552,9 @@ class WorkerService:
                 await self._retry_publication(lambda: self._register_execution_artifacts(
                     api, task, lease_token, workspace, execution_result,
                     role_package.manifest.version), send_task_heartbeat)
+            except AuthorityExpiredError:
+                return await self._publish_expiry_cleanup(api, task, lease_token, workspace,
+                    validated.workflow.name, binding, role_package.manifest.version)
             except LeaseLost:
                 return self._lease_lost(task, "execution", workspace)
             except Exception as exc:  # noqa: BLE001 - executor boundary
@@ -856,6 +863,28 @@ class WorkerService:
                 # bookkeeping must never corrupt the scientific task result.
                 continue
 
+    async def _publish_expiry_cleanup(self, api, task, lease_token, workspace,
+                                      workflow, binding, workflow_version):
+        # The executor has unwound and terminated its subprocess before this path.
+        # Preserve existing artifacts as evidence, never as an accepted result.
+        paths = [str(p.relative_to(workspace.plan.attempt_directory))
+                 for directory in (workspace.artifacts, workspace.logs)
+                 for p in directory.rglob('*') if p.is_file() and not p.is_symlink()
+                 and 'publication' not in p.relative_to(directory).parts]
+        refs = publish_inventory(workspace.plan.attempt_directory, paths)
+        result = WorkflowCompletionResult(workflow=workflow, repository=task.input_contract['repository'],
+            base_commit=workspace.metadata.resolved_base_commit, task_attempt=task.attempt_count,
+            total_duration_seconds=0, steps=[], success=False, retryable=False,
+            termination_reason='authority_expired', worker_version=__version__, artifacts=refs,
+            summary={'authority_expiry': {'execution_authority': False, 'scientific_approval': False,
+                'checkpoint_kind': 'retained_files_only', 'duration_unknown': True}})
+        save_publication_checkpoint(workspace.plan.attempt_directory, binding, result.model_dump(mode='json'))
+        await self._register_execution_artifacts(api, task, lease_token, workspace, result, workflow_version)
+        return await self._fail_or_lease_lost(api=api, task=task, lease_token=lease_token,
+            workspace=workspace, category='authority_expired', failed_step=None, return_code=None,
+            stdout_log=None, stderr_log=None, retryable=False,
+            execution_evidence={'summary': result.summary, 'artifacts': result.artifacts})
+
     async def _register_execution_artifacts(
         self,
         api: AgentAPI,
@@ -885,6 +914,8 @@ class WorkerService:
                     workflow_version=workflow_version,
                     source_commit=execution.base_commit,
                     metadata={**log_metadata.get(entry['path'], {}),
+                              **({'authority_expired_cleanup': True}
+                                 if execution.termination_reason == 'authority_expired' else {}),
                               "execution_artifact": True, "purpose": entry['purpose'],
                               "manifest": 'artifacts/publication/manifest.json',
                               "publication": publication},

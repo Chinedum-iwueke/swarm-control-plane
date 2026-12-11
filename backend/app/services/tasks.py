@@ -453,6 +453,10 @@ def lease_next_task(
     task.attempt_count += 1
     task.leased_at = now
     task.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    from app.services.task_expiry import authority_deadline
+    deadline = authority_deadline(db, task)
+    if deadline is not None:
+        task.lease_expires_at = min(task.lease_expires_at, deadline)
     task.lease_token_prefix = generated.prefix
     task.lease_token_digest = generated.digest
     task.last_execution_heartbeat_at = now
@@ -526,6 +530,8 @@ def reap_expired_leases(
     db: Session,
 ) -> tuple[int, int, int]:
     now = utc_now()
+    from app.services.task_expiry import reconcile_expired_tasks
+    authority_expired = reconcile_expired_tasks(db)
 
     expired_tasks = db.scalars(
         select(Task)
@@ -549,7 +555,7 @@ def reap_expired_leases(
     ).all()
 
     requeued = 0
-    failed = 0
+    failed = authority_expired
 
     for task in expired_tasks:
         previous_agent_id = task.assigned_agent_id
@@ -609,4 +615,4 @@ def reap_expired_leases(
 
         clear_lease(task)
 
-    return len(expired_tasks), requeued, failed
+    return len(expired_tasks) + authority_expired, requeued, failed

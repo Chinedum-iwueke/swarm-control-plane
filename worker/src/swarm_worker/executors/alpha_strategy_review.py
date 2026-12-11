@@ -30,6 +30,7 @@ from swarm_worker.strategy_review_contract import (
 )
 from swarm_worker.workflows import WorkflowDefinition
 from swarm_worker.workspace import TaskWorkspace
+from swarm_worker.review_progress import ReviewProgress, consume_review_events
 
 
 def require_explicit_review_fields(schema):
@@ -280,6 +281,8 @@ class AlphaStrategyReviewExecutor:
         stderr_path = workspace.logs / "review.stderr.log"
         stdout_path.touch(mode=0o600, exist_ok=False)
         stderr_path.touch(mode=0o600, exist_ok=False)
+        progress = ReviewProgress(workspace.logs / 'review-progress.jsonl', stderr_path)
+        progress.path.touch(mode=0o600, exist_ok=False)
         deadline = started + min(contract.max_duration_seconds, workflow.timeout_seconds)
         running = None
         attempts = 1 if method_scope else 3
@@ -304,16 +307,19 @@ class AlphaStrategyReviewExecutor:
             with (prompt.open("rb") as stdin, stdout_path.open("ab") as stdout,
                   stderr_path.open("ab") as stderr):
                 running = await self._runner.start(
-                    ["codex", "exec", "--ignore-user-config", "--ephemeral", "--sandbox", "read-only",
+                    ["codex", "exec", "--json", "--ignore-user-config", "--ephemeral", "--sandbox", "read-only",
                      "-c", "features.plugins=false", "-c", "features.apps=false",
                      "-c", "features.remote_plugin=false", "-c", "sandbox_workspace_write.network_access=false",
                      "--model", self._model, "--output-schema", str(schema),
                      "--output-last-message", str(output), "-"],
-                    cwd=workspace.repository, stdin=stdin, stdout=stdout, stderr=stderr,
+                    cwd=workspace.repository, stdin=stdin, stdout=asyncio.subprocess.PIPE, stderr=stderr,
                     environment_overrides={"CODEX_HOME": str(self._home), "NODE_OPTIONS": "--jitless"},
                 )
                 wait_task = (asyncio.create_task(running.process.wait())
                              if running.process.returncode is None else None)
+                stream = getattr(running.process, 'stdout', None)
+                progress_task = (asyncio.create_task(consume_review_events(stream, progress))
+                                 if stream is not None else None)
                 try:
                     while running.process.returncode is None:
                         remaining = deadline - time.monotonic()
@@ -325,7 +331,8 @@ class AlphaStrategyReviewExecutor:
                                                    timeout=min(self._interval, remaining))
                         except TimeoutError:
                             await heartbeat({"phase": "independent_strategy_review",
-                                             "route_id": str(contract.route_id), "review_kind": contract.review_kind})
+                                             "route_id": str(contract.route_id), "review_kind": contract.review_kind,
+                                             "execution_progress": progress.snapshot()})
                 finally:
                     try:
                         if running.process.returncode is None:
@@ -335,6 +342,12 @@ class AlphaStrategyReviewExecutor:
                             if not wait_task.done():
                                 wait_task.cancel()
                             await asyncio.gather(wait_task, return_exceptions=True)
+                        if progress_task is not None:
+                            try:
+                                await asyncio.wait_for(progress_task, timeout=5)
+                            except TimeoutError:
+                                progress_task.cancel()
+                                await asyncio.gather(progress_task, return_exceptions=True)
             if timed_out or running.process.returncode == 0:
                 break
             capacity_step = StepExecutionResult(
@@ -405,6 +418,7 @@ class AlphaStrategyReviewExecutor:
             task_attempt=task.attempt_count, total_duration_seconds=step.duration_seconds,
             steps=[step], success=success,
             termination_reason=(None if success else "provider_capacity" if provider_capacity
+                                else progress.timeout_reason() if timed_out
                                 else "strategy_review_failed"),
             worker_version=__version__, artifacts=(["artifacts/strategy-review.json"] if output.is_file() else [])
                 + (["artifacts/review-evidence.json"] if evidence_path else [])
@@ -415,5 +429,7 @@ class AlphaStrategyReviewExecutor:
                       **({"review_evidence_access": {"manifest": context, "coverage": coverage}}
                          if evidence_path else {})}
                      if result else {"provider_capacity": provider_capacity}
-                     if provider_capacity else {}),
+                     if provider_capacity else {}) | {
+                         "review_execution_progress": progress.snapshot(),
+                         "timeout_category": progress.timeout_reason() if timed_out else None},
         )

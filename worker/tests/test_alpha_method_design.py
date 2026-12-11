@@ -324,7 +324,44 @@ async def test_expired_method_authority_never_calls_native(tmp_path, monkeypatch
     monkeypatch.setattr('swarm_worker.executors.alpha_method_design.NativeDiagnosticClient.run', native)
     result = await AlphaMethodDesignExecutor(engineering, python=Path('/unused'), effective_uid=lambda: 1000).execute(
         task=task, workflow=workflow, workspace=workspace, heartbeat=heartbeat)
-    assert result.summary['method_episode']['state']['reason'] == 'authority'
+    assert result.summary['method_episode']['state']['reason'] == 'authority_expired'
+    assert not result.success and not result.retryable
+    assert result.termination_reason == 'authority_expired'
+    assert 'review_packet' not in result.summary['method_episode']
+
+
+@pytest.mark.asyncio
+async def test_expiry_cancels_inflight_work_and_preserves_checkpoint(tmp_path, monkeypatch):
+    import asyncio
+    engineering, task, _, workspace = fixture(tmp_path, '1', 1)
+    task.input_contract = contract(workspace.metadata.resolved_base_commit)
+    task.input_contract['valid_until'] = (datetime.now(timezone.utc)+timedelta(seconds=0.2)).isoformat()
+    stopped = []
+
+    async def run(episode, **kwargs):
+        with episode.store.locked():
+            state = episode.store.load()
+            state.update(proposal=episode.initial, evidence=episode.initial_evidence,
+                model_calls=1, repairs=0, tool_calls=0, reserved_work=17)
+            episode.store.save(state)
+            try:
+                await asyncio.sleep(10)
+            finally:
+                stopped.append(True)
+
+    async def heartbeat(_):
+        assert datetime.now(timezone.utc) < datetime.fromisoformat(task.input_contract['valid_until'])
+
+    monkeypatch.setattr('swarm_worker.method_episode.MethodEpisode.run', run)
+    workflow = WorkflowLoader(Path(__file__).parents[1]/'workflows').load('alpha-method-design')
+    result = await AlphaMethodDesignExecutor(engineering, python=Path('/unused'), effective_uid=lambda:1000).execute(
+        task=task, workflow=workflow, workspace=workspace, heartbeat=heartbeat)
+    assert stopped == [True]
+    assert not result.success and result.termination_reason == 'authority_expired'
+    state = result.summary['method_episode']['state']
+    assert state['model_calls'] == 1 and state['reserved_work'] == 17
+    assert state['proposal'] == task.input_contract['proposal']
+    assert state['evidence'] == task.input_contract['evidence_catalog']
     assert 'review_packet' not in result.summary['method_episode']
 
 

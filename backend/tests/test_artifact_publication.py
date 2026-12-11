@@ -80,3 +80,17 @@ def test_shared_contract_cannot_drift():
     assert check_transport_contract(contract) == contract
     with pytest.raises(ValueError, match='mismatch'):
         check_transport_contract(contract | {'completion_reference_limit': 19})
+
+
+def test_expiry_artifacts_use_cleanup_identity_not_execution_lease():
+    request = payload()
+    request.metadata['authority_expired_cleanup'] = True
+    db = MagicMock()
+    db.scalar.return_value = SimpleNamespace(**request.model_dump(exclude={'metadata'}), metadata_json=request.metadata)
+    with patch('app.api.routes.governance.lock_task', return_value=SimpleNamespace(id=uuid4(), attempt_count=1)), \
+         patch('app.api.routes.governance.verify_task_lease') as lease, \
+         patch('app.services.task_expiry.verify_expiry_cleanup') as cleanup, \
+         patch('app.api.routes.governance.ArtifactResponse.model_validate', return_value='receipt'):
+        assert register_artifact(uuid4(), request, SimpleNamespace(id=uuid4()), db) == 'receipt'
+        cleanup.assert_called_once()
+        lease.assert_not_called()
