@@ -335,7 +335,7 @@ def main() -> int:
         default=Path("/var/lib/invariance-swarm/codex-discovery-runtime"),
     )
     parser.add_argument("--codex-binary", type=Path, default=Path("/usr/bin/codex"))
-    parser.add_argument("--model", default="gpt-5.6-sol")
+    parser.add_argument("--model", default="gpt-6.3-astra")
     parser.add_argument("--probe-interval-seconds", type=int, default=600)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()

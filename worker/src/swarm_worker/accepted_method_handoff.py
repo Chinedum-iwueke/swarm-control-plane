@@ -28,6 +28,8 @@ def _verify_handoff(contract, source):
     evidence=decode_engineering_evidence(contract.evidence_context)
     h=evidence.get(KEY)
     if h is None:
+        if evidence.get('schema_version') == 'method-engineering-template-v1':
+            raise EpisodeIntegrityError('Unreviewed engineering template')
         return None  # Legacy contracts retain their existing gates.
     if not isinstance(h,dict) or h.get('schema_version')!='accepted-method-engineering-handoff-v1':
         raise EpisodeIntegrityError('invalid accepted method handoff')
@@ -42,6 +44,9 @@ def _verify_handoff(contract, source):
         raise EpisodeIntegrityError('both method reviews required')
     for record in h['reviews'].values():
         verdict=MethodVerdict.model_validate(record['verdict'])
+        from swarm_worker.scientific_obligations import KEY as SCI_KEY, verify
+        if SCI_KEY in packet['requirements']:
+            verify(packet['proposal'], verdict)
         if (verdict.verdict!='accept' or verdict.packet_digest!=digest(packet)
                 or set(verdict.checks)!=set(packet['requirements'])):
             raise EpisodeIntegrityError('method reviews do not accept exact packet')

@@ -37,6 +37,25 @@ def packet():
     )
 
 
+@pytest.mark.parametrize("change", [{}, {"symbol": "BTCUSDT"}, {"known_at":"2024-12-31T00:00:00Z"}])
+def test_successor_keeps_original_clock_and_checks_both_catalogs(monkeypatch, change):
+    from app.services import alpha_accepted_successor as successor
+    checkpoint = next(iter(packet()["evidence"].values()))["checkpoints"][0]
+    original = module.bind_data_prerequisites(dict(candidate_digest="a"*64, base_ref="b"*40), [checkpoint])
+    current = dict(checkpoint, known_at="2026-01-01T00:00:00Z") | change
+    verify = Mock()
+    monkeypatch.setattr(successor, "require_data_prerequisites", verify)
+    if change:
+        with pytest.raises(ValueError, match="identity changed"):
+            successor._bind_successor_data(None, original, [current], [])
+        verify.assert_not_called()
+        return
+    assert successor._bind_successor_data(None, original, [current], []) == original
+    assert verify.call_count == 2
+    assert verify.call_args_list[0].args[1]["dependencies"] != original["dependencies"]
+    assert verify.call_args_list[1].args[1]["dependencies"] == original["dependencies"]
+
+
 def test_missing_contract_is_unknown_not_implicit_ready_or_missing_data(monkeypatch):
     resolver = Mock()
     monkeypatch.setattr(module, "resolve_market_data", resolver)

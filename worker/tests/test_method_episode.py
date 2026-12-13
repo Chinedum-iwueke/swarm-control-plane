@@ -183,6 +183,55 @@ def diagnosis(proposal, disposition=None):
         evidence={digest: evidence}, work_units=10)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('edit', [False, True])
+@pytest.mark.parametrize('staged', [False, True])
+async def test_numerical_conflict_permits_investigation_not_rebasing(tmp_path, edit, staged):
+    from test_evidence_processing import BIND, catalog, receipt
+    from swarm_worker.numerical_gate import KEY, VERSION
+    check = dict(schema_version=VERSION, issues=['runtime mismatch'])
+    ref = canonical_digest(check)
+
+    async def mismatch(proposal, *_):
+        result = diagnosis(proposal)
+        result['evidence'] = {ref: check}
+        result['findings'][0].update(requirement_ref=KEY, evidence_digest=ref)
+        return result
+
+    async def inspect(*_):
+        observation = {'runtime': 'observed'}
+        return dict(evidence={canonical_digest(observation): observation}, work_units=1)
+
+    async def investigate(context, *_):
+        assert context['allowed_method_fields'] == []
+        assert not context['action_capacity']['correct_then_diagnose']
+        if '_evidence_stage' in context:
+            return receipt(context)
+        if not context['observations']:
+            return dict(action='inspect', tool='inspect_numerical_runtime', arguments={},
+                        rationale='Check the native environment')
+        if edit:
+            return await propose(context)
+        return dict(action='escalate', disposition='infrastructure_repair', owner='runtime',
+                    recovery_condition='Restore the pinned binary and retest', evidence_refs=[ref],
+                    rationale='Observed inventory differs from the pin')
+
+    limits = dict(deadline_only=True, evidence_processing='staged', max_context_bytes=262144,
+                  max_model_calls=None, max_tool_calls=None, max_work_units=None, max_repairs=None) if staged else {}
+    engine = episode(tmp_path, diagnose=mismatch, propose=investigate, investigate=inspect,
+        binding=BIND, initial_evidence=catalog() if staged else {},
+        investigation_catalog={'inspect_numerical_runtime': {'description': 'Runtime'}},
+        policy=MethodEpisodePolicy(allowed_method_fields=['lag'], investigation_tools=['inspect_numerical_runtime'], **limits))
+    state = await engine.run()
+    assert state['status'] == ('blocked' if edit else 'deferred')
+    readings = len(state['evidence_processing']['receipts']) if staged else 0
+    assert bool(readings) == staged
+    assert state['model_calls'] - readings == state['tool_calls'] == 2
+    assert not state['repairs'] and not state['scientific_approval']
+    assert state['proposal'] == engine.initial
+    assert await engine.run() == state
+
+
 async def diagnose(proposal, *_):
     return diagnosis(proposal)
 

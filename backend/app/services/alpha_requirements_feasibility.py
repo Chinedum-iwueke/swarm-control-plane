@@ -52,6 +52,11 @@ def recovery_inputs_from_review(planner, reviewer, mandate, source_commit):
 
 
 def planning_task(db, campaign, producer, evidence):
+    from app.contracts.scientific_packet import STORAGE_BYTES, canonical
+    if len(canonical(evidence)) > STORAGE_BYTES:
+        raise ValueError("Native feasibility evidence exceeds bound")
+    if evidence.get("representation_plan") != producer.input_contract.get("representation_plan"):
+        raise ValueError("Planning representation differs from admitted contract")
     contract = deepcopy(producer.input_contract)
     contract["feasibility_evidence"] = deepcopy(evidence)
     number = "AF-" + digest({"campaign": str(campaign.id), "parent": str(producer.id), "contract": contract})[:40]

@@ -499,11 +499,12 @@ class WorkerService:
 
             async def send_task_heartbeat(
                 progress: dict[str, object],
-            ) -> None:
+            ):
                 if (progress.get('phase') == 'publication' and publication_ready
                         and execution_result.termination_reason == 'authority_expired'):
                     return  # Cleanup retries never renew execution authority.
-                heartbeat_result = await api.heartbeat_task(
+                send = getattr(api, "heartbeat_ack", api.heartbeat_task)
+                heartbeat_result = await send(
                     task.id,
                     TaskExecutionHeartbeatRequest(
                         lease_token=lease_token,
@@ -520,6 +521,7 @@ class WorkerService:
                     raise asyncio.CancelledError(
                         heartbeat_task.cancel_reason or "Task graph cancelled."
                     )
+                return getattr(heartbeat_task, "lease_expires_at", None)
 
             publication_ready = False
             try:

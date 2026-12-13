@@ -19,10 +19,11 @@ def bounded(value, maximum=1048576):
 class MethodEpisodePolicy(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     version: Literal[1] = 1
-    max_repairs: int = Field(default=2, ge=0, le=4)
-    max_model_calls: int = Field(default=3, ge=0, le=32)
-    max_tool_calls: int = Field(default=4, ge=1, le=12)
-    max_work_units: int = Field(default=1000000, ge=1, le=10000000)
+    deadline_only: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    max_repairs: int | None = Field(default=2, ge=0, le=4)
+    max_model_calls: int | None = Field(default=3, ge=0, le=32)
+    max_tool_calls: int | None = Field(default=4, ge=1, le=12)
+    max_work_units: int | None = Field(default=1000000, ge=1, le=10000000)
     tool_work_limit: int = Field(default=250000, ge=1, le=10000000)
     max_duration_seconds: int = Field(default=1800, ge=1, le=7200)
     max_context_bytes: int = Field(default=48000, ge=1024, le=262144)
@@ -37,6 +38,13 @@ class MethodEpisodePolicy(BaseModel):
 
     @model_validator(mode='after')
     def processing_mode(self):
+        caps = (self.max_repairs, self.max_model_calls, self.max_tool_calls, self.max_work_units)
+        if self.deadline_only:
+            if (any(v is not None for v in caps) or self.investigation_only
+                    or self.evidence_processing != 'staged'):
+                raise ValueError('Deadline-only recovery requires staged correction with explicit null caps')
+        elif None in caps:
+            raise ValueError('Counted recovery requires all caps')
         if self.evidence_processing == 'inline' and self.max_model_calls > 8:
             raise ValueError('Inline method episodes retain their eight-call ceiling')
         if self.evidence_processing == 'staged' and self.author_continuity != 'reconstructed':
@@ -77,6 +85,7 @@ class MethodTaskContract(BaseModel):
     evidence_catalog: dict[str, dict] = Field(min_length=1)
     dependencies: dict[str, str] = Field(min_length=1, max_length=32)
     findings_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
+    reading_carry: dict | None = Field(default=None, exclude_if=lambda value: value is None)
     policy: MethodEpisodePolicy
     investigation_obligations: list[dict[str, str]] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
     infrastructure_diagnosis: InfrastructureDiagnosisScope | None = Field(

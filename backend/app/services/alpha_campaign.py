@@ -347,6 +347,23 @@ def validate_real_data_bindings(
     return admitted
 
 
+def _bind_scientific_review(specification):
+    """Apply the review floor before signing new native requirements campaigns."""
+    from app.contracts.scientific_obligations import KEY, RULE
+    from app.schemas.method_task import MethodTaskContract
+    for request in (specification.get('method_design_requests') or {}).values():
+        if request.get('diagnostic') != 'requirements_feasibility_v1':
+            continue
+        requirements = request['requirements']
+        if requirements.get(KEY, RULE) != RULE:
+            raise HTTPException(422, 'Scientific review obligations cannot be overridden.')
+        request['requirements'] = {**requirements, KEY: RULE}
+        try:
+            MethodTaskContract.model_validate(request)
+        except ValueError as exc:
+            raise HTTPException(422, 'Cannot bind complete scientific review obligations.') from exc
+
+
 def register_campaign(db: Session, payload: AlphaCampaignCreate) -> AlphaCampaign:
     from app.services.method_initial_investigation import require_registered_initial_reviews
     for request in (payload.method_design_requests or {}).values():
@@ -386,6 +403,10 @@ def register_campaign(db: Session, payload: AlphaCampaignCreate) -> AlphaCampaig
         exclude_none=True,
     )
     specification["dataset_bindings"] = admitted
+    for key, request in (payload.method_design_requests or {}).items():
+        if request.policy.deadline_only:
+            # Explicit null counters are signed, not default counted limits.
+            specification['method_design_requests'][key] = request.model_dump(mode='json')
     specification["discovery_allocation_digest"] = portfolio.allocation_digest
     research_queue = []
     for item in selected:
@@ -456,17 +477,21 @@ def register_campaign(db: Session, payload: AlphaCampaignCreate) -> AlphaCampaig
         "production_promotion": False,
         "self_approval": False,
     }
-    campaign_digest = digest_document(
-        {
-            "specification": specification,
-            "budget": payload.budget.model_dump(mode="json"),
-        }
-    )
     existing = db.scalar(
         select(AlphaCampaign).where(
             (AlphaCampaign.campaign_key == payload.campaign_key)
             & (AlphaCampaign.version == payload.version)
         )
+    )
+    # Exact replays of historical registrations retain the original digest.
+    if existing is None or any('scientific_completeness_v1' in item['requirements']
+            for item in (existing.specification.get('method_design_requests') or {}).values()):
+        _bind_scientific_review(specification)
+    campaign_digest = digest_document(
+        {
+            "specification": specification,
+            "budget": payload.budget.model_dump(mode="json"),
+        }
     )
     if existing is not None:
         if existing.campaign_digest != campaign_digest:
@@ -514,6 +539,26 @@ def activate_campaign(
         raise HTTPException(409, "Only an awaiting campaign can be activated.")
     if campaign.campaign_digest != payload.expected_campaign_digest:
         raise HTTPException(409, "Campaign digest changed before activation.")
+    requests = campaign.specification.get('method_design_requests') or {}
+    for request in requests.values():
+        if request['policy'].get('deadline_only'):
+            from app.services.alpha_method_tasks import verify_reading_parent
+            mandate = db.scalar(select(AlphaResearchMandate).where(
+                AlphaResearchMandate.id == campaign.specification['research_mandate_id']).with_for_update())
+            if (payload.actor != 'founder-operator' or not mandate or mandate.status != 'active'
+                    or len(requests) != 1 or campaign.budget['max_hypotheses'] != 1
+                    or campaign.budget['max_duration_seconds'] > 7200
+                    or any(campaign.specification.get(k) for k in (
+                        'method_engineering_requests', 'method_execution_preparation_requests',
+                        'method_dispute_policy', 'method_escalation_assessment_requests'))
+                    or db.scalar(select(AlphaCampaign.id).where(
+                        AlphaCampaign.specification['research_mandate_id'].astext == str(mandate.id),
+                        AlphaCampaign.activated_at.is_not(None)).limit(1))):
+                raise HTTPException(409, 'Deadline recovery requires an unused single-method mandate')
+            try:
+                verify_reading_parent(db, request)
+            except ValueError as exc:
+                raise HTTPException(409, 'Deadline recovery evidence mismatch') from exc
     if (campaign.specification.get('method_design_requests') or
             campaign.specification.get('method_escalation_assessment_requests')) and payload.actor != 'founder-operator':
         raise HTTPException(403, 'Method episode commissioning requires explicit campaign activation.')
@@ -1103,6 +1148,8 @@ def _create_strategy_engineering_task(
         if key not in {"engineering_requirement", "research_context"}
     }
     ProposalEngineeringMissionContract.model_validate(executable_contract)
+    from app.services.scaffold_preflight import verify_scaffold
+    verify_scaffold(executable_contract, campaign.specification)
     task = build_task(
         TaskCreate(
             task_number=_stage_task_number(campaign, source, stage),
@@ -2213,6 +2260,14 @@ def _advance_governed_pipeline_ready(db: Session, campaign: AlphaCampaign) -> Ta
     source = queue[campaign.hypothesis_count]
     campaign.terminal_reason = {}
     candidate_key = str(source.get('discovery_candidate_id', source['source_candidate_id']))
+    request = (campaign.specification.get('method_design_requests') or {}).get(candidate_key)
+    if (request and getattr(campaign, 'phase', None) == 'method_handoff'
+            and campaign.next_action == 'authorize_accepted_requirements_successor'
+            and now() >= datetime.fromisoformat(request['valid_until'])):
+        campaign.status = 'needs_attention'
+        campaign.next_action = 'prepare_authorized_successor'
+        campaign.terminal_reason = {'category': 'method_authority_expired'}
+        return None
     if candidate_key in (campaign.specification.get('method_escalation_assessment_requests') or {}):
         from app.services.method_escalation_assessment import advance_assessment_request
         return advance_assessment_request(db, campaign, candidate_key)
@@ -3899,6 +3954,25 @@ def resume_campaign(
         raise HTTPException(
             409, "Recorded pipeline task no longer matches its campaign."
         )
+    if (task.status == "failed" and (getattr(task, "approval_policy", None) or {}).get("kind")
+            == "accepted_method_engineering"):
+        from app.services.alpha_method_engineering import recover_scaffold
+        try:
+            with db.begin_nested():
+                successor = recover_scaffold(db, campaign, task)
+                campaign.phase = "strategy_engineering"
+                campaign.next_action = "founder_strategy_engineering_approval"
+                campaign.completed_at = None
+                campaign.terminal_reason = {}
+                campaign.heartbeat_at = now()
+                _append_event(db, campaign, "engineering_scaffold_recovered", payload.actor, {
+                    "reason": payload.reason, "failed_task_id": str(task.id),
+                    "successor_task_id": str(successor.id), "plan_digest": successor.plan_digest,
+                    "method_packet_digest": task.approval_policy["method_packet_digest"],
+                })
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(409, f"Cannot recover engineering scaffold: {exc}") from exc
+        return
     superseded_obsolete_engineering = False
     if (
         task.status in {"failed", "cancelled"}
@@ -4014,10 +4088,13 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
     ).all()
     execution_task = db.scalar(
         select(Task)
-        .where(Task.task_number.like(f"A%-{str(campaign.id)[:8]}-%"))
+        .where((Task.approval_policy['campaign_digest'].astext == campaign.campaign_digest)
+               | (Task.task_number.like(f"A%-{str(campaign.id)[:8]}-%")
+                  & Task.approval_policy['campaign_digest'].astext.is_(None)))
         .order_by(Task.created_at.desc())
         .limit(1)
     )
+    observation = campaign_observation(campaign, events, execution_task=execution_task)
     return {
         "id": campaign.id,
         "campaign_key": campaign.campaign_key,
@@ -4028,10 +4105,10 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
         "campaign_digest": campaign.campaign_digest,
         "specification": campaign.specification,
         "budget": campaign.budget,
-        "status": campaign.status,
-        "observation": campaign_observation(campaign, events),
-        "phase": campaign.phase,
-        "next_action": campaign.next_action,
+        "status": observation['state'] if observation['state'] != 'recorded' else campaign.status,
+        "observation": observation,
+        "phase": observation['phase'],
+        "next_action": observation['next_action'],
         "hypothesis_count": campaign.hypothesis_count,
         "trial_count": campaign.trial_count,
         "consecutive_failures": campaign.consecutive_failures,

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import uuid
+import logging
+from time import monotonic
+from app.schemas.task import TaskHeartbeatAck
 from datetime import timedelta
 from typing import Annotated
 
@@ -345,15 +348,18 @@ def start_task(
 
 @router.post(
     "/{task_id}/heartbeat",
-    response_model=TaskMutationResponse,
+    response_model=TaskMutationResponse | TaskHeartbeatAck,
 )
 def heartbeat_task(
     task_id: uuid.UUID,
     payload: TaskExecutionHeartbeatRequest,
     agent: Annotated[Agent, Depends(get_current_agent)],
     db: Annotated[Session, Depends(get_db)],
-) -> TaskMutationResponse:
+    compact: bool = False,
+) -> TaskMutationResponse | TaskHeartbeatAck:
+    started = monotonic()
     task = lock_task(db, task_id)
+    locked = monotonic()
     from app.services.task_expiry import expire_task, authority_deadline
     if expire_task(db, task) or (task.failure or {}).get('error_category') == 'authority_expired':
         db.commit()
@@ -369,6 +375,7 @@ def heartbeat_task(
     )
 
     task.last_execution_heartbeat_at = now
+    verified = monotonic()
     task.lease_expires_at = now + timedelta(seconds=payload.lease_seconds)
     deadline = authority_deadline(db, task)
     if deadline is not None:
@@ -386,7 +393,16 @@ def heartbeat_task(
         },
     )
 
+    ack = TaskHeartbeatAck(task=dict(id=task.id, lease_expires_at=task.lease_expires_at,
+        cancel_requested_at=task.cancel_requested_at, cancel_reason=task.cancel_reason)) if compact else None
     db.commit()
+    committed = monotonic()
+    if committed - started >= 2:
+        logging.getLogger(__name__).warning(
+            "Slow heartbeat task=%s lock_fetch=%.3fs verification=%.3fs renewal_commit=%.3fs",
+            task_id, locked - started, verified - locked, committed - verified)
+    if ack is not None:
+        return ack
     db.refresh(task)
     db.refresh(event)
 

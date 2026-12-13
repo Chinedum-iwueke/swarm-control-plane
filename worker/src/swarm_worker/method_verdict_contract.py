@@ -1,5 +1,6 @@
 """Exact method verdicts; legacy strategy review serialization stays unchanged."""
 from typing import Literal
+from swarm_worker.scientific_obligations import KEY, Proof, verify
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -12,6 +13,7 @@ class MethodFinding(BaseModel):
 
 
 class MethodVerdict(BaseModel):
+    scientific_checks: list[Proof] | None = Field(default=None, max_length=64, exclude_if=lambda v: v is None)
     model_config = ConfigDict(extra="forbid")
     packet_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     verdict: Literal["accept", "reject"]
@@ -29,6 +31,10 @@ class MethodVerdict(BaseModel):
 def validate_method_review(review, packet, digest):
     """Checks custody and explicit obligations, not scientific truth."""
     verdict = review.method_verdict
+    if KEY in packet['requirements']:
+        verify(packet['proposal'], verdict)
+    elif verdict.scientific_checks is not None:
+        raise ValueError('Uncommissioned scientific checks')
     if verdict.packet_digest != digest(packet):
         raise ValueError("Method verdict identifies a different packet")
     if len(verdict.checks) != len(set(verdict.checks)) or set(verdict.checks) != set(packet["requirements"]):

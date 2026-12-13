@@ -32,7 +32,13 @@ def test_planning_contract_rejects_substituted_representation_and_unbounded_cont
     with pytest.raises(ValidationError, match="representation differs"):
         AlphaDataAdmissionContract.model_validate(value)
     value = contract()
-    value["feasibility_evidence"]["unbounded"] = "x" * 64_001
+    from swarm_worker.scientific_packet import STORAGE_BYTES, canonical
+    evidence = value["feasibility_evidence"]
+    evidence["definition"] = "x" * 107_000
+    assert AlphaDataAdmissionContract.model_validate(value).feasibility_evidence == evidence
+    evidence["definition"] += "x" * (STORAGE_BYTES - len(canonical(evidence)))
+    assert AlphaDataAdmissionContract.model_validate(value).feasibility_evidence == evidence
+    evidence["definition"] += "x"
     with pytest.raises(ValidationError, match="exceeds bound"):
         AlphaDataAdmissionContract.model_validate(value)
 

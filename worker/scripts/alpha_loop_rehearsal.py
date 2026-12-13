@@ -399,7 +399,7 @@ def main() -> int:
     parser.add_argument(
         "--codex-home", type=Path, default=Path("/etc/invariance-swarm/codex-worker")
     )
-    parser.add_argument("--model", default="gpt-5.6-sol")
+    parser.add_argument("--model", default="gpt-6.3-astra")
     parser.add_argument(
         "--author-provider",
         choices=("codex", "copilot", "ollama"),

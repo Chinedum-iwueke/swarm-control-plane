@@ -52,6 +52,10 @@ async def read_batch(executor, workspace, heartbeat, context, operation, remaini
         if step.timed_out:
             raise TimeoutError('Evidence reading timed out')
         raise EpisodeIntegrityError('Evidence reading failed; inspect retained logs')
+    return parse_reading(output, batch)
+
+
+def parse_reading(output, batch):
     # JSON may escape each non-BMP character as a twelve-byte surrogate pair.
     if not output.is_file() or output.is_symlink() or output.stat().st_size > 65536:
         raise EpisodeIntegrityError('Missing or oversized evidence reading output')
@@ -67,3 +71,30 @@ async def read_batch(executor, workspace, heartbeat, context, operation, remaini
         raise EpisodeIntegrityError('Incomplete assigned evidence reading')
     return {'action':'evidence_processed', 'binding_digest':batch['binding_digest'],
         **result, 'scientific_approval':False, 'execution_authority':False}
+
+
+def retained_reading(root, operation, context):
+    """Only recover the exact charged operation from its own task workspace."""
+    name = 'method-' + operation
+    paths = list(root.parent.glob(f'attempt-*/artifacts/{name}/evidence-reading.json'))
+    if not paths:
+        return None
+    if len(paths) != 1:
+        raise EpisodeIntegrityError('Ambiguous retained reading')
+    output = paths[0]
+    prompt = output.with_name('method-evidence-reading.prompt.txt')
+    stdout = output.parents[2] / 'logs' / name / 'method-evidence-reading.stdout.log'
+    for path, limit in ((prompt, 1048576), (output, 65536), (stdout, 65538)):
+        if (not path.is_file() or path.stat().st_size > limit
+                or path.resolve() != root.parent.resolve() / path.relative_to(root.parent)):
+            raise EpisodeIntegrityError('Invalid retained reading path or size')
+    if output.read_bytes().strip() != stdout.read_bytes().strip():
+        raise EpisodeIntegrityError('Reading output differs from retained stdout')
+    batch = context['_evidence_stage']
+    assigned = json.loads(prompt.read_text().split('\n')[-1])
+    expected = dict(binding=context['binding'], proposal=context['proposal'],
+                    findings=context['findings'], requirements=context['requirements'],
+                    assigned_batch=batch)
+    if (assigned != expected or list(assigned['assigned_batch']['units']) != list(batch['units'])):
+        raise EpisodeIntegrityError('Retained reading assignment mismatch')
+    return parse_reading(output, batch)

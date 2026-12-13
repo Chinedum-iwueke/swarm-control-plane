@@ -1,0 +1,11 @@
+[Unit]
+Description=Check research Codex models hourly
+
+[Timer]
+OnBootSec=2min
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=90
+
+[Install]
+WantedBy=timers.target

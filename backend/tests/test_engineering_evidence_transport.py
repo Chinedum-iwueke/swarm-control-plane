@@ -22,6 +22,45 @@ def test_deployable_codec_copies_cannot_drift():
     assert Path(backend.__file__).read_bytes() == WORKER_PATH.read_bytes()
 
 
+def test_composite_handoff_and_file_delivery_keep_all_approvals(tmp_path):
+    from swarm_worker.definition_delivery import write_delivery, verify_delivery
+    original = large_handoff()
+    handoff = original['accepted_method_handoff']
+    handoff['packet']['evidence']['history'] = 'x' * (backend.STORAGE_BYTES - 20000)
+    handoff['reviews'] = {kind: {'proof': kind * 5000} for kind in ('strategy_spec','causality_leakage')}
+    encoded = backend.encode_engineering_evidence(original)
+    assert worker.decode_engineering_evidence(encoded) == original
+    assert worker.encode_engineering_evidence(original) == encoded
+    manifest = write_delivery(tmp_path/'evidence', {'evidence': original})
+    assert verify_delivery(manifest) == {'evidence': original}
+    manifest['parts'].reverse()
+    with pytest.raises(ValueError):
+        verify_delivery(manifest)
+    for mutation in ('omit','swap','sha','size','extra'):
+        envelope = json.loads(encoded)
+        parts = envelope['sections']
+        if mutation == 'omit': del parts['handoff']
+        if mutation == 'swap': parts['template'], parts['handoff'] = parts['handoff'], parts['template']
+        if mutation == 'sha': envelope['sha256'] = '0'*64
+        if mutation == 'size': parts['packet']['size'] -= 1
+        if mutation == 'extra': parts['extra'] = parts['template']
+        with pytest.raises(ValueError):
+            worker.decode_engineering_evidence(json.dumps(envelope))
+
+
+def test_oversize_template_is_lossless_but_not_engineering_authority():
+    candidate = {'text': 'long definition '*8000}
+    template = dict(schema_version='method-engineering-template-v1', execution_authority=False,
+        discovery_candidate=candidate,
+        candidate_document_digest=hashlib.sha256(backend.canonical(candidate).encode()).hexdigest())
+    encoded = backend.encode_engineering_evidence(template)
+    assert worker.decode_engineering_evidence(encoded) == template
+    assert worker.prompt_document(template)['execution_authority'] is False
+    candidate['text'] += 'tamper'
+    with pytest.raises(ValueError):
+        backend.encode_engineering_evidence(template)
+
+
 @pytest.mark.parametrize("codec", [backend, worker])
 @pytest.mark.parametrize("basket", [1, 30, 100])
 def test_large_evidence_roundtrip_preserves_every_field_and_digest(codec, basket):

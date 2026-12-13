@@ -29,7 +29,7 @@ class MissionControlSettings(BaseSettings):
     research_inbox_directory: Optional[Path] = None  # noqa: UP045
     research_codex_binary: str = "codex"
     research_codex_home: Path = Path.home() / ".codex"
-    research_codex_model: str = "gpt-5.6-sol"
+    research_codex_model: str = "gpt-6.3-astra"
     research_codex_timeout_seconds: float = Field(default=120, ge=30, le=600)
     overview_event_poll_seconds: float = Field(default=5, ge=1, le=60)
     overview_event_heartbeat_seconds: float = Field(default=15, ge=5, le=60)

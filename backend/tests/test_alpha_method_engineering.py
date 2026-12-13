@@ -11,6 +11,44 @@ from app.services.alpha_method_engineering import bound_engineering_contract, ve
 from app.services.graph import digest_document as digest
 
 
+@pytest.mark.parametrize('defect', [None, 'control', 'minima', 'smoke', 'scientific', 'stale'])
+def test_handoff_rebinds_only_current_authorized_definition(monkeypatch, defect):
+    from app.contracts import requirements_repair as repair
+    from app.contracts.engineering_evidence import encode_engineering_evidence, decode_engineering_evidence
+    from app.services.alpha_method_engineering import _rebind_plan
+    template, packet, *_ = fixture()
+    previous = next(iter(packet['evidence'].values()))
+    proposal = dict(method=dict(estimator='original', control='fixed'), support_minima=100)
+    baseline = dict(proposal=proposal, policy=dict(allowed_method_fields=['estimator']),
+                    evidence_catalog=deepcopy(packet['evidence']), dependencies={})
+    packet['proposal'] = deepcopy(proposal)
+    packet['proposal']['method']['estimator'] = 'clarified'
+    inputs = dict(discovery_candidate=dict(question='unchanged', scientific_specification='clarified'))
+    current = dict(deepcopy(previous), input_digest=digest(inputs))
+    if defect in ('scientific', 'smoke'):
+        current['validation_plans'][defect]['partitions']['test']['start'] = '2025-01-02'
+    if defect == 'control':
+        packet['proposal']['method']['control'] = 'other'
+    if defect == 'minima':
+        packet['proposal']['support_minima'] = 99
+    receipt = dict(schema_version='native-diagnostic-receipt-v1', result=current,
+                   subject_digest=digest(proposal if defect == 'stale' else packet['proposal']))
+    packet['evidence'].update({digest(current):current, digest(receipt):receipt})
+    monkeypatch.setattr(repair, 'diagnostic_payload', lambda *args:(inputs, {'clock':'bound'}))
+    monkeypatch.setattr(repair, 'verify_ready', lambda report,*args:report)
+    template = template.model_copy(update={'evidence_context':encode_engineering_evidence({'frozen':True})})
+    request = SimpleNamespace(contract=template, plan_evidence_digest=digest(previous))
+    task = SimpleNamespace(id=uuid4())
+    if defect:
+        with pytest.raises(ValueError):
+            _rebind_plan(request,packet,task,baseline)
+        return
+    updated = _rebind_plan(request,packet,task,baseline)
+    assert updated.feasibility_task_id == task.id and updated.plan_evidence_digest == digest(current)
+    assert decode_engineering_evidence(updated.contract.evidence_context)['discovery_candidate'] == inputs['discovery_candidate']
+    assert decode_engineering_evidence(template.evidence_context) == {'frozen':True}
+
+
 def fixture():
     source = 'a'*40
     template = ProposalEngineeringMissionContract(repository='bulletproof_bt', workflow='engineering-mission',
@@ -119,12 +157,18 @@ def test_scheduler_materializes_once_and_retains_engineering_approval(monkeypatc
     from app.services import alpha_method_engineering as module, alpha_method_tasks, evaluator_routing
     from app.schemas.alpha_campaign import MethodEngineeringRequest
     template, packet, identities, reviews, producers, plan_digest = fixture()
+    from app.contracts.engineering_evidence import encode_engineering_evidence, decode_engineering_evidence
+    template = template.model_copy(update={"evidence_context": encode_engineering_evidence({"execution_authority": False})})
+    preflight = MagicMock()
+    monkeypatch.setattr(module, "verify_scaffold", preflight)
     candidate = str(uuid4())
     method = SimpleNamespace(id=uuid4(), input_contract={'candidate_id': candidate})
     request = MethodEngineeringRequest(contract=template, feasibility_task_id=uuid4(),
                                        plan_evidence_digest=plan_digest).model_dump(mode='json')
     campaign = SimpleNamespace(id=uuid4(), campaign_digest='e'*64,
                               specification={'method_engineering_requests': {candidate: request}})
+    campaign.specification.update(authority="no_capital", may_place_orders=False, may_promote_live=False,
+        may_self_approve=False, authority_boundary=dict(capital=False, orders=False, production_promotion=False, self_approval=False))
     route = SimpleNamespace(id=uuid4())
     assignments, profiles, events = [], {}, []
     for kind, identity in identities.items():
@@ -155,4 +199,6 @@ def test_scheduler_materializes_once_and_retains_engineering_approval(monkeypatc
     db.scalar.return_value = created
     assert module.materialize_method_engineering(db, campaign, method, packet, producers[0], route, request) is created
     saved.assert_called_once()
+    preflight.assert_called_once()
+    assert decode_engineering_evidence(created.input_contract["evidence_context"])["authority"] == campaign.specification["authority_boundary"]
     assert campaign.specification['method_engineering_requests'][candidate] == request

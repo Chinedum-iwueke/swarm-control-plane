@@ -75,6 +75,7 @@ def test_reconciliation_failure_is_durable_idempotent_and_recovers(monkeypatch):
     record_reconciliation_outcome(db, campaign, ValueError('private diagnostic'))
     assert len(events) == 1
     assert campaign_observation(campaign, events, now=NOW)['reason'] == 'reconciliation_failed'
+    assert campaign_observation(campaign, events, now=NOW)['next_action'] == 'restore_campaign_reconciliation'
     assert campaign.status == 'running'  # Eligible for automatic recovery, not abandoned.
     record_reconciliation_outcome(db, campaign)
     record_reconciliation_outcome(db, campaign)
@@ -82,6 +83,23 @@ def test_reconciliation_failure_is_durable_idempotent_and_recovers(monkeypatch):
     assert events[1].payload['failure_event_digest'] == events[0].event_digest
     assert campaign_observation(campaign, events, now=NOW)['state'] == 'blocked'
     assert campaign_observation(campaign, events, now=NOW+timedelta(seconds=121))['state'] == 'unknown'
+    from app.services.campaign_observation import EngineeringHandoffBlocked
+    campaign.next_action = 'await_independent_method_review'
+    record_reconciliation_outcome(db, campaign, EngineeringHandoffBlocked('private evidence'))
+    blocked = campaign_observation(campaign, events, now=NOW)
+    assert (blocked['state'], blocked['phase'], blocked['next_action']) == (
+        'blocked', 'engineering_handoff', 'restore_accepted_method_handoff')
+    assert blocked['recorded_next_action'] == 'await_independent_method_review'
+    assert 'private evidence' not in str(blocked)
+    campaign.next_action = 'founder_strategy_engineering_approval'
+    record_reconciliation_outcome(db, campaign)
+    assert campaign_observation(campaign, events, now=NOW)['state'] == 'unknown'
+    task = NS(task_type='engineering_mission', status='pending_approval')
+    recovered = campaign_observation(campaign, events, now=NOW, execution_task=task)
+    assert recovered['state'] == 'pending_approval'
+    assert recovered['next_action'] == campaign.next_action
+    task.status = 'queued'
+    assert campaign_observation(campaign, events, now=NOW, execution_task=task)['state'] == 'unknown'
 
 
 def test_operation_summary_reconciles_before_counting(monkeypatch):

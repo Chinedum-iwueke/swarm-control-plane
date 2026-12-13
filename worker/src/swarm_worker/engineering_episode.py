@@ -247,6 +247,32 @@ class EngineeringEpisode:
                     else:
                         state["metrics"]["model_calls_without_usage"] += 1
                 status = result["status"]
+                if stage == "author" and status == "pass" and "author_outcome" in result:
+                    report = result.get("author_outcome")
+                    if report and report["findings"]:
+                        state["open_findings"] = {
+                            "receipt": event["receipt_id"], "code_digest": after,
+                            "task_id": self.store.binding["task_id"],
+                            "contract_digest": self.store.binding["contract_digest"],
+                            "report": report,
+                        }
+                    if report and result["owner"] not in {"implemented", "implementation"}:
+                        self._finish(state, "upstream_" + result["owner"])
+                    elif report["outcome"] == "blocked" or (
+                            after == before or any(
+                                e.get("stage") == "author" and e.get("code_digest") == after
+                                for e in state["events"][:-1])):
+                        self._finish(state, "no_progress")
+                    elif report and report["outcome"] == "partial":
+                        if state["repairs"] >= self.policy.max_repairs:
+                            self._finish(state, "repair_budget_exhausted")
+                        else:
+                            state["repairs"] += 1
+                    else:
+                        state.pop("recheck_digest", None)
+                        state["stage"] = "focused"
+                    self.store.save(state)
+                    continue
                 if status in {"capacity", "infrastructure"}:
                     state["status"] = "deferred"
                     state["reason"] = status
@@ -261,6 +287,7 @@ class EngineeringEpisode:
                         "review_checks": "adjudicate", "review": "validation", "validation": "bundle",
                         "bundle": "done"}.get(stage, "disputed")
                     if state["stage"] == "done":
+                        state.pop("open_findings", None)
                         state["status"] = "completed"
                     elif state["stage"] == "disputed":
                         self._finish(state, "review_disputed")

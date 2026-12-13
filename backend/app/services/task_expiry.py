@@ -4,6 +4,7 @@ import hmac
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.models import AlphaCampaign, AlphaResearchMandate, Task
 from app.core.security import digest_task_lease_token
@@ -36,7 +37,10 @@ def authority_deadline(db, task, seen=None):
                     deadlines.append(inherited)
     digest = (getattr(task, 'approval_policy', None) or {}).get('campaign_digest')
     if digest:
-        campaign = db.scalar(select(AlphaCampaign).where(AlphaCampaign.campaign_digest == digest))
+        # Do not load the full scientific specification to check a lease deadline.
+        campaign = db.scalar(select(AlphaCampaign).options(load_only(
+            AlphaCampaign.activated_at, AlphaCampaign.budget, AlphaCampaign.status,
+            AlphaCampaign.completed_at)).where(AlphaCampaign.campaign_digest == digest))
         if campaign and campaign.activated_at:
             deadlines.append(campaign.activated_at + timedelta(seconds=campaign.budget['max_duration_seconds']))
             if campaign.status in {'completed', 'completed_no_candidate', 'cancelled', 'needs_attention'} and campaign.completed_at:
@@ -75,8 +79,17 @@ def verify_expiry_cleanup(db, task, agent, token):
 
 
 def reconcile_expired_tasks(db):
-    # Typed authority deadlines, not heartbeat age, determine expiry.
-    tasks = db.scalars(select(Task).where(Task.status.in_(['queued', 'pending_approval', 'leased', 'running']),
+    # Lease polling must not hold unrelated, healthy task locks until commit.
+    # Flush local campaign closures before refreshing any identity-map objects.
+    db.flush()
+    eligible = select(Task).where(
+        Task.status.in_(['queued', 'pending_approval', 'leased', 'running']),
         Task.task_type.in_(['alpha_method_design', 'alpha_strategy_review']))
-        .with_for_update(skip_locked=True)).all()
+    now = datetime.now(timezone.utc)
+    due = [t.id for t in db.scalars(eligible).all()
+           if (deadline := authority_deadline(db, t)) is not None and deadline <= now]
+    if not due:
+        return 0
+    tasks = db.scalars(eligible.where(Task.id.in_(due)).execution_options(
+        populate_existing=True).with_for_update(skip_locked=True)).all()
     return sum(expire_task(db, task) for task in tasks)

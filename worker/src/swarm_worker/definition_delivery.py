@@ -10,6 +10,20 @@ def write_delivery(directory: Path, fields: dict):
     if directory.is_symlink():
         raise ValueError('Unsafe definition delivery directory')
     directory.mkdir(mode=0o700, exist_ok=True)
+    if (set(fields) == {'evidence'} and isinstance(fields['evidence'], dict)
+            and isinstance(fields['evidence'].get('accepted_method_handoff'), dict)
+            and len(canonical(fields)) > ARTIFACT_BYTES - 1024):
+        from .engineering_evidence import _parts
+        if any(len(canonical(part)) > ARTIFACT_BYTES for part in _parts(fields['evidence'])):
+            raise ValueError('Oversized engineering section')
+        raw = canonical(fields)
+        # Canonical ASCII fragments fit even with JSON string escaping.
+        stride = ARTIFACT_BYTES // 3
+        parts = [write_delivery(directory / str(i), {'fragment':raw[start:start+stride].decode('ascii')})
+                 for i, start in enumerate(range(0, len(raw), stride))]
+        return dict(schema_version='engineering-file-delivery-v2', parts=parts,
+                    instruction='Concatenate decoded fragment strings in order, then parse the complete JSON.',
+                    digest=digest(fields), scientific_approval=False, execution_authority=False)
     artifact = definition_artifact(fields)
     manifest, chunks = partition_artifact(artifact)
     contents = {**chunks, "manifest": manifest}
@@ -33,6 +47,16 @@ def write_delivery(directory: Path, fields: dict):
 
 
 def verify_delivery(descriptor):
+    if descriptor.get('schema_version') == 'engineering-file-delivery-v2':
+        parts = descriptor['parts']
+        if not 1 <= len(parts) <= 10 or any(
+                part.get('schema_version') != 'definition-file-delivery-v1' for part in parts):
+            raise ValueError('Invalid engineering delivery parts')
+        raw = ''.join(verify_delivery(part)['fragment'] for part in parts)
+        fields = json.loads(raw)
+        if digest(fields) != descriptor['digest'] or canonical(fields) != raw.encode():
+            raise ValueError('Engineering delivery integrity failure')
+        return fields
     directory = Path(descriptor["directory"])
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Definition delivery directory custody mismatch")

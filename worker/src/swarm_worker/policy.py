@@ -568,7 +568,8 @@ class AlphaDataAdmissionContract(BaseModel):
     @model_validator(mode="after")
     def exact_source_and_unique_assets(self):
         if self.feasibility_evidence is not None:
-            if len(json.dumps(self.feasibility_evidence, allow_nan=False)) > 64_000:
+            from .scientific_packet import STORAGE_BYTES, canonical
+            if len(canonical(self.feasibility_evidence)) > STORAGE_BYTES:
                 raise ValueError("native feasibility evidence exceeds bound")
             if self.feasibility_evidence.get("representation_plan") != self.representation_plan:
                 raise ValueError("feasibility representation differs from admitted contract")

@@ -129,11 +129,14 @@ def test_method_review_focus_does_not_select_historical_proposals():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verdict", ["approve", "reject"])
-@pytest.mark.parametrize("scope", [None, "scientific_requirements", "method_design", "large_method"])
+@pytest.mark.parametrize("scope", [None, "scientific_requirements", "method_design", "large_method", "sci"])
 @pytest.mark.parametrize("evidence_fault", [None, "missing_coverage", "tampered"])
 async def test_read_only_reviewer_retains_real_verdict_without_execution_authority(tmp_path, verdict, scope, evidence_fault):
     payload = contract()
     packet = None
+    sci = scope == 'sci'
+    if sci:
+        scope = 'method_design'
     large = scope == "large_method"
     if evidence_fault and not large:
         pytest.skip("File transport fault applies only to large method packets")
@@ -144,6 +147,8 @@ async def test_read_only_reviewer_retains_real_verdict_without_execution_authori
         packet = {"requirements": {"target": "Exact target"}, "evidence": {review_digest(evidence): evidence},
                   "proposal": {"scientific_identity": {"target": "Exact target"},
                                "support_minima": {}, "method": {"estimator": "Synthetic estimator"}}}
+        if sci:
+            packet['requirements']['scientific_completeness_v1'] = 'Check all definitions'
         if large:
             packet["native_plan"] = {"details": "unique plan evidence" * 6000}
         payload["qualification"]["artifact_bundle"] = {"method_review_packet": packet}
@@ -177,6 +182,9 @@ async def test_read_only_reviewer_retains_real_verdict_without_execution_authori
                 assert 'Historical proposals and prior rejection receipts remain evidence' in prompt
                 assert "Inspect the pinned native implementation" not in prompt
                 schema = json.loads((workspace.artifacts / 'strategy-review-schema.json').read_text())
+                if sci:
+                    assert 'definition.estimator' in prompt
+                    assert schema['$defs']['Proof']['properties']['obligation']['enum'] == ['definition.estimator']
                 checks = schema['$defs']['MethodVerdict']['properties']['checks']
                 assert checks['items']['enum'] == sorted(packet['requirements'])
                 assert checks['minItems'] == checks['maxItems'] == len(packet['requirements'])
@@ -205,6 +213,11 @@ async def test_read_only_reviewer_retains_real_verdict_without_execution_authori
                         evidence_digests=list(packet["evidence"]), violation="missing timing",
                         verification="Inspect timing against exact evidence.")],
                     rationale="Exact method evidence was checked.")
+                if sci:
+                    output['method_verdict'].update(checks=sorted(packet['requirements']),
+                        scientific_checks=[dict(obligation='definition.estimator', depends_on=[],
+                            disposition='justified', field='estimator', quote='Synthetic estimator',
+                            alternative='Replace it with a mean', resolution='Not the specified estimator', outputs=[])])
             if large:
                 output["evidence_coverage"] = {"target": list(packet["evidence"])}
                 if evidence_fault == "missing_coverage":

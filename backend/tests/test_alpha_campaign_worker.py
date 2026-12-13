@@ -65,6 +65,10 @@ def test_campaign_failure_does_not_block_other_reconciliation(monkeypatch):
     result = worker.run_once()
 
     assert session.committed
+    assert result['event'] == 'alpha_campaign_reconciliation_degraded'
+    assert result['attempted_campaigns'] == 2
+    assert result['reconciled_campaigns'] == result['active_campaigns'] == 1
+    assert [c['id'] for c in result['campaigns']] == [str(healthy.id)]
     assert result["failed_campaigns"] == [
         {
             "campaign_id": str(blocked.id),

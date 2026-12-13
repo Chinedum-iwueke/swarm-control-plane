@@ -113,8 +113,11 @@ class AlphaStrategyReviewExecutor:
                 summary={'alpha_strategy_review': verdict, 'review_digest': review_digest(verdict),
                     'review_evidence_access': {'manifest': context, 'coverage': coverage},
                     'publication_recovery': {**recovery, 'model_calls': 0,
-                        'projection': 'complete_rejection_summary', 'operator_assisted': True}})
+                        'projection': ('unchanged_legacy_rejection' if prior_failure.get('detail') ==
+                                       'Cyclic definition dependencies' else 'complete_rejection_summary'),
+                        'operator_assisted': True}})
         document = verdict_type.model_json_schema()
+        scientific = False
         document["required"] = list(document["properties"])
         if evidence_path:
             document["properties"]["evidence_coverage"] = coverage_schema(context)
@@ -122,6 +125,20 @@ class AlphaStrategyReviewExecutor:
         document["properties"]["subject_digest"]["enum"] = [contract.subject_digest]
         if method_scope and not adjudication_scope and not assessment_scope:
             packet = contract.qualification['artifact_bundle']['method_review_packet']
+            from swarm_worker.scientific_obligations import KEY, guide
+            scientific = KEY in packet['requirements']
+            properties = document['$defs']['MethodVerdict']['properties']
+            if scientific:
+                instructions = guide(packet['proposal'])
+                ids = sorted(instructions['obligations'])
+                properties['scientific_checks'] = dict(type='array', minItems=len(ids),
+                    maxItems=len(ids), items={'$ref':'#/$defs/Proof'})
+                document['$defs']['Proof']['properties']['obligation']['enum'] = ids
+                document['$defs']['Proof']['properties']['references'] = dict(
+                    type='array', maxItems=len(ids), items={'type':'string','enum':ids})
+            else:
+                properties.pop('scientific_checks')
+                document['$defs'].pop('Proof', None)
             keys = sorted(packet['requirements'])
             finding = document['$defs']['MethodFinding']['properties']
             finding['criterion']['enum'] = keys
@@ -190,6 +207,7 @@ class AlphaStrategyReviewExecutor:
              "validity. Outer verdict MUST remain reject; this is not scientific acceptance.\n"
              if adjudication_scope else
              "Review the exact method_review_packet, NOT a finished strategy or observed result. "
+             + (json.dumps(instructions) + "\n" if scientific else "")
              + "Current-proposal identity and reading guide: " + json.dumps(method_review_focus(
                  contract.qualification['artifact_bundle']['method_review_packet'])) + "\n" +
              "Return method_verdict with the packet digest and every requirement key checked exactly once. "
@@ -379,7 +397,7 @@ class AlphaStrategyReviewExecutor:
         assert running is not None
         result = None
         if not timed_out and running.process.returncode == 0 and output.is_file():
-            if output.is_symlink() or output.stat().st_size > (100_000 if evidence_path else 15_000):
+            if output.is_symlink() or output.stat().st_size > (100_000 if evidence_path or scientific else 15_000):
                 raise ValueError("Invalid review output file")
             raw_result = json.loads(output.read_text(encoding="utf-8"))
             if evidence_path:

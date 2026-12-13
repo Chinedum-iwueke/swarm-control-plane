@@ -455,7 +455,9 @@ class EngineeringMissionExecutor:
         heartbeat: HeartbeatCallback,
         heartbeat_failures: list[str],
         timeout_seconds: float,
+        output_schema: Path | None = None,
     ) -> StepExecutionResult:
+        schema_args = ["--output-schema", str(output_schema)] if output_schema else []
         if self._author_provider == "codex":
             return await self._run_codex(
                 name="coding-agent",
@@ -470,6 +472,7 @@ class EngineeringMissionExecutor:
                     "sandbox_workspace_write.network_access=false",
                     "--model",
                     self._codex_model,
+                    *schema_args,
                     "--output-last-message",
                     str(workspace.artifacts / "coder-summary.md"),
                     "-",
@@ -541,6 +544,7 @@ class EngineeringMissionExecutor:
                     "sandbox_workspace_write.network_access=false",
                     "--model",
                     self._codex_model,
+                    *schema_args,
                     "--output-last-message",
                     str(workspace.artifacts / "coder-summary.md"),
                     "-",

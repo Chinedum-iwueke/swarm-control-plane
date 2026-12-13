@@ -17,6 +17,7 @@ from swarm_worker.models import (
     AgentHeartbeat,
     BrokerTicketRequest,
     TaskCompleteRequest,
+    TaskExecutionHeartbeatRequest,
     TaskFailRequest,
     TaskLeaseRequest,
     TaskStartRequest,
@@ -27,6 +28,21 @@ TASK_ID = "22222222-2222-4222-8222-222222222222"
 TOKEN = "swarm_ag_abcdef_secure-agent-token"
 LEASE_TOKEN = "swarm_lt_abcdef_secure-lease-token"
 NOW = "2026-07-29T12:00:00Z"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('legacy', [True, False])
+async def test_compact_heartbeat_preserves_cancellation(legacy):
+    async def handler(request):
+        assert request.url.params['compact'] == 'true'
+        data = mutation_json(status='running', event_type='task_heartbeat') if legacy else {'task': {}}
+        data['task'].update(id=TASK_ID, lease_expires_at=NOW,
+            cancel_requested_at=NOW, cancel_reason='cancel')
+        return httpx.Response(200, json=data)
+
+    async with SwarmAPIClient(settings(), transport=httpx.MockTransport(handler)) as client:
+        ack = await client.heartbeat_ack(TASK_ID, TaskExecutionHeartbeatRequest(lease_token=LEASE_TOKEN))
+    assert ack.task.cancel_requested_at and ack.task.cancel_reason == 'cancel'
 
 
 def settings() -> WorkerSettings:

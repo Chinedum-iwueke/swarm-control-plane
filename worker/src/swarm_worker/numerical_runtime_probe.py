@@ -41,5 +41,37 @@ def inspect():
         'scientific_approval': False, 'execution_authority': False}
 
 
+def identity_qr(n):
+    import numpy as np
+    if not 1 <= n <= 128:
+        raise ValueError("Invalid QR fixture size")
+    x = np.eye(n, dtype=np.float64)
+    q, r = np.linalg.qr(x, mode="reduced")
+    expected = x.tobytes()
+    # Diagnostic copies only. The raw hashes below remain the acceptance evidence.
+    def mismatch(matrix):
+        normalized = matrix.copy()
+        normalized[normalized == 0] = 0.0
+        return dict(different_values=int(np.count_nonzero(matrix != x)),
+                    zero_normalized_bytes_equal=normalized.tobytes() == expected)
+    solutions = []
+    for sign in (1.0, 0.0, -1.0):
+        y = np.zeros(n)
+        y[min(1, n-1)] = sign
+        solutions.append(np.linalg.solve(r, q.T @ y).tobytes() == y.tobytes())
+    return dict(dimension=n, q_bytes_equal=q.tobytes() == expected,
+                q_comparison=mismatch(q), r_comparison=mismatch(r),
+                r_bytes_equal=r.tobytes() == expected, solutions_equal=all(solutions),
+                negative_zeros=int(np.sum((q == 0) & np.signbit(q))),
+                q_sha256=hashlib.sha256(q.tobytes()).hexdigest(),
+                r_sha256=hashlib.sha256(r.tobytes()).hexdigest())
+
+
 if __name__ == '__main__':
-    print(json.dumps(inspect(), sort_keys=True, allow_nan=False))
+    if len(sys.argv) > 9:
+        raise ValueError("Too many QR fixtures")
+    checks = [identity_qr(int(n)) for n in sys.argv[1:]]
+    document = inspect()
+    if checks:
+        document.update(identity_qr=checks, qualification="Synthetic identity QR only; not operational qualification.")
+    print(json.dumps(document, sort_keys=True, allow_nan=False))

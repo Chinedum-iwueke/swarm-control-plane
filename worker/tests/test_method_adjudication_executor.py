@@ -26,7 +26,8 @@ async def test_independent_adjudicator_emits_recheck_not_approval(tmp_path, monk
     for name in ('artifacts', 'logs', 'repository'):
         (tmp_path/name).mkdir()
     workspace = SimpleNamespace(artifacts=tmp_path/'artifacts', logs=tmp_path/'logs',
-        repository=tmp_path/'repository', plan=SimpleNamespace(resolved_base_commit=raw['base_ref']))
+        repository=tmp_path/'repository', plan=SimpleNamespace(resolved_base_commit=raw['base_ref'],
+            repository=raw['repository'], task_id='review-fixture', attempt_number=1))
     calls = []
     class Runner:
         async def start(self, args, **kwargs):

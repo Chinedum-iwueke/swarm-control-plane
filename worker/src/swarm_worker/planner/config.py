@@ -19,7 +19,7 @@ class PlannerSettings(BaseSettings):
     request_timeout_seconds: float = 30.0
     swarm_codex_binary: Path = Path("/usr/bin/codex")
     swarm_codex_home: Path = Path("/etc/invariance-swarm/codex-planner")
-    swarm_codex_model: str = "gpt-5.6-sol"
+    swarm_codex_model: str = "gpt-6.3-astra"
     swarm_planner_timeout_seconds: float = 300.0
     swarm_planner_workspace: Path = Path(
         "/home/omenka/Projects/swarm-agent-workspaces/founder-intake"

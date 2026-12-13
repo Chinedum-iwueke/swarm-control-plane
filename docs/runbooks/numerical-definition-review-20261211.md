@@ -133,3 +133,59 @@ see [Artifact Publication](artifact-publication.md). Historical task failure and
 charges remain intact. The publication-recovery preparation script verifies and
 packages the saved result without further model calls, and prepares a separately
 activated static-refresh/review successor rather than extending expired authority.
+
+## Post-UI Recheck: Actual Adjudication and Expired Correction
+
+Read-only live inspection on December 11 established a later stopping point than
+the timeout-only summary:
+
+- Runtime diagnostic `review-runtime-probe-20261211` returned `ready: true` in
+  7.16 seconds, without tools or provider errors. This was connectivity evidence,
+  not scientific validation or a guarantee of present provider capacity.
+- Adjudication task `5c4b94a9-7be5-4c67-9d39-7f0c60a6721c` completed its second
+  attempt at 15:21:47 UTC, after approximately 110 seconds. Review digest:
+  `b1d08d08c885abb6e2c5889315427c1978ba6015088ff99964cb92c2443f2de1`.
+- Its independent decision was `repair`: the current method requires replay of
+  outcome-dependent values before outcome access. Pre-release implementation
+  qualification and post-authorized-release replay must be sequenced coherently;
+  the replay obligation itself remains intact. No repeat adjudication is needed.
+- The director automatically created correction task
+  `1359d478-79be-4d4c-a21f-9eff771e60fb` at 15:21:54 UTC. Campaign
+  `c18690bd-b5b2-4260-9a1d-1faea2f33049` closed for duration exhaustion.
+- The historical task ended as `failed / lease_expired`, before the later
+  authority-expiry repair. Its local digest-verified checkpoint retains two model
+  calls, one tool, zero repairs and 250,000 charged work units. Its stale internal
+  `running` label is not current execution authority. Checkpoint digest:
+  `8c649d51ff4c55aab077e53dbb330d6d896a889aaa33e8caa5b4eaa0483fc864`.
+
+`scripts/prepare_adjudicated_expiry_successor.py` validates the exact failed-task
+contract, checkpoint, unchanged proposal and requirements, and complete retained
+evidence against backend and worker schemas and dependency closure. It prepares
+fresh authority without changing historical records or supplying a scientific
+correction. The proposed scope additionally permits temporal clarification of
+`uncertainty_procedure`, which the consumed adjudication names but the old repair
+scope did not permit. All mathematical and scientific obligations remain frozen.
+
+The complete prospective catalog contains 128 records and requires 26 initial
+reading calls. The proposal therefore requests two additional calls beyond the
+30 unspent calls, retaining the supported 32-call ceiling, six tools, two repairs
+and 1,500,000 work units over a fresh two-hour session. This leaves six calls after
+initial reading, not guaranteed completion capacity. Fresh independent reviews
+remain mandatory. Registration is not approval or campaign activation; engineering
+and execution remain separately gated.
+
+The founder approved mandate `ab266591-65aa-4a20-8a14-bd59e1614269`, exact digest
+`b18e9b36fc04123b9709b52d3ffe6acfc7408c1c3951e40bc2ac9724d676d611`.
+The API confirmed it active, expiring December 12 at 06:19 UTC. The first approval
+request lost its connection; a read-only check confirmed it had not committed
+before the API retry. No duplicate approval or implicit campaign activation was
+performed.
+
+The founder separately approved campaign
+`eba86b44-d041-4826-b855-4b44a158494e`, exact digest
+`61fb22132bdf7c4f68f93dea55693ef380f4b125761a7bc06f8b2f7228167a5c`.
+It activated at 22:24:59 UTC with method authority ending December 12 at 00:24 UTC.
+The director advanced automatically through preparation task
+`81aa87ad-0e6d-4d4f-9167-ff13e99fc36d` (succeeded) to method task
+`e6cec015-0de3-4fcb-a9c3-16fb461e3bb7`, observed leased with an execution heartbeat
+at 22:25:42 UTC. This proves dispatch, not completion or scientific acceptance.

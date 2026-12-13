@@ -106,9 +106,86 @@ def require_recovery_capacity(parent, result, *, now):
                    parent.started_at.timestamp() + contract.policy.max_duration_seconds)
     if deadline - now.timestamp() < 1:
         raise RecoveryDeferred('deadline_exhausted')
-    if (contract.policy.max_tool_calls - state['tool_calls'] < 1
+    if not contract.policy.deadline_only and (contract.policy.max_tool_calls - state['tool_calls'] < 1
             or contract.policy.max_work_units - state['reserved_work'] < contract.policy.tool_work_limit):
         raise RecoveryDeferred('native_recheck_budget_exhausted')
+
+
+def _index_diagnostic_history(parent, result, catalog, protected, *, legacy=False):
+    """Keep each document once; retain the complete reversible envelope table."""
+    envelopes = dict(result.get('state_evidence_envelopes', {}))
+    from app.services.method_dependency_handoff import _scientific_references
+    protected = protected | _scientific_references({
+        'proposal': result['state']['proposal'], 'requirements': parent.input_contract['requirements'],
+        'evidence_catalog': catalog})
+    # Older diagnostic snapshots can contain children removed from the active
+    # catalog. Preserve these inside the reversible index, not as current facts.
+    embedded = {}
+    for key, doc in catalog.items():
+        if (key in protected or key in envelopes or not isinstance(doc, dict)
+                or set(doc) != {'disposition', 'evidence', 'findings', 'work_units'}
+                or not isinstance(doc['evidence'], dict)):
+            continue
+        if legacy and not doc['evidence'].keys() <= catalog.keys():
+            continue
+        for ref, child in doc['evidence'].items():
+            if digest(child) != ref:
+                raise ValueError('Invalid historical diagnostic child')
+            if ref not in catalog:
+                embedded[ref] = child
+        envelopes[key] = doc | {'evidence': sorted(doc['evidence'])}
+    index = {}
+    for key in sorted((catalog.keys() & envelopes.keys()) - protected):
+        original = catalog[key]
+        if (original != result['state']['evidence'][key] or digest(original) != key
+                or original | {'evidence': sorted(original['evidence'])} != envelopes[key]
+                or any(catalog.get(ref, embedded.get(ref)) != doc for ref, doc in original['evidence'].items())):
+            raise ValueError('Unresolved diagnostic envelope or source mismatch')
+        index[key] = envelopes[key]
+    if not index:
+        return catalog
+    table = dict(schema_version='method-diagnostic-history-index-v1',
+                 parent_task_id=str(parent.id), parent_result_digest=result['result_digest'],
+                 envelopes=index, scientific_approval=False, execution_authority=False)
+    if embedded:
+        table['embedded_documents'] = embedded
+    return {k:v for k,v in catalog.items() if k not in index} | {digest(table):table}
+
+
+def _review_sources(parent, result, *, legacy=False):
+    catalog = parent.input_contract['evidence_catalog'] | result['review_packet']['evidence']
+    return _index_diagnostic_history(parent, result, catalog,
+                                     set(parent.input_contract['dependencies'].values()), legacy=legacy)
+
+
+def review_reading_scope(parent, result, raw):
+    """Authorize document coverage, never previous judgments or model charges."""
+    from app.contracts.evidence_processing import REVIEW_DELTA, validate_state_progress, plan
+    state = result['state']
+    prior = parent.input_contract
+    validate_state_progress(state, prior)
+    progress = state['evidence_processing']
+    report = raw['evidence_catalog'][raw['findings_digest']]
+    if (state['status'] != 'ready_for_independent_review' or not progress['corrections']
+            or raw['proposal'] != state['proposal']
+            or any(raw[k] != prior[k] for k in ('base_ref', 'candidate_id', 'candidate_digest',
+                                                 'requirements', 'dependencies', 'diagnostic'))
+            or report.get('schema_version') not in {'method-review-correction-v1', 'engineering-feedback-v1'}
+            or report.get('execution_authority') is not False or report.get('scientific_approval') is not False
+            or report.get('parent_task_id') != str(parent.id)
+            or report.get('packet_digest') != digest(result['review_packet'])
+            or report.get('proposal_digest') != digest(state['proposal'])):
+        raise ValueError('Review successor lacks exact parent or proposal custody')
+    manifest, _ = plan(raw['evidence_catalog'], {})
+    old_edges = progress['manifest']['dependencies']
+    reusable = sorted(ref for ref in progress['corrections'][-1]['documents']
+                      if ref != raw['findings_digest'] and ref in old_edges
+                      and manifest['dependencies'].get(ref) == old_edges[ref]
+                      and raw['evidence_catalog'][ref] == state['evidence'][ref])
+    return dict(schema_version=REVIEW_DELTA, parent_task_id=str(parent.id),
+                parent_result=result['result_digest'], progress_digest=digest(progress),
+                findings_digest=raw['findings_digest'], source_commit=raw['base_ref'],
+                documents=reusable)
 
 
 def correction_contract(parent, result, reviews, *, now, adjudication=None):
@@ -130,16 +207,8 @@ def correction_contract(parent, result, reviews, *, now, adjudication=None):
         if decision.method_adjudication.decision == 'disputed':
             raise RecoveryDeferred('independent_method_dispute_unresolved')
         recheck = decision.method_adjudication.decision == 'recheck'
-    policy = contract.policy.model_dump()
-    for name, used in (('max_repairs', 'repairs'), ('max_model_calls', 'model_calls'),
-                      ('max_tool_calls', 'tool_calls'), ('max_work_units', 'reserved_work')):
-        policy[name] -= state[used]
     # A review-driven successor needs at least one correction and two diagnoses.
-    tools_needed = 1 if recheck else 2
-    if ((not recheck and (policy['max_repairs'] < 1 or policy['max_model_calls'] < 1))
-            or policy['max_tool_calls'] < tools_needed
-            or policy['max_work_units'] < tools_needed * policy['tool_work_limit']):
-        raise RecoveryDeferred('repair_or_model_budget_exhausted')
+    policy = _remaining_policy(contract, state, recheck)
     deadline = float(state['deadline'])
     if not math.isfinite(deadline) or parent.started_at is None:
         raise ValueError('Observed original execution deadline required')
@@ -149,20 +218,67 @@ def correction_contract(parent, result, reviews, *, now, adjudication=None):
     if remaining < 1:
         raise RecoveryDeferred('deadline_exhausted')
     policy['max_duration_seconds'] = min(policy['max_duration_seconds'], remaining)
+    return _review_packet_contract(parent, result, reviews, contract, policy, deadline, recheck, adjudication)
+
+
+def _remaining_policy(contract, state, recheck=False):
+    policy = contract.policy.model_dump()
+    if contract.policy.deadline_only:
+        return policy
+    for name, used in (('max_repairs', 'repairs'), ('max_model_calls', 'model_calls'),
+                      ('max_tool_calls', 'tool_calls'), ('max_work_units', 'reserved_work')):
+        policy[name] -= state[used]
+    tools_needed = 1 if recheck else 2
+    if ((not recheck and (policy['max_repairs'] < 1 or policy['max_model_calls'] < 1))
+            or policy['max_tool_calls'] < tools_needed
+            or policy['max_work_units'] < tools_needed * policy['tool_work_limit']):
+        raise RecoveryDeferred('repair_or_model_budget_exhausted')
+    return policy
+
+
+def prepare_deadline_request(parent, result, reviews, *, mandate_id, mandate_digest, valid_until, legacy=False):
+    """Prepare a new commissioning request only. Never renew an existing task."""
+    contract = MethodTaskContract.model_validate(parent.input_contract)
+    from app.schemas.method_verdict import validate_method_review
+    if (result['state']['status'] != 'ready_for_independent_review'
+            or not any(r.verdict == 'reject' for r in reviews)
+            or not result['state']['evidence_processing']['corrections']):
+        raise ValueError('Reviewed staged correction required')
+    for review in reviews:
+        validate_method_review(review, result['review_packet'], digest)
+    policy = contract.policy.model_dump() | dict(deadline_only=True, max_repairs=None,
+        max_model_calls=None, max_tool_calls=None, max_work_units=None, max_duration_seconds=7200)
+    contract = MethodTaskContract.model_validate(contract.model_dump(mode='json') | dict(
+        mandate_id=mandate_id, mandate_digest=mandate_digest, valid_until=valid_until, policy=policy))
+    return _review_packet_contract(parent, result, reviews, contract, policy,
+                                   contract.valid_until.timestamp(), False, None, legacy=legacy)
+
+
+def _review_packet_contract(parent, result, reviews, contract, policy, deadline, recheck, adjudication, *, legacy=False, feedback=None):
+    state, packet = result['state'], result['review_packet']
     rejected = [review.model_dump(mode='json') for review in reviews if review.verdict == 'reject']
     if sum(len(review['method_verdict']['findings']) for review in rejected) > 32:
-        raise RecoveryDeferred('context_requires_compaction')
+        raise RecoveryDeferred('review_finding_count_exceeds_contract')
     report = dict(schema_version='method-review-recheck-v1' if recheck else 'method-review-correction-v1', parent_task_id=str(parent.id),
                   packet_digest=digest(packet), proposal_digest=digest(state['proposal']),
                   reviews=rejected, scientific_approval=False, execution_authority=False)
+    if feedback is not None:
+        report.update(schema_version='engineering-feedback-v1', feedback=feedback)
     protected = set(contract.dependencies.values()) | set(
         state['proposal']['method'].get('meaningful_effect', {}).get('evidence_digests', []))
     if state['proposal']['method'].get('schema_version') == 'design-adequacy-contract-v2':
         protected.update(node['evidence_digest'] for node in
             state['proposal']['method']['assurance'].get('definitions', [])
             if isinstance(node, dict) and isinstance(node.get('evidence_digest'), str))
-    catalog = {key: value for key, value in (contract.evidence_catalog | packet['evidence']).items()
-               if key in protected or value.get('schema_version') != 'method-review-correction-v1'}
+    catalog = contract.evidence_catalog | packet['evidence']
+    incremental = (not recheck and adjudication is None
+                   and contract.policy.evidence_processing == 'staged'
+                   and state.get('evidence_processing', {}).get('corrections'))
+    if incremental:
+        catalog = _review_sources(parent, result, legacy=legacy)
+    else:
+        catalog = {key: value for key, value in catalog.items()
+                   if key in protected or value.get('schema_version') != 'method-review-correction-v1'}
     if adjudication is not None:
         # The prior packet remains in the adjudication receipt, not as a second
         # current native diagnosis of the same proposal in a recheck packet.
@@ -183,14 +299,33 @@ def correction_contract(parent, result, reviews, *, now, adjudication=None):
             }
         catalog[digest(retained)] = retained
     catalog[digest(report)] = report
-    catalog = compact_historical_catalog(catalog, protected=protected)
-    raw = contract.model_dump(mode='json') | dict(
+    if not incremental:
+        catalog = compact_historical_catalog(catalog, protected=protected)
+    # A new review report changes the reading scope; the prior carry belongs
+    # only to the original storage-recovery task.
+    raw = contract.model_dump(mode='json', exclude={'reading_carry'}) | dict(
         proposal=deepcopy(state['proposal']), policy=policy, findings_digest=digest(report),
         evidence_catalog=catalog, valid_until=datetime.fromtimestamp(deadline, timezone.utc).isoformat())
+    if incremental:
+        from app.contracts.evidence_processing import plan, reading_units, pending_pages
+        carry = review_reading_scope(parent, result, raw)
+        raw['reading_carry'] = carry
+        _, units = plan(catalog, {})
+        pending = reading_units(units, carry, dict(source_commit=raw['base_ref'],
+                                                   findings_digest=raw['findings_digest']))
+        if not contract.policy.deadline_only and len(pending_pages(pending, [], {})) + 1 > policy['max_model_calls']:
+            raise RecoveryDeferred('review_reading_call_budget_exhausted')
     try:
         return MethodTaskContract.model_validate(raw).model_dump(mode='json')
     except ValueError as exc:
-        raise RecoveryDeferred('context_requires_compaction') from exc
+        from app.contracts.evidence_processing import encoded
+        from app.contracts.method_evidence import CATALOG_BYTES
+        from app.contracts.method_result_transport import EXPANDED_LIMIT
+        for name, value, limit in [('catalog', catalog, CATALOG_BYTES), ('contract', raw, EXPANDED_LIMIT)]:
+            size = len(encoded(value))
+            if size > limit:
+                raise RecoveryDeferred(f'review_{name}_bytes_exceeded:{size}/{limit}') from exc
+        raise RecoveryDeferred('review_correction_contract_invalid') from exc
 
 
 def recorded_successor(db, campaign, parent):
@@ -219,13 +354,7 @@ def diagnostic_correction_contract(parent, result, *, now):
     if not set(invalid) <= set(contract.policy.allowed_method_fields):
         raise RecoveryDeferred('shape_defect_outside_approved_repair_scope')
     require_recovery_capacity(parent, result, now=now)
-    policy = contract.policy.model_dump()
-    for name, used in (('max_repairs', 'repairs'), ('max_model_calls', 'model_calls'),
-                      ('max_tool_calls', 'tool_calls'), ('max_work_units', 'reserved_work')):
-        policy[name] -= state[used]
-    if (policy['max_repairs'] < 1 or policy['max_model_calls'] < 1
-            or policy['max_tool_calls'] < 2 or policy['max_work_units'] < 2*policy['tool_work_limit']):
-        raise RecoveryDeferred('repair_or_model_budget_exhausted')
+    policy = _remaining_policy(contract, state)
     deadline = min(float(state['deadline']), contract.valid_until.timestamp(),
                    parent.started_at.timestamp() + contract.policy.max_duration_seconds)
     policy['max_duration_seconds'] = int(deadline - now.timestamp())
@@ -235,7 +364,7 @@ def diagnostic_correction_contract(parent, result, *, now):
     catalog = dict(contract.evidence_catalog)
     catalog[digest(report)] = report
     try:
-        return MethodTaskContract.model_validate(contract.model_dump(mode='json') | dict(
+        return MethodTaskContract.model_validate(contract.model_dump(mode='json', exclude={'reading_carry'}) | dict(
             proposal=deepcopy(state['proposal']), policy=policy, evidence_catalog=catalog,
             findings_digest=digest(report), valid_until=datetime.fromtimestamp(deadline, timezone.utc).isoformat()
         )).model_dump(mode='json')
@@ -244,7 +373,7 @@ def diagnostic_correction_contract(parent, result, *, now):
 
 
 def materialize_correction(db, campaign, parent, result, reviews, *, adjudication=None,
-                           diagnostic_recovery=False):
+                           diagnostic_recovery=False, engineering=None):
     from app.services.alpha_campaign import _append_event
     from app.services.alpha_method_tasks import require_current_method_authority
     # Serialize the receipt lookup and task creation even outside reconciliation.
@@ -253,9 +382,13 @@ def materialize_correction(db, campaign, parent, result, reviews, *, adjudicatio
     existing = recorded_successor(db, campaign, parent)
     if existing is not None:
         return existing
-    raw = (diagnostic_correction_contract(parent, result, now=datetime.now(timezone.utc))
-           if diagnostic_recovery else correction_contract(parent, result, reviews,
-                now=datetime.now(timezone.utc), adjudication=adjudication))
+    if engineering is not None:
+        from app.services.engineering_feedback import feedback_contract
+        raw = feedback_contract(db, campaign, parent, result, engineering, datetime.now(timezone.utc))
+    else:
+        raw = (diagnostic_correction_contract(parent, result, now=datetime.now(timezone.utc))
+               if diagnostic_recovery else correction_contract(parent, result, reviews,
+                    now=datetime.now(timezone.utc), adjudication=adjudication))
     task = build_task(TaskCreate(
         task_number='AMC-' + digest({'parent': str(parent.id), 'reviews': [r.model_dump(mode='json') for r in reviews]})[:40],
         project='bulletproof_bt', task_type='alpha_method_design',
@@ -280,8 +413,9 @@ def materialize_correction(db, campaign, parent, result, reviews, *, adjudicatio
 def authorized_successor(db, campaign, task):
     """Follow only recorded server-created successors back to the frozen request."""
     seen = set()
+    timed = task.input_contract.get('policy', {}).get('deadline_only') is True
     while True:
-        if task.id in seen or len(seen) > 4:
+        if task.id in seen or (not timed and len(seen) > 4):
             return False
         seen.add(task.id)
         expected = (campaign.specification.get('method_design_requests') or {}).get(

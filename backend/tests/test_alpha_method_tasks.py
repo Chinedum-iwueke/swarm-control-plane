@@ -11,6 +11,24 @@ from app.schemas.method_task import MethodTaskContract
 from app.services import alpha_method_tasks as service
 
 
+def test_reading_carry_requires_registered_result_and_exact_inputs(monkeypatch):
+    from app.contracts.evidence_processing import reading_carry
+    contract = dict(policy=dict(evidence_processing='staged'), proposal={'method': 'original'})
+    prior = SimpleNamespace(input_contract=contract)
+    db = SimpleNamespace(get=lambda *_: prior)
+    progress = dict(binding={'task_id':str(uuid4())}, receipts=[{'notes':'original'}], manifest={})
+    result = dict(result_digest='a'*64, state=dict(evidence_processing=progress, repairs=0,
+        findings=[], status='deferred', reason='evidence_capacity'))
+    monkeypatch.setattr(service, 'verified_method_result', lambda task: result if task is prior else None)
+    request = deepcopy(dict(contract, reading_carry=reading_carry(result)))
+    service.verify_reading_parent(db, request)
+    with pytest.raises(ValueError, match='scientific inputs'):
+        service.verify_reading_parent(db, dict(request, proposal={'method':'changed'}))
+    request['reading_carry']['batches'][0]['receipts'][0]['notes'] = 'forged'
+    with pytest.raises(ValueError, match='scientific inputs'):
+        service.verify_reading_parent(db, request)
+
+
 def test_infrastructure_scope_api_worker_parity(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
     from swarm_worker.method_task import MethodTaskContract as Worker
@@ -763,6 +781,41 @@ def test_inherited_investigation_envelope_does_not_consume_successor_tool_budget
             service.verified_method_result(task)
     else:
         assert service.verified_method_result(task)['state'] == full
+
+
+def test_replay_algorithm_matches_worker(monkeypatch):
+    import inspect
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from swarm_worker import method_definitions as worker
+    from app.contracts import method_definition_replay as server
+    for name in ('definition_parts','definition_catalog','_reconstruct_definition_edits','apply_definition_edits'):
+        assert inspect.getsource(getattr(worker, name)) == inspect.getsource(getattr(server, name))
+
+
+def test_deadline_only_result_rehydrates_signed_catalog(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / 'worker/src'))
+    from swarm_worker import method_storage
+    raw = deepcopy(fixture()[4])
+    raw['policy'].update(deadline_only=True, max_repairs=None, max_model_calls=None,
+                         max_work_units=None, max_duration_seconds=7200, evidence_processing='staged')
+    task = ready_task(raw=raw, max_tool_calls=None)
+    result = task.result['summary']['method_episode']
+    state = result['state']
+    state['evidence'].update(raw['evidence_catalog'])
+    result['review_packet']['evidence'] = deepcopy(state['evidence'])
+    doc = dict(disposition='ready', findings=[], work_units=1, evidence=deepcopy(state['evidence']))
+    state['evidence'][service.digest(doc)] = doc
+    result['review_packet']['method_episode_digest'] = service.digest(state)
+    monkeypatch.setattr(method_storage, 'EXPANDED_LIMIT', 131072)
+    compact = method_storage.compact_method_result(result, raw['evidence_catalog'])
+    def verify():
+        compact['result_digest'] = service.digest({k:v for k,v in compact.items() if k != 'result_digest'})
+        task.result['summary']['method_episode'] = compact
+        return service.verified_method_result(task)
+    assert verify()['state'] == state
+    compact['inherited_evidence_refs'].append('0'*64)
+    with pytest.raises(ValueError, match='Invalid inherited'):
+        verify()
 
 
 def test_reasoning_effort_is_explicit_and_changes_contract_identity():

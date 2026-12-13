@@ -9,6 +9,72 @@ import re
 SEGMENT_BYTES = 16384
 PAGE_BYTES = 131072
 NOTE_CHARS = 4096
+REVIEW_DELTA = 'method-review-reading-delta-v1'
+
+
+def review_delta(carry):
+    return isinstance(carry, dict) and carry.get('schema_version') == REVIEW_DELTA
+
+
+def reading_units(units, carry, binding):
+    """Only the server may attest prior coverage. Never rebind old notes."""
+    if not review_delta(carry):
+        return units
+    prior = set(carry['documents'])
+    if (carry['source_commit'] != binding['source_commit']
+            or carry['findings_digest'] != binding['findings_digest']
+            or binding['findings_digest'] in prior
+            or not prior <= {unit['document_digest'] for unit in units.values()}):
+        raise ValueError('Review reading coverage differs from successor')
+    return {key: unit for key, unit in units.items() if unit['document_digest'] not in prior}
+
+
+def resumed_pages(carry, units):
+    """An approved interruption imports notes, never execution authority."""
+    recovery = carry['interrupted']
+    binding = recovery['binding']
+    receipts = recovery['receipts']
+    if not receipts or not re.fullmatch('[a-f0-9]{64}', recovery['checkpoint']):
+        raise ValueError('Missing interrupted reading checkpoint')
+    if binding['source_commit'] != carry['source_commit'] or binding['findings_digest'] != carry['findings_digest']:
+        raise ValueError('Interrupted source or findings changed')
+    pending_pages(units, receipts, binding)
+    return receipts
+
+
+def audit_bytes(tools, inherited):
+    from .scientific_packet import STORAGE_BYTES
+    if tools is None:
+        return 32 * 1048576
+    return min(32 * 1048576, STORAGE_BYTES + 528384 * (tools + inherited))
+
+
+def reading_carry(result):
+    """Export original receipts only, never budgets, permissions or review status."""
+    from .research_handoff import encode
+    state = result['state']
+    p = state['evidence_processing']
+    if (state.get('reason') != 'evidence_capacity' or state['status'] != 'deferred'
+            or state['repairs'] or not p['receipts'] or p.get('inherited_count')):
+        raise ValueError('Not a recoverable first-generation reading checkpoint')
+    receipts = p['receipts']
+    return dict(parent_result=result['result_digest'], binding=p['binding'],
+                manifest_digest=digest(p['manifest']), findings=digest(state['findings']),
+                batches=[encode({'receipts': receipts[i:i+8]}) for i in range(0, len(receipts), 8)])
+
+
+def inherited_readings(carry, documents, findings, binding):
+    from .research_handoff import decode
+    old = carry['binding']
+    manifest, units = plan(documents, old)
+    if (old['task_id'] == binding['task_id'] or old['source_commit'] != binding['source_commit']
+            or old['findings_digest'] != binding['findings_digest']
+            or digest(findings) != carry['findings'] or digest(manifest) != carry['manifest_digest']
+            or not 1 <= len(carry['batches']) <= 16):
+        raise ValueError('Reading carry requires unchanged evidence and findings')
+    receipts = [r for batch in carry['batches'] for r in decode(batch)['receipts']]
+    pending_pages(units, receipts, old)
+    return receipts
 
 
 def encoded(value):
@@ -58,10 +124,10 @@ def validate_receipt(receipt, units, binding):
         raise ValueError('Evidence processing receipt exceeds batch budget')
 
 
-def pending_pages(units, receipts, binding, *, page_bytes=PAGE_BYTES):
+def pending_pages(units, receipts, binding, *, page_bytes=PAGE_BYTES, inherited=(), prior_binding=None):
     covered = set()
-    for receipt in receipts:
-        validate_receipt(receipt, units, binding)
+    for index, receipt in enumerate([*inherited, *receipts]):
+        validate_receipt(receipt, units, prior_binding if index < len(inherited) else binding)
         refs = set(receipt['unit_digests'])
         if refs & covered:
             raise ValueError('Duplicate evidence processing coverage')
@@ -109,7 +175,25 @@ def _validate_state_progress(state, contract):
         raise ValueError('Evidence processing binding or manifest mismatch')
     if not set(contract['evidence_catalog']) <= set(documents):
         raise ValueError('Evidence processing omitted initial evidence')
-    pending_pages(units, receipts, expected)
+    carry = contract.get('reading_carry')
+    inherited = []
+    if review_delta(carry):
+        if (progress.get('review_delta_digest') != digest(carry)
+                or not set(carry['documents']) <= set(contract['evidence_catalog'])
+                or 'inherited_count' in progress):
+            raise ValueError('Review reading checkpoint mismatch')
+        units = reading_units(units, carry, expected)
+        if 'interrupted' in carry:
+            inherited = resumed_pages(carry, units)
+    elif carry:
+        inherited = inherited_readings(carry, contract['evidence_catalog'],
+            progress['initial_findings'], expected)
+        if progress['inherited_count'] != len(inherited):
+            raise ValueError('Incorrect inherited reading count')
+    elif 'inherited_count' in progress:
+        raise ValueError('Unexpected inherited coverage')
+    pending_pages(units, receipts, expected, inherited=inherited,
+                  prior_binding=carry.get('interrupted', carry).get('binding') if carry else None)
     events = [event for event in state.get('events', []) if 'processing_receipt_digest' in event]
     if (len(events) != len(receipts) or len(receipts) > state['model_calls']
             or [event['processing_receipt_digest'] for event in events] != [digest(receipt) for receipt in receipts]):
@@ -120,7 +204,8 @@ def _validate_state_progress(state, contract):
             raise ValueError('Invalid evidence coverage checkpoint')
         selected = {ref: state['evidence'][ref] for ref in checkpoint['documents']}
         _, required = plan(selected, expected)
-        covered = {key for receipt in receipts[:count] for key in receipt['unit_digests']}
+        required = reading_units(required, carry, expected)
+        covered = {key for receipt in [*inherited, *receipts[:count]] for key in receipt['unit_digests']}
         if not set(required) <= covered or not set(contract['evidence_catalog']) <= set(selected):
             raise ValueError('Correction submitted with incomplete evidence coverage')
     if len(progress.get('corrections', [])) != state['repairs']:

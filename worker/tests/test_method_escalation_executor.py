@@ -57,7 +57,8 @@ async def test_assessor_is_read_only_and_never_accepts_science(tmp_path, monkeyp
     for name in ('artifacts', 'logs', 'repository'):
         (tmp_path/name).mkdir()
     workspace = SimpleNamespace(artifacts=tmp_path/'artifacts', logs=tmp_path/'logs',
-        repository=tmp_path/'repository', plan=SimpleNamespace(resolved_base_commit=raw['base_ref']))
+        repository=tmp_path/'repository', plan=SimpleNamespace(resolved_base_commit=raw['base_ref'],
+            repository=raw['repository'], task_id='review-fixture', attempt_number=1))
     calls = []
 
     class Runner:

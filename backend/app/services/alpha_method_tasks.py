@@ -79,7 +79,7 @@ def require_current_method_authority(db, task):
             if handoff['packet'] != packet or task.input_contract['base_ref'] != packet['source_commit']:
                 raise ValueError('method handoff changed')
             from app.services.evaluator_routing import task_producer_identity
-            from app.services.alpha_method_engineering import verified_plan_evidence
+            from app.services.alpha_method_engineering import verified_plan_evidence, effective_engineering_request
             from app.schemas.alpha_campaign import MethodEngineeringRequest
             campaign = db.scalar(select(AlphaCampaign).where(
                 AlphaCampaign.campaign_digest == parent.approval_policy['campaign_digest']))
@@ -92,6 +92,9 @@ def require_current_method_authority(db, task):
                 raise ValueError('method review no longer current')
             request = MethodEngineeringRequest.model_validate(
                 campaign.specification['method_engineering_requests'][parent.input_contract['candidate_id']])
+            request = effective_engineering_request(db, campaign, request, packet, parent)
+            if handoff['plan_evidence_digest'] != request.plan_evidence_digest:
+                raise ValueError('Engineering plan differs from current acceptance')
             verified_plan_evidence(db, request, packet, parent)
         except (KeyError, TypeError, ValueError) as exc:
             raise HTTPException(409, 'Accepted-method engineering authority is no longer current.') from exc
@@ -148,9 +151,109 @@ def require_current_method_authority(db, task):
         raise HTTPException(409, 'Method campaign authority is no longer current.')
 
 
+def verify_reading_parent(db, raw):
+    from uuid import UUID
+    from app.contracts.evidence_processing import reading_carry, review_delta
+    carry = raw.get('reading_carry')
+    timed = raw['policy'].get('deadline_only') is True
+    report = raw.get('evidence_catalog', {}).get(raw.get('findings_digest'), {})
+    from . import numerical_recovery
+    if report.get('schema_version') == numerical_recovery.VERSION:
+        return numerical_recovery.verify(db, raw, report)
+    if report.get('schema_version') == 'method-storage-replay-v1':
+        from .method_storage_replay import verify_storage_replay
+        return verify_storage_replay(db, raw, report)
+    if timed and (not review_delta(carry) or 'interrupted' in carry):
+        raise ValueError('Deadline recovery requires an independently reviewed parent')
+    if carry is None:
+        return
+    parent_id = carry['parent_task_id'] if review_delta(carry) else carry['binding']['task_id']
+    previous = db.get(Task, UUID(parent_id))
+    if previous is None or raw['policy'].get('evidence_processing') != 'staged':
+        raise ValueError('Missing staged reading parent')
+    result = verified_method_result(previous)
+    if review_delta(carry):
+        if 'interrupted' in carry:
+            from app.contracts.evidence_processing import digest as fingerprint, resumed_pages, plan, reading_units
+            recovery = carry['interrupted']
+            mandate = db.get(AlphaResearchMandate, UUID(raw['mandate_id']))
+            failed = db.get(Task, UUID(recovery['binding']['task_id']))
+            if (not mandate or mandate.status != 'active' or mandate.mandate_digest != raw['mandate_digest']
+                    or mandate.specification.get('interrupted_reading_digest') != fingerprint(recovery)
+                    or not failed or failed.task_type != 'alpha_method_design' or failed.status != 'failed'
+                    or failed.failure.get('error_category') != 'executor_ConnectionError'):
+                raise ValueError('Missing authorized interrupted reading')
+            original = failed.input_contract
+            base = {k:v for k,v in carry.items() if k != 'interrupted'}
+            if (base != original['reading_carry'] or recovery['binding'] != dict(
+                    task_id=str(failed.id), source_commit=original['base_ref'],
+                    mandate_digest=original['mandate_digest'], findings_digest=original['findings_digest'],
+                    contract_digest=fingerprint(original))):
+                raise ValueError('Interrupted reading lineage mismatch')
+            expected = dict(original, reading_carry=carry, mandate_id=raw['mandate_id'],
+                            mandate_digest=raw['mandate_digest'], valid_until=raw['valid_until'],
+                            policy=dict(original['policy']))
+            for cap in ('max_model_calls', 'max_tool_calls', 'max_work_units', 'max_repairs'):
+                used = recovery['charges'][cap]
+                if type(used) is not int or used < 0:
+                    raise ValueError('Invalid reading charge')
+                expected['policy'][cap] -= used
+            if (raw != expected or recovery['charges']['max_repairs'] or
+                    recovery['charges']['max_model_calls'] < len(recovery['receipts'])):
+                raise ValueError('Interrupted reading changed scope or charges')
+            units = plan(raw['evidence_catalog'], recovery['binding'])[1]
+            resumed_pages(carry, reading_units(units, carry, recovery['binding']))
+            carry = base
+        # Fresh commissioning must prove the same custody as a director-generated
+        # correction. A caller-provided list of previously read hashes is not proof.
+        from app.models.evaluator_routing import EvaluationRoute
+        from app.services.alpha_method_recovery import _review_sources, review_reading_scope
+        from app.services.evaluator_routing import validated_alpha_strategy_reviews, task_producer_identity
+        # A signed pre-index request retained whole snapshots with retired children.
+        # Require a complete match to one format, never a mixture or subset.
+        def matches_sources(legacy):
+            return all(raw['evidence_catalog'].get(ref) == doc
+                       for ref, doc in _review_sources(previous, result, legacy=legacy).items())
+        legacy = not matches_sources(False)
+        if (digest(review_reading_scope(previous, result, raw)) != digest(carry)
+                or (legacy and not matches_sources(True))):
+            raise ValueError('Unverified parent reading coverage')
+        route = db.scalar(select(EvaluationRoute).where(
+            EvaluationRoute.subject_id == f'method:{previous.id}',
+            EvaluationRoute.subject_type == 'alpha_strategy_qualification',
+            EvaluationRoute.status == 'completed'))
+        identity = task_producer_identity(db, previous)
+        if route is None or not identity:
+            raise ValueError('Missing original independent review route')
+        reviews = validated_alpha_strategy_reviews(db, route, subject_digest=route.subject_digest,
+            producer_agent_id=identity['agent_id'])
+        report = raw['evidence_catalog'][raw['findings_digest']]
+        rejected = [r.model_dump(mode='json') for r in reviews or [] if r.verdict == 'reject']
+        if (not rejected or sorted(map(digest, rejected)) != sorted(map(digest, report['reviews']))
+                or any(r['method_verdict']['packet_digest'] != report['packet_digest'] for r in rejected)):
+            raise ValueError('Review recovery differs from registered rejections')
+        if timed:
+            from app.services.alpha_method_recovery import prepare_deadline_request
+            mandate = db.get(AlphaResearchMandate, UUID(raw['mandate_id']))
+            if (not mandate or mandate.status != 'active'
+                    or mandate.mandate_digest != raw['mandate_digest']
+                    or mandate.specification.get('deadline_recovery_parent') != parent_id
+                    or not datetime.now(timezone.utc) < datetime.fromisoformat(raw['valid_until']) <= mandate.valid_until
+                    or raw != prepare_deadline_request(previous, result, reviews, mandate_id=raw['mandate_id'],
+                        mandate_digest=raw['mandate_digest'], valid_until=raw['valid_until'], legacy=legacy)):
+                raise ValueError('Deadline recovery scope differs from authorized parent')
+        return
+    if (any(digest(raw.get(key)) != digest(previous.input_contract.get(key)) for key in (
+            'candidate_id', 'candidate_digest', 'base_ref', 'proposal', 'requirements',
+            'dependencies', 'findings_digest', 'diagnostic', 'evidence_catalog'))
+            or digest(carry) != digest(reading_carry(result))):
+        raise ValueError('Reading parent or scientific inputs changed')
+
+
 def materialize_method_task(db, campaign, source, parent, request):
     contract = MethodTaskContract.model_validate(request)
     raw = contract.model_dump(mode='json')
+    verify_reading_parent(db, raw)
     from app.services.method_initial_investigation import require_registered_initial_reviews
     require_registered_initial_reviews(db, raw)
     # Serialize duplicate delivery through the existing campaign ownership lock.
@@ -239,10 +342,17 @@ def verified_method_result(task):
         result = deepcopy(result)
         # Transport and individual documents stay bounded. Expanded history
         # repeats the same immutable catalog once per authorized tool call.
-        audit_limit = EXPANDED_LIMIT + 528384 * contract.policy.max_tool_calls
         if len(json.dumps(result['state'], sort_keys=True, separators=(',', ':')).encode()) > EXPANDED_LIMIT:
             raise ValueError('Compact method state exceeds bound')
         evidence = result['state']['evidence']
+        if 'inherited_evidence_refs' in result:
+            refs = result['inherited_evidence_refs']
+            if (not isinstance(refs, list) or not refs or len(refs) > len(contract.evidence_catalog)
+                    or any(not isinstance(k, str) or k not in contract.evidence_catalog
+                           or k in evidence or digest(contract.evidence_catalog[k]) != k for k in refs)
+                    or refs != sorted(set(refs))):
+                raise ValueError('Invalid inherited method evidence references')
+            evidence.update({k: deepcopy(contract.evidence_catalog[k]) for k in refs})
         if 'review_proposal_digest' in result:
             packet = result.get('review_packet')
             if (not isinstance(packet, dict) or 'proposal' in packet
@@ -262,14 +372,18 @@ def verified_method_result(task):
             if digest(packet) != result.get('review_packet_digest'):
                 raise ValueError('Method review packet digest mismatch')
         envelopes = result.get('state_evidence_envelopes', {})
+        charged_tools = result['state'].get('tool_calls')
         if (not isinstance(envelopes, dict)
                 or not envelopes
-                or len(set(envelopes) - set(contract.evidence_catalog)) > contract.policy.max_tool_calls):
+                or type(charged_tools) is not int or charged_tools < 0
+                or len(set(envelopes) - set(contract.evidence_catalog)) > (
+                    charged_tools if contract.policy.deadline_only else contract.policy.max_tool_calls)):
             raise ValueError('Invalid method evidence envelope table')
         # Approved ancestor evidence is not a new tool invocation. Its content
         # must still reconstruct to the exact contract-bound hash below.
         inherited_envelopes = set(envelopes) & set(contract.evidence_catalog)
-        audit_limit = min(32 * 1048576, audit_limit + 528384 * len(inherited_envelopes))
+        from app.contracts.evidence_processing import audit_bytes
+        audit_limit = audit_bytes(contract.policy.max_tool_calls, len(inherited_envelopes))
         for key, envelope in envelopes.items():
             if (key in evidence or not isinstance(envelope, dict)
                     or set(envelope) not in ({'disposition', 'evidence', 'findings', 'work_units'},
@@ -375,12 +489,23 @@ def verified_method_result(task):
                        ('repairs', contract.policy.max_repairs),
                        ('tool_calls', contract.policy.max_tool_calls),
                        ('reserved_work', contract.policy.max_work_units)):
-        if type(state.get(key)) is not int or not 0 <= state[key] <= limit:
+        if type(state.get(key)) is not int or state[key] < 0 or (limit is not None and state[key] > limit):
             raise ValueError('Method result exceeds frozen budgets')
     from app.contracts.evidence_processing import validate_state_progress
     validate_state_progress(state, contract.model_dump(mode='json'))
     if state.get('status') == 'ready_for_independent_review':
+        from app.contracts.scientific_obligations import KEY, check_ready
+        if KEY in contract.requirements:
+            receipt = dict(schema_version=KEY, proposal_digest=digest(state['proposal']),
+                           obligations=check_ready(state['proposal']), issues=[], scientific_approval=False)
+            if state['evidence'].get(digest(receipt)) != receipt:
+                raise ValueError('Missing current scientific inventory receipt')
         packet = result.get('review_packet', {})
+        from app.contracts import numerical_gate
+        if numerical_gate.KEY in contract.requirements:
+            from app.services.engineering_feedback import verify_resolution
+            verify_resolution(contract, packet)
+            numerical_gate.validate(packet, digest)
         retained = state.get('evidence', {})
         review_evidence = {k: v for k, v in retained.items()
             if not (set(v) == {'disposition', 'evidence', 'findings', 'work_units'}
@@ -455,13 +580,16 @@ def advance_method_task(db, campaign, source, parent, request):
 
     task = materialize_method_task(db, campaign, source, parent, request)
     from app.services.alpha_method_recovery import recorded_successor, materialize_correction, RecoveryDeferred
-    for _ in range(5):
+    visited = set()
+    timed = task.input_contract.get('policy', {}).get('deadline_only') is True
+    while True:
+        if task.id in visited or (not timed and len(visited) > 4):
+            raise ValueError('Method correction lineage is cyclic or exceeds bounded repairs')
+        visited.add(task.id)
         successor = recorded_successor(db, campaign, task)
         if successor is None:
             break
         task = successor
-    else:
-        raise ValueError('Method correction lineage exceeds bounded repairs')
     campaign.phase = 'method_design'
     campaign.next_action = 'await_bounded_method_design'
     if task.status in {'queued', 'leased', 'running', 'pending_approval'}:
@@ -536,7 +664,10 @@ def advance_method_task(db, campaign, source, parent, request):
         from app.schemas.alpha_campaign import MethodEngineeringRequest
         try:
             if engineering_request is not None:
-                verified_plan_evidence(db, MethodEngineeringRequest.model_validate(engineering_request), packet, task)
+                from app.services.alpha_method_engineering import effective_engineering_request
+                effective = effective_engineering_request(db, campaign,
+                    MethodEngineeringRequest.model_validate(engineering_request), packet, task)
+                verified_plan_evidence(db, effective, packet, task)
             else:
                 from app.services.alpha_campaign import _source_bindings
                 require_data_prerequisites(db, packet, task.input_contract['candidate_digest'],
@@ -626,8 +757,16 @@ def advance_method_task(db, campaign, source, parent, request):
             return preparation
         if all(review.verdict == 'approve' for review in reviews) and engineering_request is not None:
             from app.services.alpha_method_engineering import materialize_method_engineering
-            engineering = materialize_method_engineering(
-                db, campaign, task, packet, identity, route, engineering_request)
+            from app.services.campaign_observation import EngineeringHandoffBlocked
+            try:
+                engineering = materialize_method_engineering(
+                    db, campaign, task, packet, identity, route, engineering_request)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise EngineeringHandoffBlocked(str(exc)) from exc
+            if (engineering.status == 'failed' and
+                    (engineering.failure or {}).get('error_category', '').startswith('engineering_episode_upstream_')):
+                from app.services.engineering_feedback import route_failure
+                return route_failure(db, campaign, task, result, engineering)
             campaign.phase = 'strategy_engineering'
             campaign.next_action = {
                 'pending_approval': 'founder_strategy_engineering_approval',
@@ -640,7 +779,9 @@ def advance_method_task(db, campaign, source, parent, request):
                 campaign.terminal_reason = {'category': campaign.next_action, 'task_id': str(engineering.id)}
             return engineering
     elif route.blocked_reason.get('category') == 'evaluator_dispatch_stalled':
-        campaign.next_action = 'restore_independent_reviewer_capacity'
+        campaign.next_action = ('recover_review_contract' if any(
+            a.get('reason') == 'review_dependency_contract_failed'
+            for a in route.blocked_reason.get('assignments', [])) else 'restore_independent_reviewer_capacity')
     elif route.status == 'blocked':
         campaign.next_action = 'restore_independent_method_review_routing'
     # Accepted review still needs native-plan custody before engineering.
@@ -670,6 +811,9 @@ def route_method_review(db, campaign, task, packet, identity):
     from app.services.alpha_campaign import _append_event, _materialize_strategy_review_tasks
 
     require_current_method_authority(db, task)
+    from app.contracts import numerical_gate
+    if numerical_gate.KEY in packet.get("requirements", {}):
+        numerical_gate.validate(packet, digest)
     qualification = method_review_qualification(packet)
     excluded = []
     handoff_request = (campaign.specification.get('method_engineering_requests') or {}).get(
@@ -694,6 +838,13 @@ def route_method_review(db, campaign, task, packet, identity):
         AlphaCampaignEvent.event_type == 'method_review_routed',
         AlphaCampaignEvent.payload['subject_digest'].astext == digest(subject)))
     if previous is None:
+        if numerical_gate.KEY not in packet.get("requirements", {}) and any(
+                numerical_gate.obligations(packet["proposal"]).values()):
+            from app.services.alpha_requirements_handoff import RequirementsPending
+            campaign.status = "needs_attention"
+            campaign.next_action = "authorize_numerical_preflight"
+            campaign.terminal_reason = dict(category="numerical_preflight_required", task_id=str(task.id))
+            raise RequirementsPending()
         route = create_route(db, EvaluationRouteCreate(
             subject_type='alpha_strategy_qualification', subject_id=f'method:{task.id}',
             subject_digest=digest(subject),

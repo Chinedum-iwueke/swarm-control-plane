@@ -28,6 +28,9 @@ def profile_readiness(profile, agent, *, now=None):
 
 
 def assignment_blocker(profile, agent, task, *, now=None):
+    if task is not None and task.status == 'failed' and (getattr(task, 'failure', None) or {}).get(
+            'detail') == 'Cyclic definition dependencies':
+        return 'review_dependency_contract_failed'
     current = now or datetime.now(UTC)
     reason = profile_readiness(profile, agent, now=current) if profile else 'profile_missing'
     # Long-running workers report task heartbeats independently of idle polling.
@@ -90,6 +93,9 @@ def reconcile_dispatch(db, route, *, now=None):
             owner='evaluator_runtime_operator',
             recovery_condition='Restore the exact independent evaluator heartbeat/capabilities and task dispatch; do not substitute a producer or silently reassign identity.',
             dispatch_grace_seconds=DISPATCH_GRACE_SECONDS)
+        if any(item['reason'] == 'review_dependency_contract_failed' for item in blocked):
+            payload.update(owner='review_contract_operator',
+                recovery_condition='Verify retained review dependencies and restore publication for the same assigned reviewer.')
         if route.blocked_reason != payload:
             route.blocked_reason = payload
             append_event(db, route, 'evaluator_dispatch_stalled', 'evaluator-router', payload)

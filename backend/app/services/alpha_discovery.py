@@ -3338,6 +3338,10 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
     if mandate.status != "active":
         return
     if getattr(mandate, 'specification', {}).get('discovery_enabled', True) is not True:
+        if (mandate.specification.get('campaign_activation_policy') == 'explicit_founder'
+                and not _discovery_creation_paused(db)):
+            from app.services.alpha_accepted_successor import reconcile_successor
+            reconcile_successor(db, mandate)
         return
     cycle = db.scalar(
         select(AlphaDiscoveryCycle)

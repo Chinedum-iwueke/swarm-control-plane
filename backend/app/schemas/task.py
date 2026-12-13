@@ -197,6 +197,17 @@ class TaskReleaseRequest(TaskLeaseMutation):
     )
 
 
+class HeartbeatLease(BaseModel):
+    id: uuid.UUID
+    lease_expires_at: datetime
+    cancel_requested_at: datetime | None
+    cancel_reason: str | None
+
+
+class TaskHeartbeatAck(BaseModel):
+    task: HeartbeatLease
+
+
 class TaskMutationResponse(BaseModel):
     task: TaskResponse
     event: TaskEventResponse

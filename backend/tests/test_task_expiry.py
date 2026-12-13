@@ -29,6 +29,46 @@ def task():
         lease_expires_at=now+timedelta(minutes=30), attempt_count=1, completed_at=None, failure={})
 
 
+def test_reconcile_skips_healthy_locks_and_rechecks_candidates():
+    db = MagicMock()
+    healthy, due = task(), task()
+    healthy.input_contract = {'valid_until': (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
+    db.scalars.return_value.all.return_value = [healthy]
+    assert service.reconcile_expired_tasks(db) == 0
+    db.scalars.assert_called_once()
+    assert 'FOR UPDATE' not in str(db.scalars.call_args.args[0])
+    refreshed = SimpleNamespace(**vars(due))
+    refreshed.input_contract = healthy.input_contract
+    db.scalars.return_value.all.side_effect = [[healthy, due], [refreshed]]
+    assert service.reconcile_expired_tasks(db) == 0
+    locked = db.scalars.call_args.args[0]
+    assert 'FOR UPDATE' in str(locked) and [due.id] in locked.compile().params.values()
+    assert refreshed.status == 'running'
+
+
+def test_compact_heartbeat_commits_capped_lease_without_contract(monkeypatch):
+    from app.api.routes import task_runtime as route
+    from app.schemas.task import TaskExecutionHeartbeatRequest
+    now = datetime.now(timezone.utc)
+    t, db = task(), MagicMock()
+    limit = now + timedelta(seconds=45)
+    t.input_contract = {'valid_until': limit.isoformat(), 'evidence': 'x' * 1000000}
+    t.cancel_requested_at, t.cancel_reason = now, 'cancel'
+    monkeypatch.setattr(route, 'lock_task', lambda *_: t)
+    monkeypatch.setattr(route, 'verify_task_lease', MagicMock(return_value=now))
+    monkeypatch.setattr('app.services.alpha_method_tasks.require_current_method_authority', MagicMock())
+    event = MagicMock()
+    monkeypatch.setattr(route, 'append_task_event', event)
+    request = TaskExecutionHeartbeatRequest(lease_token='swarm_lt_' + 'x' * 40)
+    ack = route.heartbeat_task(t.id, request, SimpleNamespace(id=t.assigned_agent_id), db, compact=True)
+    assert ack.task.id == t.id and ack.task.lease_expires_at == limit
+    assert ack.task.cancel_requested_at == now and ack.task.cancel_reason == 'cancel'
+    assert len(ack.model_dump_json()) < 512
+    event.assert_called_once()
+    db.commit.assert_called_once()
+    db.refresh.assert_not_called()
+
+
 def test_expiry_is_idempotent_and_retains_only_cleanup_identity(monkeypatch):
     append = MagicMock()
     monkeypatch.setattr('app.services.tasks.append_task_event', append)

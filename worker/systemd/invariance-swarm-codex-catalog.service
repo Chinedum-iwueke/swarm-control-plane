@@ -1,0 +1,20 @@
+[Unit]
+Description=Refresh the research subscription Codex model catalog
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=omenka
+WorkingDirectory=/home/omenka/Projects/swarm-control-plane/worker
+EnvironmentFile=/etc/invariance-swarm/codex-discovery-runtime.env
+EnvironmentFile=/etc/invariance-swarm/method-model.env
+StateDirectory=invariance-swarm/model-catalog
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 scripts/refresh_codex_catalog.py --binary /opt/invariance/codex-0.177.1/codex --output /var/lib/invariance-swarm/model-catalog/discovery.json
+TimeoutStartSec=45
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/invariance-swarm/codex-discovery-runtime
+PrivateTmp=true
+UMask=0077

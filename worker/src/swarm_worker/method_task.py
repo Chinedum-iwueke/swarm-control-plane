@@ -36,6 +36,7 @@ class MethodTaskContract(BaseModel):
     evidence_catalog: dict[str, dict] = Field(min_length=1)
     dependencies: dict[str, str] = Field(min_length=1, max_length=32)
     findings_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
+    reading_carry: dict | None = Field(default=None, exclude_if=lambda value: value is None)
     policy: MethodEpisodePolicy
     investigation_obligations: list[dict[str, str]] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
     infrastructure_diagnosis: InfrastructureDiagnosisScope | None = Field(

@@ -99,12 +99,16 @@ def run_once() -> dict:
                     flush=True,
                 )
         db.commit()
+        failed_ids = {item['campaign_id'] for item in failures}
+        successful = [item for item in campaigns if str(item.id) not in failed_ids]
         result = {
-            "event": "alpha_campaign_reconciliation_complete",
+            "event": ("alpha_campaign_reconciliation_degraded" if failures
+                      else "alpha_campaign_reconciliation_complete"),
+            "attempted_campaigns": len(campaigns),
             "active_campaigns": sum(
-                item.status == "running" for item in campaigns
+                item.status == "running" for item in successful
             ),
-            "reconciled_campaigns": len(campaigns),
+            "reconciled_campaigns": len(successful),
             "failed_campaigns": failures,
             "campaigns": [
                 {
@@ -115,7 +119,7 @@ def run_once() -> dict:
                     "hypotheses": item.hypothesis_count,
                     "trials": item.trial_count,
                 }
-                for item in campaigns
+                for item in successful
             ],
         }
         print(json.dumps(result, sort_keys=True), flush=True)

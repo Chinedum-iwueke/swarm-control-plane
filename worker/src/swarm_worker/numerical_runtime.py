@@ -4,10 +4,11 @@ import json
 from pathlib import Path
 
 
-async def inspect_runtime(python, binding, *, timeout):
+async def inspect_runtime(python, binding, *, timeout, dimensions=()):
     script = Path(__file__).with_name('numerical_runtime_probe.py')
-    process = await asyncio.create_subprocess_exec(str(python), '-I', '-B', str(script),
-        env={'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1', 'LANG': 'C.UTF-8'},
+    threads = dict(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1") if dimensions else {}
+    process = await asyncio.create_subprocess_exec(str(python), '-I', '-B', str(script), *map(str, dimensions),
+        env={'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1', 'LANG': 'C.UTF-8', **threads},
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
 
     async def read(stream):
@@ -29,6 +30,8 @@ async def inspect_runtime(python, binding, *, timeout):
                 or document.get('execution_authority') is not False):
             raise ValueError('Invalid runtime observation')
         document['binding'] = binding
+        if threads:
+            document['threads'] = threads
         return document
     finally:
         if process.returncode is None:

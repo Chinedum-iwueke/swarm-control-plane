@@ -132,7 +132,37 @@ class AlphaStrategyCapabilityCatalog(StrictModel):
         return self
 
 
+class HandoffReviewRepair(StrictModel):
+    engineering_feedback: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
+    max_model_calls: Literal[32]
+    max_tool_calls: Literal[8]
+    max_repairs: Literal[2]
+    max_work_units: Literal[2000000]
+    rejected_method_task_id: uuid.UUID | None = None
+    rejected_packet_digest: str | None = Field(default=None, pattern=_DIGEST)
+
+    @model_validator(mode='after')
+    def paired_rejection(self):
+        if (self.rejected_method_task_id is None) != (self.rejected_packet_digest is None):
+            raise ValueError('Bind both rejected task and exact packet or neither')
+        return self
+
+
+class AcceptedRequirementsSuccessor(StrictModel):
+    review_repair: HandoffReviewRepair | None = Field(default=None, exclude_if=lambda v: v is None)
+    method_task_id: uuid.UUID
+    coverage_task_id: uuid.UUID
+    handoff_digest: str = Field(pattern=_DIGEST)
+
+
 class AlphaResearchMandateCreate(StrictModel):
+    accepted_requirements_successor: AcceptedRequirementsSuccessor | None = Field(
+        default=None, exclude_if=lambda value: value is None)
+    deadline_recovery_parent: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    storage_replay_digest: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$',
+                                             exclude_if=lambda value: value is None)
+    interrupted_reading_digest: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$',
+                                                  exclude_if=lambda value: value is None)
     mandate_key: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$")
     version: str = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")
     objective: str = Field(min_length=20, max_length=4000)
@@ -169,6 +199,20 @@ class AlphaResearchMandateCreate(StrictModel):
 
     @model_validator(mode="after")
     def bounded_authority_window(self):
+        if self.accepted_requirements_successor and (
+                self.discovery_enabled or self.campaign_activation_policy != 'explicit_founder'
+                or self.deadline_recovery_parent or self.interrupted_reading_digest
+                or self.budget.maximum_cycles != 1 or self.budget.maximum_parallel_campaigns != 1):
+            raise ValueError('Accepted handoff requires exclusive, explicitly activated authority')
+        if self.storage_replay_digest and not self.deadline_recovery_parent:
+            raise ValueError('Storage replay requires a named recovery parent')
+        if self.deadline_recovery_parent and (self.discovery_enabled or self.interrupted_reading_digest
+                or self.campaign_activation_policy != 'explicit_founder' or self.budget.maximum_cycles != 1
+                or self.budget.maximum_parallel_campaigns != 1):
+            raise ValueError('Deadline recovery requires a single, explicitly activated method campaign')
+        if self.interrupted_reading_digest and (self.discovery_enabled or
+                self.campaign_activation_policy != 'explicit_founder'):
+            raise ValueError('Interrupted reading requires separate explicit activation')
         values = (
             self.valid_from,
             self.valid_until,

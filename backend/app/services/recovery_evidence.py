@@ -78,7 +78,8 @@ def search_task_evidence(db, task, agent, *, lease_token, query, operation_id):
         if completed is None:
             raise HTTPException(409, 'Evidence operation was reserved; do not repeat an uncertain query.')
         return completed.payload['receipt']
-    if sum(event.event_type == 'recovery_search_reserved' for event in events) >= contract.policy.max_tool_calls:
+    if (not contract.policy.deadline_only and
+            sum(event.event_type == 'recovery_search_reserved' for event in events) >= contract.policy.max_tool_calls):
         raise HTTPException(409, 'Evidence search budget exhausted.')
     binding = {'operation_id': operation_id, 'request_digest': request_digest}
     append_task_event(db, task, 'recovery_search_reserved', 'Bounded evidence search reserved.',

@@ -33,6 +33,7 @@ from swarm_worker.models import (
     TaskFailRequest,
     TaskLeaseRequest,
     TaskMutationResponse,
+    TaskHeartbeatAck,
     TaskReleaseRequest,
     TaskStartRequest,
 )
@@ -146,6 +147,16 @@ class SwarmAPIClient:
         request: TaskExecutionHeartbeatRequest,
     ) -> TaskMutationResponse:
         return await self._task_mutation(task_id, "heartbeat", request)
+
+    async def heartbeat_ack(self, task_id, request) -> TaskHeartbeatAck:
+        # Older servers ignore the query parameter; accept their full task too.
+        ack = await self._request(
+            "POST", f"/v1/agent/tasks/{task_id}/heartbeat?compact=true",
+            TaskHeartbeatAck, payload=request, secrets=(self._lease_token(request),),
+        )
+        if str(ack.task.id) != str(task_id):
+            raise ResponseValidationError("Heartbeat task identity mismatch")
+        return ack
 
     async def complete_task(
         self,

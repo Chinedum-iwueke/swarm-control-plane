@@ -60,6 +60,13 @@ def test_retained_rejection_is_completed_without_changing_findings(tmp_path, ove
     assert retained_review(*args[:-1])[0]==review
 
 
+def test_cycle_recovery_cannot_rewrite_rejection(tmp_path):
+    args = fixture(tmp_path)
+    args[0].failure = dict(error_category='executor_ValueError', detail='Cyclic definition dependencies')
+    with pytest.raises(ValueError, match='unchanged legacy rejection'):
+        retained_review(*args[:-1])
+
+
 def test_evidence_review_summary_has_a_bounded_transport_allowance():
     from swarm_worker.models import WorkflowExecutionResult
     fields = dict(workflow='alpha-strategy-review', repository='bulletproof_bt',

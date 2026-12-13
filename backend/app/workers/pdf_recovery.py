@@ -124,7 +124,7 @@ def _adviser_from_environment() -> CodexRecoveryAdviser | None:
     return CodexRecoveryAdviser(
         binary=binary,
         codex_home=codex_home,
-        model=os.environ.get("SWARM_RECOVERY_CODEX_MODEL", "gpt-5.6-sol"),
+        model=os.environ.get("SWARM_RECOVERY_CODEX_MODEL", "gpt-6.3-astra"),
         timeout_seconds=float(
             os.environ.get("SWARM_RECOVERY_CODEX_TIMEOUT_SECONDS", "90")
         ),

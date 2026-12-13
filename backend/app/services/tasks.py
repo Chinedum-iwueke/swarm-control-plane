@@ -540,13 +540,17 @@ def reap_expired_leases(
             Task.lease_expires_at.is_not(None),
             or_(
                 Task.lease_expires_at <= now,
-                # Discovery has no repository preparation phase. A lease with
-                # no start or subsequent heartbeat can be safely fenced early.
+                # A lost lease response leaves no token in the worker. Allow
+                # extra time for workspace preparation before fencing it.
                 and_(
-                    Task.task_type == "alpha_discovery",
                     Task.status == "leased",
-                    Task.leased_at <= now - timedelta(minutes=5),
                     Task.last_execution_heartbeat_at == Task.leased_at,
+                    or_(
+                        and_(Task.task_type == "alpha_discovery",
+                             Task.leased_at <= now - timedelta(minutes=5)),
+                        and_(Task.task_type.in_(("alpha_method_design", "alpha_strategy_review")),
+                             Task.leased_at <= now - timedelta(minutes=10)),
+                    ),
                 ),
             ),
         )
@@ -568,7 +572,8 @@ def reap_expired_leases(
             db,
             task,
             failure_reason,
-            "Discovery lease was not acknowledged within five minutes." if start_timeout else "Task lease expired.",
+            "Task lease received no start or heartbeat within its start grace period."
+            if start_timeout else "Task lease expired.",
             agent_id=previous_agent_id,
             payload={
                 "previous_status": previous_status,

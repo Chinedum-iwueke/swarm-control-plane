@@ -31,6 +31,7 @@ COMMIT = "b" * 40
 
 @pytest.fixture
 def reviewed_requirements(monkeypatch):
+    monkeypatch.setattr("app.services.scaffold_preflight.verify_scaffold", lambda *_: None)
     # These unit tests isolate task construction after the new review gate.
     # Gate custody, rejection, and pending behavior have their own tests.
     monkeypatch.setattr(

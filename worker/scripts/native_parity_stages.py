@@ -74,7 +74,7 @@ async def stages(args):
     args.output.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, PYTHONPATH="src", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
                MKL_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
-    executor = EngineeringMissionExecutor(codex_home=args.codex_home, codex_model="gpt-5.6-sol",
+    executor = EngineeringMissionExecutor(codex_home=args.codex_home, codex_model="gpt-6.3-astra",
         timeout_seconds=600, heartbeat_interval_seconds=15,
         process_runner=AsyncProcessRunner(environment=env, virtualenv=args.venv))
     report = {"scope": "offline-native-stages", "production_mutated": False, "lanes": {}}
@@ -160,7 +160,7 @@ async def stages(args):
             (artifacts / "heartbeat.json").write_text(json.dumps(payload, default=str))
 
         step = await executor._run_codex(name="independent-review", args=["codex", "exec",
-            "--ignore-user-config", "--ephemeral", "--sandbox", "read-only", "--model", "gpt-5.6-sol",
+            "--ignore-user-config", "--ephemeral", "--sandbox", "read-only", "--model", "gpt-6.3-astra",
             "--output-schema", str(schema_path), "--output-last-message", str(artifacts / "review.json"), "-"],
             prompt=executor._review_prompt(contract), workspace=workspace, heartbeat=heartbeat,
             heartbeat_failures=[], timeout_seconds=600)

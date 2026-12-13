@@ -127,7 +127,7 @@ def invoke_codex(
 ) -> CandidateBatch:
     codex = os.environ.get("SWARM_CODEX_BINARY", "/usr/bin/codex")
     codex_home = Path(os.environ["SWARM_CODEX_HOME"])
-    model = os.environ.get("SWARM_CODEX_MODEL", "gpt-5.6-sol")
+    model = os.environ.get("SWARM_CODEX_MODEL", "gpt-6.3-astra")
     with tempfile.TemporaryDirectory(prefix="m14b-") as temporary:
         root = Path(temporary)
         schema = root / "candidates.schema.json"

@@ -141,6 +141,11 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
                 'processing_notes': completed_reading['notes'],
                 'qualification': completed_reading['qualification']}
         boundary = requirements_correction_boundary(context)
+        from swarm_worker.scientific_obligations import KEY, inventory
+        if KEY in (requirements or {}):
+            nodes, issues = inventory(context['proposal'])
+            context['scientific_obligations'] = dict(nodes=nodes, issues=issues,
+                instruction='Recheck every affected definition and dependent computation, not just the last finding.')
         if boundary is not None:
             context['correction_boundary'] = boundary
         if choice_revision is not None:
@@ -208,8 +213,13 @@ def correction_proposer(executor, workspace, heartbeat, *, read_evidence, max_co
         tools = context.get('investigation_tools')
         if tools:
             output_schema = investigation_schema(output_schema, tools, context['evidence_refs'])
+            if context.get('allowed_method_fields') == [] or context.get('investigation_only'):
+                output_schema['properties']['action']['enum'] = ['inspect', 'escalate']
+                output_schema['properties']['correction'] = {'type': 'null'}
         schema.write_text(json.dumps(output_schema))
-        prompt = ('Propose a bounded scientific-method correction, not strategy code or approval. '
+        prompt = (('Investigate and escalate only. No edits, corrections or approvals. '
+                   if tools and output_schema['properties']['correction'] == {'type': 'null'}
+                   else 'Propose a bounded scientific-method correction, not strategy code or approval. ')
             + ('Read the complete retained obligations. Evidence has been processed in bounded batches; '
                'use its source-linked notes for orientation, not as scientific authority. Retrieve original '
                'definitions and dependencies as needed from retained_evidence_delivery before editing or '

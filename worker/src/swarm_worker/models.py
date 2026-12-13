@@ -230,6 +230,17 @@ class ProviderCapacityDeferralResponse(BaseModel):
     notification_created: bool = False
 
 
+class HeartbeatLease(BaseModel):
+    id: UUID
+    lease_expires_at: datetime
+    cancel_requested_at: datetime | None
+    cancel_reason: str | None
+
+
+class TaskHeartbeatAck(BaseModel):
+    task: HeartbeatLease
+
+
 class TaskMutationResponse(BaseModel):
     task: Task
     event: TaskEvent

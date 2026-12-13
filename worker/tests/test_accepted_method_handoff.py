@@ -12,6 +12,7 @@ from test_method_review import episode as review_episode, packet
 
 async def accepted(tmp_path,contract):
     p=packet()
+    p['proposal']['method'] = {'estimator': 'Use the completed bar at lag one.'}
     p['source_commit']=contract.base_ref
     plans={}
     for mode in ('smoke','scientific'):
@@ -81,7 +82,8 @@ async def test_same_repair_cases_and_budgets_reach_bound_bundle(tmp_path,mode,ex
         author_calls.append(kwargs)
         code='None' if len(author_calls)==1 else expression
         (workspace.repository/'signal_logic.py').write_text(f'def signal():\n    return {code}\n# fixture repair\n')
-        (kwargs['workspace'].artifacts/'coder-summary.md').write_text('Synthetic fixture implementation')
+        (kwargs['workspace'].artifacts/'coder-summary.md').write_text(
+            json.dumps({'outcome': 'implemented', 'findings': []}))
         result=step('coding-agent',kwargs['workspace'])
         if mode=='session':
             (kwargs['workspace'].logs/'coding-agent.stdout.log').write_text(json.dumps({'type':'thread.started','thread_id':thread})+'\n')

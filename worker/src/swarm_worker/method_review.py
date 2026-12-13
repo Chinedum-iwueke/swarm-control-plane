@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from swarm_worker.engineering_episode import EpisodeStore, EpisodeIntegrityError, canonical_digest
 from swarm_worker.method_episode import bounded, MethodCapacityUnavailable
 from swarm_worker.method_result_transport import EXPANDED_LIMIT
+from swarm_worker.scientific_obligations import KEY, Proof, verify
 
 
 class ReviewIdentity(BaseModel):
@@ -38,6 +39,7 @@ class ReviewFinding(BaseModel):
 
 
 class MethodVerdict(BaseModel):
+    scientific_checks: list[Proof] | None = Field(default=None, max_length=64, exclude_if=lambda v: v is None)
     model_config = ConfigDict(extra='forbid')
     packet_digest: str = Field(pattern=r'^[a-f0-9]{64}$')
     verdict: Literal['accept', 'reject']
@@ -200,7 +202,10 @@ class MethodReviewEpisode:
                         reviewer_context.pop('reviews')  # No peer verdicts in independent review context.
                         raw = await asyncio.wait_for(self.review(kind, deepcopy(self.identities[kind]),
                             reviewer_context, operation, remaining), remaining)
-                        verdict = MethodVerdict.model_validate(bounded(raw)).model_dump()
+                        checked = MethodVerdict.model_validate(bounded(raw))
+                        if KEY in state['packet']['requirements']:
+                            verify(state['packet']['proposal'], checked)
+                        verdict = checked.model_dump()
                         if (verdict['packet_digest'] != packet_digest
                                 or len(verdict['checks']) != len(set(verdict['checks']))
                                 or set(verdict['checks']) != set(state['packet']['requirements'])):

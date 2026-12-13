@@ -125,6 +125,11 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
     engineering, task, _, workspace = fixture(tmp_path, '1', 1)
     raw = contract(workspace.metadata.resolved_base_commit)
     spec = {key: 'Explicit synthetic specification for adapter testing only.' for key in TEXT_FIELDS}
+    from swarm_worker.scientific_obligations import KEY, RULE
+    scoped = bind_clock and not source_rebound
+    if scoped:
+        raw['requirements'][KEY] = RULE
+        spec['control_rule'] = 'Synthetic UTC hour indicators, reference 00.'
     candidate = {'question': 'Frozen synthetic target', 'scientific_specification': spec,
                  'scientific_requirements': {'minimum_events': 100}}
     inputs = dict(discovery_candidate=candidate, representation_plan={}, dataset_bindings=[],
@@ -196,6 +201,10 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
         assert raw['evidence_catalog'].items() <= context['current_evidence'].items()
         output = dict(changes={'uncertainty_procedure': 'Revised complete synthetic uncertainty procedure for testing only.'},
                       addressed_findings=context['finding_digests'], rationale='Resolve retained review finding.')
+        if scoped:
+            assert len(context['findings']) == 2
+            assert context['scientific_obligations']['issues']
+            output['changes']['uncertainty_procedure'] += ' Synthetic utc_hour := hour_utc(decision_at).'
         output = targeted_mock_output(context, output)
         (kwargs['workspace'].artifacts/'correction.json').write_text(json.dumps(output))
         return step('method-proposal', kwargs['workspace'])
@@ -245,6 +254,11 @@ async def test_requirements_episode_repairs_without_calibration_and_reuses_check
         assert state['repairs'] == state['model_calls'] == 1
         assert state['proposal']['scientific_identity'] == proposal['scientific_identity']
         assert state['proposal']['method']['target_equation'] == proposal['method']['target_equation']
+        if scoped:
+            inventories = [r for r in state['evidence'].values() if r.get('schema_version') == KEY]
+            assert len(inventories) == 2
+            assert {r['proposal_digest'] for r in inventories} == {digest(proposal), digest(state['proposal'])}
+            assert not next(r for r in inventories if r['proposal_digest'] == digest(state['proposal']))['issues']
         if bind_clock:
             assert any(v.get('schema_version') == 'requirements-method-successor-lineage-v1'
                        for v in state['evidence'].values())

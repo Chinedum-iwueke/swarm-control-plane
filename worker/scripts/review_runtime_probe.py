@@ -22,7 +22,7 @@ async def main():
             '-c', 'features.plugins=false', '-c', 'features.apps=false',
             '-c', 'features.remote_plugin=false',
             '-c', 'sandbox_workspace_write.network_access=false',
-            '--model', 'gpt-5.6-sol', '--output-schema', str(schema),
+            '--model', 'gpt-6.3-astra', '--output-schema', str(schema),
             '--output-last-message', str(root / 'response.json'), '-',
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=stderr)
         proc.stdin.write(b'Read-only connectivity diagnostic. Do not call tools or inspect files. Return status ready.\n')

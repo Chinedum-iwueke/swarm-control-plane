@@ -12,6 +12,128 @@ from app.services.graph import digest_document as digest
 from .test_alpha_method_tasks import ready_task
 
 
+def test_storage_replay_requires_new_exact_authority_and_exact_reconstruction(monkeypatch):
+    from app.services import alpha_method_tasks as tasks, method_storage_replay as replay
+    now = datetime.now(timezone.utc)
+    parent = SimpleNamespace(id=uuid4(), task_type='alpha_method_design')
+    retained = {'operation':'charged'}
+    report = dict(schema_version='method-storage-replay-v1', parent_task_id=str(parent.id),
+                  retained_digest=digest(retained))
+    raw = dict(mandate_id=str(uuid4()), mandate_digest='b'*64,
+               valid_until=(now+timedelta(minutes=10)).isoformat(), policy={'deadline_only':True},
+               findings_digest=digest(report), evidence_catalog={digest(report):report, digest(retained):retained})
+    mandate = SimpleNamespace(status='active', valid_from=now, valid_until=now+timedelta(hours=1),
+        mandate_digest=raw['mandate_digest'], specification={'deadline_recovery_parent':str(parent.id)})
+    db = MagicMock()
+    db.get.side_effect = lambda cls, _: parent if cls == tasks.Task else mandate
+    with pytest.raises(ValueError, match='exact storage replay authority'):
+        tasks.verify_reading_parent(db, raw)
+    mandate.specification['storage_replay_digest'] = digest(retained)
+    monkeypatch.setattr(tasks, 'verified_method_result', lambda _: {})
+    monkeypatch.setattr(replay, 'replay_contract', lambda *a, **kw: raw)
+    tasks.verify_reading_parent(db, raw)
+    with pytest.raises(ValueError, match='differs from retained correction'):
+        tasks.verify_reading_parent(db, raw | {'proposal':{'method':'unauthorized'}})
+
+
+def test_history_retains_retired_children_once_without_promoting_them():
+    parent = SimpleNamespace(id=uuid4(), input_contract={'requirements': {}})
+    child = {'observation': 'historical'}
+    ref = digest(child)
+    docs = [dict(disposition='ready', evidence={ref:child}, findings=[], work_units=n) for n in (1,2)]
+    catalog = {digest(d):d for d in docs}
+    result = dict(state=dict(proposal={}, evidence=catalog), result_digest='b'*64)
+    compact = recovery._index_diagnostic_history(parent, result, catalog, set())
+    index, = compact.values()
+    assert index['embedded_documents'] == {ref:child}
+    assert recovery._index_diagnostic_history(parent, result, catalog, set(), legacy=True) == catalog
+    for key, entry in index['envelopes'].items():
+        assert digest(entry | {'evidence':index['embedded_documents']}) == key
+    child['observation'] = 'changed'
+    with pytest.raises(ValueError, match='historical diagnostic child'):
+        recovery._index_diagnostic_history(parent, result, catalog, set())
+
+
+def test_reversible_diagnostic_index_protects_dependencies_and_rejects_missing_children():
+    parent = SimpleNamespace(id=uuid4(), input_contract={'requirements':{}})
+    document = {'source':'x'*200000}
+    ref = digest(document)
+    wrapper = {'evidence': {ref: document}, 'work_units':1}
+    key = digest(wrapper)
+    catalog = {ref:document, key:wrapper}
+    result = dict(state=dict(proposal={}, evidence=catalog), result_digest='a'*64,
+                  state_evidence_envelopes={key:dict(evidence=[ref], work_units=1)})
+    compact = recovery._index_diagnostic_history(parent, result, catalog, set())
+    assert compact[ref] == document and key not in compact
+    index = next(v for v in compact.values() if 'envelopes' in v)
+    record = index['envelopes'][key]
+    assert digest(record | {'evidence':{k:compact[k] for k in record['evidence']}}) == key
+    assert recovery._index_diagnostic_history(parent, result, catalog, {key}) == catalog
+    with pytest.raises(ValueError, match='Unresolved diagnostic'):
+        recovery._index_diagnostic_history(parent, result, {key:wrapper}, set())
+
+
+def test_review_delta_only_reuses_covered_documents_with_same_dependencies(monkeypatch):
+    from app.contracts.evidence_processing import plan, reading_units
+    task, result, reviews, now = rejected()
+    state = result['state']
+    raw = task.input_contract
+    raw['policy'].update(evidence_processing='staged', max_model_calls=6, max_repairs=2)
+    extra = {'new': 'evidence'}
+    linked = {'link':digest(extra)}
+    raw['evidence_catalog'][digest(linked)] = linked
+    state['evidence'].update(raw['evidence_catalog'])
+    binding = {k:state['binding'][k] for k in ('task_id','source_commit','mandate_digest','findings_digest','contract_digest')}
+    manifest, units = plan(raw['evidence_catalog'], binding)
+    receipt = dict(action='evidence_processed', binding_digest=digest(binding),
+                   unit_digests=list(units), notes='Prior observations only',
+                   scientific_approval=False, execution_authority=False)
+    state.update(model_calls=2, repairs=1, events=[dict(processing_receipt_digest=digest(receipt))],
+        evidence_processing=dict(binding=binding, manifest=manifest, documents=manifest['documents'],
+            receipts=[receipt], corrections=[dict(documents=manifest['documents'], receipt_count=1,
+                proposal_digest=digest(state['proposal']))]))
+    packet = result['review_packet']
+    packet['evidence'][digest(extra)] = extra
+    reviews[0].method_verdict.packet_digest = digest(packet)
+    corrected = recovery.correction_contract(task, result, reviews, now=now)
+    carry = corrected['reading_carry']
+    assert carry['documents'] and digest(linked) not in carry['documents']
+    _, units = plan(corrected['evidence_catalog'], {})
+    pending = reading_units(units, carry, binding | {'findings_digest':corrected['findings_digest']})
+    assert {digest(extra), digest(linked), corrected['findings_digest']} <= {
+        unit['document_digest'] for unit in pending.values()}
+    from app.services import alpha_method_tasks, evaluator_routing
+    db = MagicMock()
+    db.get.return_value = task
+    monkeypatch.setattr(alpha_method_tasks, 'verified_method_result', lambda _: result)
+    monkeypatch.setattr(evaluator_routing, 'task_producer_identity', lambda *_: {'agent_id':uuid4()})
+    monkeypatch.setattr(evaluator_routing, 'validated_alpha_strategy_reviews', lambda *a, **kw: reviews)
+    alpha_method_tasks.verify_reading_parent(db, corrected)
+    from app.models.alpha_discovery import AlphaResearchMandate
+    mid = uuid4()
+    expiry = datetime.now(timezone.utc) + timedelta(hours=1)
+    mandate = SimpleNamespace(status='active', mandate_digest='b'*64, valid_until=expiry,
+                              specification={'deadline_recovery_parent':str(task.id)})
+    timed = recovery.prepare_deadline_request(task, result, reviews, mandate_id=mid,
+        mandate_digest=mandate.mandate_digest, valid_until=expiry)
+    assert timed['policy']['deadline_only'] and timed['policy']['max_repairs'] is None
+    db.get.side_effect = lambda cls, _: mandate if cls == AlphaResearchMandate else task
+    alpha_method_tasks.verify_reading_parent(db, timed)
+    mandate.specification.clear()
+    with pytest.raises(ValueError, match='authorized parent'):
+        alpha_method_tasks.verify_reading_parent(db, timed)
+    forged = deepcopy(corrected)
+    forged['reading_carry']['documents'].append(digest(extra))
+    with pytest.raises(ValueError, match='coverage'):
+        alpha_method_tasks.verify_reading_parent(db, forged)
+    monkeypatch.setattr(evaluator_routing, 'validated_alpha_strategy_reviews', lambda *a, **kw: [])
+    with pytest.raises(ValueError, match='registered rejections'):
+        alpha_method_tasks.verify_reading_parent(db, corrected)
+    state['evidence_processing']['receipts'][0]['notes'] = 'tampered'
+    with pytest.raises(ValueError, match='custody'):
+        recovery.correction_contract(task, result, reviews, now=now)
+
+
 def test_accepted_handoff_indexes_only_unreferenced_correction_history():
     task = ready_task()
     result = task.result['summary']['method_episode']
@@ -115,6 +237,19 @@ def rejected():
                            violation='Ambiguous estimator', verification='Check the estimator definition')],
             rationale='Synthetic fixture rejection.'))
     return task, result, [review], now
+
+
+def test_deadline_recovery_preserves_deadline_and_metering_after_rejection():
+    task, result, reviews, now = rejected()
+    task.input_contract['policy'].update(deadline_only=True, max_model_calls=None, max_tool_calls=None,
+        max_work_units=None, max_repairs=None, evidence_processing='staged')
+    result['state'].update(model_calls=40, repairs=8, tool_calls=19, reserved_work=4750000)
+    corrected = recovery.correction_contract(task, result, reviews, now=now)
+    assert corrected['policy']['max_model_calls'] is None
+    assert corrected['policy']['max_duration_seconds'] <= 900
+    assert result['state']['model_calls'] == 40
+    with pytest.raises(recovery.RecoveryDeferred, match='deadline_exhausted'):
+        recovery.correction_contract(task, result, reviews, now=now+timedelta(hours=2))
 
 
 def test_review_correction_conserves_budget_identity_deadline_and_citations():

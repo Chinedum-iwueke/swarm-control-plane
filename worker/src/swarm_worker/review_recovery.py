@@ -15,11 +15,13 @@ def retained_review(task, workspace, contract, manifest, request):
         and str(failure.get('detail', '')).startswith(
             '1 validation error for WorkflowExecutionResult\n  Value error, execution summary exceeds 16 KiB')
     )
+    legacy_cycle = (failure.get('detail') == 'Cyclic definition dependencies'
+                    and failure.get('error_category') == 'executor_ValueError')
     if (contract.subject.get('review_scope') != 'method_design'
             or manifest.get('schema_version') != 'review-context-file-v1'
             or request.get('contract_digest') != review_digest(contract.model_dump(mode='json'))
             or not (failure.get('detail') == 'Method blockers differ from retained findings'
-                    or failure.get('reason') == 'lease_released' or summary_overflow)):
+                    or failure.get('reason') == 'lease_released' or summary_overflow or legacy_cycle)):
         raise ValueError('Review recovery requires the exact retained publication failure')
     attempt = request.get('source_attempt', '')
     match = re.fullmatch(r'attempt-(\d+)(?:-execution-[a-f0-9]{64})?', attempt)
@@ -50,6 +52,10 @@ def retained_review(task, workspace, contract, manifest, request):
     validate_coverage(coverage, manifest)
     review = MethodStrategyReview.model_validate({k: v for k, v in raw.items() if k != 'evidence_coverage'})
     review = complete_rejection_summary(review)
+    if legacy_cycle and (review.verdict != 'reject' or not review.method_verdict.scientific_checks
+            or any(c.references is not None for c in review.method_verdict.scientific_checks)
+            or review.model_dump(mode='json') != {k:v for k,v in raw.items() if k != 'evidence_coverage'}):
+        raise ValueError('Only an unchanged legacy rejection can recover a dependency cycle')
     if review.subject_digest != contract.subject_digest:
         raise ValueError('Retained review subject mismatch')
     validate_method_review(review, contract.qualification['artifact_bundle']['method_review_packet'], review_digest)

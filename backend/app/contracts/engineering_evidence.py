@@ -18,9 +18,86 @@ DOCUMENT_DEPTH = 32
 HANDOFF_DEPTH = DOCUMENT_DEPTH + 2  # accepted_method_handoff.packet wrappers
 FORMAT = "engineering-evidence-zlib-v1"
 HANDOFF_FORMAT = "engineering-evidence-xz-v1"
+PARTS_FORMAT = "accepted-engineering-parts-v1"
+PART_NAMES = ('template', 'handoff', 'packet')
+
+
+def _parts(document):
+    template = dict(document)
+    handoff = template.pop('accepted_method_handoff', None)
+    if not isinstance(handoff, dict) or handoff.get('schema_version') != 'accepted-method-engineering-handoff-v1':
+        raise ValueError("engineering evidence exceeds expanded byte bound")
+    header = dict(handoff)
+    packet = header.pop('packet', None)
+    if not isinstance(packet, dict):
+        raise ValueError('Missing accepted method packet')
+    return template, header, packet
+
+
+def _encode_parts(document, raw):
+    # The native packet has its own budget. Wrapping it must not consume that budget.
+    sections = {}
+    for name, part in zip(PART_NAMES, _parts(document)):
+        data = canonical(part).encode()
+        if len(data) > STORAGE_BYTES:
+            raise ValueError('engineering evidence exceeds expanded byte bound: ' + name)
+        sections[name] = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                              payload=base64.b64encode(lzma.compress(data, preset=3)).decode('ascii'))
+    wire = canonical(dict(_evidence_transport=PARTS_FORMAT, sections=sections,
+                          sha256=hashlib.sha256(raw).hexdigest()))
+    if len(wire.encode()) > WIRE_BYTES:
+        raise ValueError('engineering evidence exceeds bounded handoff wire bytes')
+    return wire
+
+
+def _decode_parts(envelope):
+    sections = envelope.get('sections')
+    if (set(envelope) != {'_evidence_transport', 'sections', 'sha256'}
+            or not isinstance(sections, dict) or set(sections) != set(PART_NAMES)):
+        raise ValueError('Invalid engineering sections')
+    parts = {}
+    for name in PART_NAMES:
+        item = sections[name]
+        if (not isinstance(item, dict) or set(item) != {'size', 'sha256', 'payload'}
+                or type(item['size']) is not int or not 0 < item['size'] <= STORAGE_BYTES):
+            raise ValueError('Invalid engineering section size')
+        try:
+            reader = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=32 * 1024 * 1024)
+            data = reader.decompress(base64.b64decode(item['payload'], validate=True),
+                                     max_length=item['size'] + 1)
+        except (ValueError, TypeError, lzma.LZMAError) as exc:
+            raise ValueError('Invalid engineering section encoding') from exc
+        if (not reader.eof or reader.unused_data or len(data) != item['size']
+                or hashlib.sha256(data).hexdigest() != item['sha256']):
+            raise ValueError('Engineering section integrity failure')
+        part = _loads(data)
+        if not isinstance(part, dict) or canonical(part).encode() != data:
+            raise ValueError('Noncanonical engineering section')
+        parts[name] = part
+    if ({'_evidence_transport','accepted_method_handoff'} & parts['template'].keys()
+            or 'packet' in parts['handoff']):
+        raise ValueError('Conflicting engineering sections')
+    document = dict(parts['template'], accepted_method_handoff=dict(parts['handoff'], packet=parts['packet']))
+    _parts(document)
+    validate_document(document)
+    if hashlib.sha256(canonical(document).encode()).hexdigest() != envelope['sha256']:
+        raise ValueError('Engineering section manifest mismatch')
+    prompt_document(document)
+    return document
+
+
+def _planning_template(document):
+    return (document.get('schema_version') == 'method-engineering-template-v1'
+            and 'accepted_method_handoff' not in document
+            and document.get('execution_authority') is False
+            and isinstance(document.get('discovery_candidate'), dict)
+            and document.get('candidate_document_digest') == hashlib.sha256(
+                canonical(document['discovery_candidate']).encode()).hexdigest())
 
 
 def document_limit(document):
+    if _planning_template(document):
+        return HANDOFF_LIMIT
     handoff = document.get("accepted_method_handoff")
     if isinstance(handoff, dict) and handoff.get("schema_version") == "accepted-method-engineering-handoff-v1":
         return HANDOFF_LIMIT
@@ -69,6 +146,8 @@ def decode_engineering_evidence(value):
     if not isinstance(value, str) or len(value.encode()) > WIRE_BYTES:
         raise ValueError("engineering evidence exceeds bounded handoff wire bytes")
     document = _loads(value)
+    if isinstance(document, dict) and document.get('_evidence_transport') == PARTS_FORMAT:
+        return _decode_parts(document)
     segmented = isinstance(document, dict) and document.get('schema_version') == PACKET_FORMAT
     if segmented:
         document = unpack(document, purpose='accepted-method-engineering-evidence')
@@ -112,7 +191,10 @@ def encode_engineering_evidence(document):
     if len(raw) <= WIRE_LIMIT:
         return raw.decode()
     if len(raw) > document_limit(document):
-        raise ValueError("engineering evidence exceeds expanded byte bound")
+        if not isinstance(document.get('accepted_method_handoff'), dict):
+            raise ValueError('engineering evidence exceeds expanded byte bound')
+        prompt_document(document)
+        return _encode_parts(document, raw)
     prompt_document(document)
     extended = len(raw) > EXPANDED_LIMIT
     envelope = canonical({
@@ -142,6 +224,10 @@ def prompt_document(document):
     """Prefer inline science; use a hashed file index when the full view cannot fit."""
     if len(canonical(document).encode()) <= EXPANDED_LIMIT:
         return document
+    if _planning_template(document):
+        # Registration only. A template is not a runnable author prompt.
+        return {'candidate_document_digest': document['candidate_document_digest'],
+                'status': 'awaiting_independent_method_review', 'execution_authority': False}
     handoff = document.get("accepted_method_handoff", {})
     if not isinstance(handoff, dict):
         raise ValueError("invalid accepted method handoff")

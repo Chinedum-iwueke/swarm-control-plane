@@ -29,7 +29,7 @@ class WorkerSettings(BaseSettings):
         "role-packages/vm1-engineering-worker/manifest.yaml"
     )
     swarm_codex_home: Path = Path("/etc/invariance-swarm/codex-worker")
-    swarm_codex_model: str = "gpt-5.6-sol"
+    swarm_codex_model: str = "gpt-6.3-astra"
     swarm_engineering_author_provider: str = "codex"
     swarm_copilot_binary: Path = Path("/usr/local/bin/copilot")
     swarm_copilot_home: Path = Path("/var/lib/invariance-swarm/copilot-author-runtime")
