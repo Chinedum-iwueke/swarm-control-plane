@@ -63,6 +63,7 @@ from app.services.alpha_campaign import (
 )
 from app.services.alpha_data_admission import register_selected_panel_receipt
 from app.services.alpha_coverage_policy import discovery_panels, coverage_window
+from app.services.economic_discovery import economic_slate
 from app.services.authority import resolve_authority
 from app.services.discovery_portfolio import register_portfolio
 from app.services.evidence import ORCHESTRATOR_ACCESS
@@ -1092,6 +1093,14 @@ def _bounded_context(db: Session, mandate: AlphaResearchMandate) -> dict:
             for item in attempts
         ],
         "recent_research_memory": research_memory,
+        "economic_discovery": economic_slate(
+            catalog if catalog_binding else {},
+            maximum_assets=(catalog_binding or {}).get("maximum_assets_per_hypothesis", 1),
+            window=coverage_window(mandate.specification),
+            ordinal=getattr(mandate, "cycle_count", 0),
+            recent={symbol for item in research_memory.get("recent_candidates", [])
+                    for symbol in item.get("instruments", [])},
+        ),
         "native_signal_surveillance": _recent_signal_surveillance(db),
         "external_research_surveillance": _recent_external_surveillance(db),
         "execution_observations": [

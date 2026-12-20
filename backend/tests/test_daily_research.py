@@ -100,6 +100,59 @@ def test_reconcile_creates_only_one_budgeted_daily_cycle() -> None:
     assert db.add.call_count == 2
 
 
+@pytest.mark.parametrize("latest", ["monitor", "dismiss", "propose_question"])
+def test_current_disposition_controls_daily_selection(latest):
+    payload = ResearchProgramCreate.model_validate(program_payload())
+    program = SimpleNamespace(id=uuid4(), **payload.model_dump())
+    pub = SimpleNamespace(
+        id=uuid4(),
+        content_digest="a" * 64,
+        publication_status="published",
+        published_at=NOW,
+        routing={
+            "proposed_question": "Does trading pressure decay?",
+            "priority_score": 0.8,
+        },
+        assessment={
+            "novelty_score": 0.9,
+            "evidence_quality": 0.8,
+            "technique_brief": {"applicability_domains": ["trading"]},
+        },
+        provenance={"fetch_receipt_digest": "b" * 64},
+    )
+
+    def event(decision):
+        return SimpleNamespace(
+            id=uuid4(),
+            decision=decision,
+            event_digest="c" * 64,
+            rationale="Independent review",
+            proposal={
+                "publication_digest": pub.content_digest,
+                "execution_authority": False,
+                "proposed_question": pub.routing["proposed_question"],
+            },
+        )
+
+    db = MagicMock()
+    db.scalars.side_effect = [
+        SimpleNamespace(all=lambda: [program]),
+        SimpleNamespace(all=list),
+    ]
+    db.scalar.side_effect = [None, 0, 0]
+    db.execute.return_value.all.side_effect = [
+        [(pub, event(latest)), (pub, event("propose_question"))],
+        [],
+    ]
+    cycle = reconcile_programs(db, now=NOW)[0]
+    assert cycle.digest["selection"]["mode"] == (
+        "approved_research_intelligence"
+        if latest == "propose_question"
+        else "static_fallback"
+    )
+    assert cycle.status == "awaiting_brief"
+
+
 def test_reconcile_respects_weekly_cycle_budget() -> None:
     payload = ResearchProgramCreate.model_validate(program_payload())
     program = SimpleNamespace(
@@ -115,6 +168,25 @@ def test_reconcile_respects_weekly_cycle_budget() -> None:
 
     assert reconcile_programs(db, now=NOW) == []
     db.add.assert_not_called()
+
+
+def test_withdrawn_route_cannot_be_approved():
+    from app.services.daily_research import _check_nomination
+
+    db = MagicMock()
+    db.get.return_value = SimpleNamespace(project="bulletproof-bt")
+    db.execute.return_value.first.return_value = None
+    cycle = SimpleNamespace(
+        program_id=uuid4(),
+        digest={
+            "selection": {
+                "mode": "approved_research_intelligence",
+                "publication_id": str(uuid4()),
+            }
+        },
+    )
+    with pytest.raises(HTTPException, match="no longer current"):
+        _check_nomination(db, cycle)
 
 
 def test_reconcile_adopts_unapproved_legacy_cycle_after_deployment() -> None:

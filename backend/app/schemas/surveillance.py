@@ -139,6 +139,7 @@ class WeeklyDigestResponse(StrictModel):
 
 
 class CandidateDispositionCreate(StrictModel):
+    expected_publication_digest: str | None = Field(default=None, pattern=_DIGEST)
     decision: Literal["propose_question", "monitor", "dismiss"]
     decided_by: str = Field(pattern=_NAME)
     rationale: str = Field(min_length=1, max_length=2000)

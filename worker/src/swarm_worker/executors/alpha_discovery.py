@@ -965,6 +965,8 @@ def _prompt_context(contract: AlphaDiscoveryContract) -> dict:
 
     context = dict(contract.context)
     recovery = context.get("founder_research_idea", {}).get("constraints", {}).get("retained_candidate_recovery")
+    if recovery:
+        context.pop("economic_discovery", None)
     context["research_design_mode"] = {
         "kind": (recovery["recovery_kind"] if recovery and recovery.get("recovery_kind") in {"scientific_method_correction", "native_contract_correction"}
                  else "frozen_source_recovery" if recovery else "new_scientific_design"),
@@ -1050,6 +1052,7 @@ def _prompt_context(contract: AlphaDiscoveryContract) -> dict:
 
     if contract.stage == "representation":
         relevant = {
+            "economic_discovery",
             "data_availability",
             "method_design_policy",
             "research_intelligence",
@@ -1250,6 +1253,13 @@ consideration. The exploration_frontier is a rotating set of catalog-visible sta
 never add an asset merely for diversity, and retain a single-asset design when it is the smallest causally sufficient
 basket. If only one candidate is defensible, emit that one rather than fabricate another.
 Read mechanism_primitive_catalog as a typed inventory of prior mechanisms, indicators, proxies and failure modes.
+For new designs, evaluate economic_discovery leads against the mandate and replayable literature.
+Intelligence: contrast the mechanism with its rival and identify a cheap distinguishing observation.
+Hypothesis: choose only justified opportunities, adapt or reject the starting points; a lead digest
+is never a citation. Representation: lag inputs to their actual publication, require common coverage
+and specify the discriminator. Volume is not signed flow. Mark prices are not fills. Regime thresholds
+must be fit on prior observations only; freeze basket membership before outcomes. Respect data_gaps.
+Never substitute a lead for founder intent or change a retained design.
 Read data_availability before choosing a mechanism or required field. It describes the latest registered
 inventory and separately admitted fields, with exact receipt identities. Prefer experiments answerable by
 those demonstrated inputs and coverage. Do not infer funding, open-interest, order-book, trade or alternative

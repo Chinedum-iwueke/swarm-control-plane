@@ -354,6 +354,19 @@ def alpha_discovery_contract() -> dict:
     }
 
 
+def test_economic_programs_reach_all_stages_but_not_retained_recovery():
+    doc = alpha_discovery_contract()
+    slate = {"leads": [{"program": "regime_portfolio"}]}
+    doc["context"]["economic_discovery"] = slate
+    for stage in ("intelligence", "hypothesis", "representation"):
+        contract = AlphaDiscoveryContract.model_validate({**doc, "stage": stage})
+        assert _prompt_context(contract)["economic_discovery"] == slate
+    doc["context"]["founder_research_idea"] = {
+        "constraints": {"retained_candidate_recovery": {"recovery_kind": "scientific_method_correction"}}
+    }
+    assert "economic_discovery" not in _prompt_context(AlphaDiscoveryContract.model_validate(doc))
+
+
 def test_alpha_discovery_contract_and_fixed_workflow():
     contract = AlphaDiscoveryContract.model_validate(alpha_discovery_contract())
     workflow = WorkflowLoader(Path("worker/workflows")).load(contract.workflow)

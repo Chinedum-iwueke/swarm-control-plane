@@ -1,0 +1,317 @@
+{
+  "benchmark": "IRB-R-1",
+  "corpus": "d31643046e526b7994afafaebf5a8753b69d098f249f95c78f8352af585c3715",
+  "epoch": 637436,
+  "fixture": "6d94ea9ad2fd6f0a746578b3518b0eceb8886be84616144574ea012618508fc3",
+  "projection": "hybrid-retrieval-v1.1.0",
+  "calibration": "evidence-confidence-v1",
+  "channels": [
+    "exact",
+    "lexical",
+    "vector",
+    "graph"
+  ],
+  "fusion": "rrf-v1",
+  "project": "systematic-research",
+  "summary": {
+    "direct": {
+      "count": 15,
+      "median_ms": 1080.958,
+      "p95_ms": 1537.799,
+      "recall10": 0.8666666666666667,
+      "recall20": 0.8666666666666667,
+      "rr20": 0.7888888888888889,
+      "complete20": 0.8666666666666667
+    },
+    "paraphrase": {
+      "count": 15,
+      "median_ms": 1193.525,
+      "p95_ms": 1556.609,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    "all": {
+      "count": 30,
+      "median_ms": 1142.577,
+      "p95_ms": 1537.799,
+      "recall10": 0.43333333333333335,
+      "recall20": 0.43333333333333335,
+      "rr20": 0.39444444444444443,
+      "complete20": 0.43333333333333335
+    }
+  },
+  "cases": [
+    {
+      "case": "R1",
+      "kind": "direct",
+      "ms": 1537.799,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R1",
+      "kind": "paraphrase",
+      "ms": 1556.609,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R2",
+      "kind": "direct",
+      "ms": 1522.732,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R2",
+      "kind": "paraphrase",
+      "ms": 1076.177,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R3",
+      "kind": "direct",
+      "ms": 1199.735,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R3",
+      "kind": "paraphrase",
+      "ms": 1217.123,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R4",
+      "kind": "direct",
+      "ms": 1374.587,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R4",
+      "kind": "paraphrase",
+      "ms": 1331.491,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R5",
+      "kind": "direct",
+      "ms": 1036.943,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R5",
+      "kind": "paraphrase",
+      "ms": 1319.372,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R6",
+      "kind": "direct",
+      "ms": 1080.958,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R6",
+      "kind": "paraphrase",
+      "ms": 1193.525,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R7",
+      "kind": "direct",
+      "ms": 1449.298,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R7",
+      "kind": "paraphrase",
+      "ms": 977.908,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R8",
+      "kind": "direct",
+      "ms": 997.901,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R8",
+      "kind": "paraphrase",
+      "ms": 979.085,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R9",
+      "kind": "direct",
+      "ms": 1413.437,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R9",
+      "kind": "paraphrase",
+      "ms": 1225.316,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R10",
+      "kind": "direct",
+      "ms": 1047.398,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R10",
+      "kind": "paraphrase",
+      "ms": 869.55,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R11",
+      "kind": "direct",
+      "ms": 1154.106,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R11",
+      "kind": "paraphrase",
+      "ms": 1225.125,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R12",
+      "kind": "direct",
+      "ms": 937.018,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 0.5,
+      "complete20": 1
+    },
+    {
+      "case": "R12",
+      "kind": "paraphrase",
+      "ms": 1358.589,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R13",
+      "kind": "direct",
+      "ms": 974.858,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R13",
+      "kind": "paraphrase",
+      "ms": 1131.048,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R14",
+      "kind": "direct",
+      "ms": 610.202,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 0.3333333333333333,
+      "complete20": 1
+    },
+    {
+      "case": "R14",
+      "kind": "paraphrase",
+      "ms": 919.509,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    },
+    {
+      "case": "R15",
+      "kind": "direct",
+      "ms": 986.966,
+      "recall10": 1,
+      "recall20": 1,
+      "rr20": 1,
+      "complete20": 1
+    },
+    {
+      "case": "R15",
+      "kind": "paraphrase",
+      "ms": 631.31,
+      "recall10": 0,
+      "recall20": 0,
+      "rr20": 0,
+      "complete20": 0
+    }
+  ]
+}

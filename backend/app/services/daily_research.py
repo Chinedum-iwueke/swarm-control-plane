@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models import (
     ResearchDailyCycle,
@@ -23,12 +23,20 @@ from app.models import (
     ResearchTrial,
     Task,
 )
-from app.models.surveillance import SurveillancePublication, SurveillanceRoutingEvent
+from app.models.surveillance import (
+    SurveillanceFetchReceipt,
+    SurveillancePublication,
+    SurveillanceRoutingEvent,
+    SurveillanceSource,
+)
 from app.schemas.research_program import (
     ResearchCycleApproval,
     ResearchCycleLink,
     ResearchProgramCreate,
 )
+from app.services.daily_signals import recent_screens, screen_questions
+from app.services.economic_discovery import daily_economic_proposal, economic_slate
+from app.services.quantitative_receipt import lake_inventory_summary
 
 
 def question_digest(question: str) -> str:
@@ -52,7 +60,10 @@ def rank_daily_candidates(
     prior_tokens = [_tokens(item) for item in prior_questions]
     ranked: list[dict] = []
     for candidate in candidates:
-        if candidate["publication_status"] == "retracted":
+        if (
+            candidate["publication_status"] not in {"published", "corrected"}
+            or candidate["created_at"] > now
+        ):
             continue
         age_days = max(0.0, (now - candidate["created_at"]).total_seconds() / 86400)
         if age_days > max_age_days:
@@ -92,6 +103,113 @@ def rank_daily_candidates(
 
 def _tokens(value: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", value.lower()))
+
+
+def _current_routes(project, now):
+    newer = aliased(SurveillancePublication)
+    return (
+        select(SurveillancePublication, SurveillanceRoutingEvent)
+        .join(
+            SurveillanceRoutingEvent,
+            SurveillanceRoutingEvent.publication_id == SurveillancePublication.id,
+        )
+        .join(
+            SurveillanceSource,
+            SurveillanceSource.id == SurveillancePublication.source_id,
+        )
+        .join(
+            SurveillanceFetchReceipt,
+            SurveillanceFetchReceipt.receipt_digest
+            == SurveillancePublication.provenance["fetch_receipt_digest"].astext,
+        )
+        .where(
+            SurveillanceFetchReceipt.source_id == SurveillanceSource.id,
+            SurveillancePublication.publication_status.in_(["published", "corrected"]),
+            SurveillancePublication.created_at <= now,
+            SurveillanceSource.is_enabled.is_(True),
+            SurveillanceSource.access_class == "public",
+            SurveillanceSource.project == SurveillancePublication.project,
+            SurveillancePublication.project
+            == ("systematic-research" if project == "bulletproof-bt" else project),
+            SurveillancePublication.published_at.between(now - timedelta(days=30), now),
+            ~select(newer.id)
+            .where(
+                newer.source_id == SurveillancePublication.source_id,
+                newer.external_id == SurveillancePublication.external_id,
+                (newer.created_at > SurveillancePublication.created_at)
+                | (newer.supersedes_id == SurveillancePublication.id),
+            )
+            .exists(),
+        )
+        .where(SurveillanceRoutingEvent.decided_by == "founder-operator")
+        .order_by(
+            SurveillanceRoutingEvent.created_at.desc(),
+            SurveillanceRoutingEvent.id.desc(),
+        )
+    )
+
+
+def _check_nomination(db, cycle):
+    selection = cycle.digest.get("selection", {})
+    if selection.get("mode") != "approved_research_intelligence":
+        return
+    program = db.get(ResearchProgram, cycle.program_id)
+    row = db.execute(
+        _current_routes(program.project, datetime.now(UTC))
+        .where(SurveillancePublication.id == selection["publication_id"])
+        .limit(1)
+    ).first()
+    if (
+        not row
+        or row[1].decision != "propose_question"
+        or row[1].event_digest != selection["approval_event_digest"]
+        or row[0].content_digest != selection["publication_digest"]
+    ):
+        raise HTTPException(
+            status_code=409, detail="Daily nomination is no longer current."
+        )
+
+
+def _discovery_proposal(db, program, now, prior_questions, prior_cycles):
+    if (
+        getattr(program, "project", None) != "bulletproof-bt"
+        or program.program_key != "M14-DAILY-SUPERVISED-RESEARCH"
+    ):
+        return None
+    used = {
+        (digest or {}).get("selection", {}).get("trial_digest")
+        for _, _, digest in prior_cycles
+    }
+    prior = {question_digest(q) for q in prior_questions}
+    selections = [(item or {}).get("selection", {}) for _, _, item in prior_cycles]
+    turns = sum(
+        s.get("mode") in {"economic_discovery", "pre_oos_screen"} for s in selections
+    )
+
+    # Reserve every fourth opportunity for a registered development nomination.
+    # Unavailable routes never consume the day's opportunity.
+    def from_catalog():
+        catalog = lake_inventory_summary(db)
+        recent = {
+            symbol
+            for s in selections[-8:]
+            for symbol in s.get("lead", {}).get("instruments", [])
+        }
+        slate = economic_slate(catalog, maximum_assets=4, recent=recent, ordinal=turns)
+        proposal = daily_economic_proposal(slate, prior_cycles, prior, question_digest)
+        if proposal:
+            proposal[1]["selected_on"] = now.date().isoformat()
+        return proposal
+
+    def from_screen():
+        questions = screen_questions(recent_screens(db, now), prior, question_digest)
+        return next(
+            (pair for pair in questions if pair[1]["trial_digest"] not in used), None
+        )
+
+    if turns % 4 == 3:
+        return from_screen() or from_catalog()
+    return from_catalog() or from_screen()
 
 
 def create_program(db: Session, payload: ResearchProgramCreate) -> ResearchProgram:
@@ -191,25 +309,17 @@ def reconcile_programs(
             or 0
         )
         prior_hypotheses = list(db.scalars(select(ResearchHypothesis)).all())
-        candidate_rows = list(
-            db.execute(
-                select(SurveillancePublication, SurveillanceRoutingEvent)
-                .join(
-                    SurveillanceRoutingEvent,
-                    SurveillanceRoutingEvent.publication_id
-                    == SurveillancePublication.id,
-                )
-                .where(SurveillanceRoutingEvent.decision == "propose_question")
-                .where(SurveillanceRoutingEvent.decided_by == "founder-operator")
-                .order_by(SurveillanceRoutingEvent.created_at.desc())
-            ).all()
-        )
+        candidate_rows = db.execute(
+            _current_routes(getattr(program, "project", None), now)
+        ).all()
         prior_cycles = db.execute(
             select(
                 ResearchDailyCycle.id,
                 ResearchDailyCycle.question,
                 ResearchDailyCycle.digest,
-            ).where(ResearchDailyCycle.program_id == program.id)
+            )
+            .where(ResearchDailyCycle.program_id == program.id)
+            .order_by(ResearchDailyCycle.cycle_date)
         ).all()
         prior_questions = [
             item.specification["research_question"] for item in prior_hypotheses
@@ -229,11 +339,21 @@ def reconcile_programs(
             ):
                 continue
             considered_publication_ids.add(publication_id)
+            # A more recent monitor/dismiss supersedes an earlier proposal.
+            if (
+                event.decision != "propose_question"
+                or event.proposal.get("publication_digest")
+                != publication.content_digest
+                or event.proposal.get("execution_authority") is not False
+                or event.proposal.get("proposed_question")
+                != publication.routing.get("proposed_question")
+            ):
+                continue
             candidates.append(
                 {
                     "publication_id": publication_id,
                     "content_digest": publication.content_digest,
-                    "question": event.proposal["proposed_question"],
+                    "question": " ".join(event.proposal["proposed_question"].split()),
                     "rationale": event.rationale,
                     "source": "approved_research_intelligence",
                     "tags": list(
@@ -245,7 +365,7 @@ def reconcile_programs(
                     "novelty_score": publication.assessment["novelty_score"],
                     "evidence_quality": publication.assessment["evidence_quality"],
                     "publication_status": publication.publication_status,
-                    "created_at": publication.created_at,
+                    "created_at": publication.published_at,
                     "approval_event_id": str(event.id),
                     "approval_event_digest": event.event_digest,
                     "citation": publication.provenance,
@@ -289,6 +409,10 @@ def reconcile_programs(
                     "candidate_count": len(ranked),
                 },
             }
+        elif screen := _discovery_proposal(
+            db, program, now, prior_questions, prior_cycles
+        ):
+            question, selection = screen
         else:
             question = program.mandate[total_count % len(program.mandate)]
             selection = {
@@ -355,6 +479,7 @@ def link_cycle(
         and cycle.digest.get("approval", {}).get("decision") != "approved"
     ):
         raise HTTPException(status_code=409, detail="Cycle proposal is not approved.")
+    _check_nomination(db, cycle)
     hypothesis = db.get(ResearchHypothesis, payload.hypothesis_id)
     task = db.get(Task, payload.task_id)
     if hypothesis is None or task is None:
@@ -380,6 +505,8 @@ def decide_cycle(
 ) -> ResearchDailyCycle:
     if cycle.status != "awaiting_brief":
         raise HTTPException(status_code=409, detail="Cycle is not awaiting approval.")
+    if payload.decision == "approved":
+        _check_nomination(db, cycle)
     if payload.expected_question_digest != cycle.question_digest:
         raise HTTPException(status_code=409, detail="Cycle question digest changed.")
     existing = list(
@@ -498,20 +625,14 @@ def daily_digest(db: Session, day: date) -> dict:
             target.append(f"{outcome or 'completed'}: {cycle.question}")
         else:
             uncertain.append(f"{cycle.status}: {cycle.question}")
-    programs = db.scalars(
-        select(ResearchProgram).where(ResearchProgram.active.is_(True))
-    ).all()
-    next_questions = []
-    for program in programs:
-        count = (
-            db.scalar(
-                select(func.count(ResearchDailyCycle.id)).where(
-                    ResearchDailyCycle.program_id == program.id
-                )
-            )
-            or 0
-        )
-        next_questions.append(program.mandate[count % len(program.mandate)]["question"])
+    # The next selection depends on evidence that may not have arrived yet.
+    next_questions = [
+        cycle.question
+        for cycle in cycles
+        if cycle.status == "awaiting_brief"
+        and cycle.digest.get("selection", {}).get("mode")
+        in {"approved_research_intelligence", "pre_oos_screen", "economic_discovery"}
+    ]
     return {
         "date": day,
         "cycles": cycles,

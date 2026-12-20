@@ -1,0 +1,128 @@
+{
+  "version": "IRB-R-1",
+  "split": "development",
+  "corpus": "d31643046e526b7994afafaebf5a8753b69d098f249f95c78f8352af585c3715",
+  "epoch": 637436,
+  "cases": [
+    {
+      "id": "R1",
+      "anchors": {
+        "03ecbb30-5a28-526f-aaf9-4860fd965978": "d694ebd1379127954f48208f16df27332b1dce96d9f58630db160800c79124ca"
+      },
+      "direct": "adverse selection insiders market depth",
+      "paraphrase": "Why would informed traders make dealers less willing to supply liquidity?"
+    },
+    {
+      "id": "R2",
+      "anchors": {
+        "1481f053-34ff-592e-ba4d-924ebabec0c7": "36c8e9f5acc6d3ad5d785de93e358aa0389facfd322a12c587e22b9a3189d0fd"
+      },
+      "direct": "survivorship bias missing stocks",
+      "paraphrase": "What distortion occurs when firms that disappear are excluded from historical panels?"
+    },
+    {
+      "id": "R3",
+      "anchors": {
+        "0df6fbbc-1d5b-5a39-9439-2d6b510ab777": "b64ca15244b43aa2628f7c173460eb65ff5588043f0ed70f49c479fa0bbed543"
+      },
+      "direct": "multiple testing selection bias statisticians",
+      "paraphrase": "Why does searching many signals exaggerate the best result?"
+    },
+    {
+      "id": "R4",
+      "anchors": {
+        "027fe63d-6fb3-5aa3-ab1a-42d4bda4d776": "b0a8b941f35877fdbdeada1ae6e0051a2f89c358a52d2b25b0d0675a9aa260bb"
+      },
+      "direct": "Johansen cointegration deterministic regressors",
+      "paraphrase": "Where can a drift enter a long run equilibrium model?"
+    },
+    {
+      "id": "R5",
+      "anchors": {
+        "004341e8-1892-5625-a15c-e4c83e85ca41": "990552420e696ae7a1ddd7f4a2dd92ca0415739fadbe9d6e333fcdfeeb8887cf"
+      },
+      "direct": "mean reversion trading price spread log ratio",
+      "paraphrase": "Which transformations can express convergence between two instruments?"
+    },
+    {
+      "id": "R6",
+      "anchors": {
+        "02dbc014-85af-5d63-8415-754f5f5e7b03": "9a5a061e3724919a24295c20a8e6d28161cda1147739b594fa0523e99d94194a"
+      },
+      "direct": "transaction costs slippage commissions mathematical expectation",
+      "paraphrase": "What must the average gain per trade exceed to break even?"
+    },
+    {
+      "id": "R7",
+      "anchors": {
+        "0b329fd7-6f62-5ee9-93d0-772deae52385": "db72416e8ac0493fe12660182d5b7947a9db01c3f3b5cbdce5697af5f0b23a43"
+      },
+      "direct": "deep learning finance overfitting in-sample accuracy",
+      "paraphrase": "Why may a neural predictor fit historical markets yet fail on new observations?"
+    },
+    {
+      "id": "R8",
+      "anchors": {
+        "379cd865-8210-55af-8c29-4ff06bb427d3": "495aacc076525a893e6ce28fcb7bb486f60cd1165585a2ae0d09820a9017d25a"
+      },
+      "direct": "leverage effect TARCH EGARCH nonnormal errors",
+      "paraphrase": "Which variance models accommodate asymmetric reactions to bad news?"
+    },
+    {
+      "id": "R9",
+      "anchors": {
+        "00e10e2e-e9b4-5c94-bd55-70a2d3634949": "690ba4957b3d873547ead4f6f81cfd382b4fbebc20460422335b5edb756cd83f"
+      },
+      "direct": "bootstrap simulations probability type I error",
+      "paraphrase": "How can resampling check the false positive rate of a two sample test?"
+    },
+    {
+      "id": "R10",
+      "anchors": {
+        "1199dbb0-b2b7-5523-857c-0dcab46a7a09": "0755e2e723a5d5a3209caa2b95abcd1010e26cb0a5a8e8946b29cdbd2f033979"
+      },
+      "direct": "short selling margin account broker",
+      "paraphrase": "What account arrangements does a market neutral investor need to borrow shares?"
+    },
+    {
+      "id": "R11",
+      "anchors": {
+        "00d5b257-817b-5335-8d56-9c81903cc8f2": "7eeee5e253be52c2dffcb7b5d6217d597e551112bb1eb455cdedb2bd74a4c2d8"
+      },
+      "direct": "temporary market impact cost trading rate",
+      "paraphrase": "How does the speed of an order affect its transient price concession?"
+    },
+    {
+      "id": "R12",
+      "anchors": {
+        "047a4f55-7534-58ca-b4e4-5c66f425149a": "fdf437f8b9061d03397d3f012179db45dcec73a91bcfe9cf7247f5235217d079"
+      },
+      "direct": "outliers regression large residual",
+      "paraphrase": "How do we identify observations far from a fitted response?"
+    },
+    {
+      "id": "R13",
+      "anchors": {
+        "006ba575-1076-5759-baa0-6b3954e04723": "8667543d866c0cde3d2df1e2f02f44ae86255ebf76dcabfaa55ef58db1f03ade"
+      },
+      "direct": "stationarity ARMA autoregressive parameters",
+      "paraphrase": "Which part of a mixed time series model determines stability?"
+    },
+    {
+      "id": "R14",
+      "anchors": {
+        "173a584a-ab99-57b1-b3c4-993f1cc115cb": "37147fa9855a7c9e085abb30756e38eb8174b7d3b2d0fa61893fd2b18b42951d"
+      },
+      "direct": "drawdown highwatermark cumret",
+      "paraphrase": "How is a portfolio decline measured relative to its running peak?"
+    },
+    {
+      "id": "R15",
+      "anchors": {
+        "fe34d3bb-d335-549f-b13d-14bc439da320": "bdd1fd41c08d0d6fac41e1cae97b7dea5a2aced12efc208bdab6f234ecb1eedc"
+      },
+      "direct": "sparse principal components absolute value constraint",
+      "paraphrase": "How can a penalty force factor loadings to vanish?"
+    }
+  ]
+}

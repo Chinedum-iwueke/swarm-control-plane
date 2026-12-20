@@ -46,6 +46,7 @@ from .models import (
     MandateRenewalRequest,
     ProposalDecision,
     ResearchCycleDecision,
+    SurveillanceNomination,
     WalkthroughObservation,
     WalkthroughSessionCreate,
     WalkthroughSessionFinish,
@@ -481,6 +482,11 @@ def create_app(
     )
     async def transition_evidence_lifecycle(object_id: str, payload: dict) -> dict:
         return await client.transition_evidence_lifecycle(object_id, payload)
+
+    @app.post("/api/research/surveillance/{publication_id}/nominate",
+              dependencies=[Depends(_mutation_intent)])
+    async def nominate_publication(publication_id: UUID, payload: SurveillanceNomination) -> dict:
+        return await client.nominate_publication(str(publication_id), payload.model_dump())
 
     @app.get("/api/research/surveillance/{publication_id}/replay")
     async def replay_surveillance_candidate(publication_id: str) -> dict:

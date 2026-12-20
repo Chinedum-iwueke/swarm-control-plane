@@ -86,12 +86,92 @@ def test_registers_alpha001_only_from_bulletproof_admission_producer():
     assert record.receipt["authority"]["orders"] is False
 
 
+def test_daily_screen_selected_once_without_a_founder_route(monkeypatch):
+    from datetime import UTC, datetime
+    from app.services import daily_research
+    monkeypatch.setattr(daily_research, "lake_inventory_summary", lambda db: {})
+
+    value = disc010_receipt()
+    record = SimpleNamespace(
+        id=uuid4(),
+        receipt=value,
+        source_commit="a" * 40,
+        dataset_digest="c" * 64,
+        receipt_digest=value["receipt_digest"],
+    )
+    monkeypatch.setattr(daily_research, "recent_screens", lambda db, now: [record])
+    program = SimpleNamespace(
+        id=uuid4(),
+        project="bulletproof-bt",
+        program_key="M14-DAILY-SUPERVISED-RESEARCH",
+        schedule={"weekdays_utc": list(range(7)), "hour_utc": 0},
+        budget={"max_cycles_per_week": 7},
+        mandate=[
+            {
+                "question": "Standing question?",
+                "question_key": "standing",
+                "rationale": "Standing",
+                "source": "mandate",
+                "tags": [],
+            }
+        ],
+    )
+    prior = []
+    for mode in ("pre_oos_screen", "static_fallback"):
+        db = MagicMock()
+        db.scalars.side_effect = [
+            SimpleNamespace(all=lambda: [program]),
+            SimpleNamespace(all=list),
+        ]
+        db.scalar.side_effect = [None, 0, len(prior)]
+        db.execute.return_value.all.side_effect = [[], prior]
+        cycle = daily_research.reconcile_programs(db, now=datetime.now(UTC))[0]
+        assert cycle.digest["selection"]["mode"] == mode
+        assert cycle.status == "awaiting_brief"
+        prior.append((uuid4(), "Reworded question", cycle.digest))
+
+
+def test_daily_screen_is_a_bound_proposal_not_execution():
+    from app.services.daily_research import question_digest
+    from app.services.daily_signals import screen_questions
+
+    value = disc010_receipt()
+    record = SimpleNamespace(
+        id=uuid4(),
+        receipt=value,
+        source_commit="a" * 40,
+        dataset_digest="c" * 64,
+        receipt_digest=value["receipt_digest"],
+    )
+    [(question, selection)] = screen_questions([record], set(), question_digest)
+    assert "SOLUSDT" in question["question"] and "ETHUSDT" in question["question"]
+    assert selection["trial_digest"] == value["result"]["question_candidate_digests"][0]
+    assert selection["execution_authority"] is False
+    assert not list(
+        screen_questions(
+            [record], {question_digest(question["question"])}, question_digest
+        )
+    )
+    for key, changed in (
+        ("final_oos_opened", True),
+        ("promotion_authority", True),
+        ("question_candidate_digests", []),
+    ):
+        record.receipt = disc010_receipt()
+        record.receipt["result"][key] = changed
+        assert not list(screen_questions([record], set(), question_digest))
+    record.receipt = disc010_receipt()
+    record.receipt["result"]["trials"][0]["trial_contract"]["target_instrument"] = (
+        "BTCUSDT"
+    )
+    assert not list(screen_questions([record], set(), question_digest))
+
+
 def disc010_receipt():
     value = receipt(
         milestone="DISC-010",
         producer=(
-            "bt.institutional.ohlcv_surveillance."
-            "ohlcv_signal_surveillance_receipt"
+            "bt.institutional.ohlcv_surveillance.ohlcv_signal_surveillance_receipt"
         ),
     )
     trial_contract = {

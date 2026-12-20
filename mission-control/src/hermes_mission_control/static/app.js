@@ -2467,7 +2467,7 @@ function formatPercent(value) {
 async function decideResearchCycle(button) {
   const decision = button.dataset.researchCycleDecision;
   const rationale = decision === "approved"
-    ? "Founder approved this evidence-grounded daily research question."
+    ? "Founder approved this question for brief preparation only."
     : window.prompt("Why should this daily research question be rejected?");
   if (!rationale) return;
   button.disabled = true;
@@ -2828,7 +2828,7 @@ function renderResearch() {
   `;
   document.getElementById("research-cycles").innerHTML = cycles.length ? cycles.map((cycle) => `
     <div class="entity-row">
-      <div class="entity-primary"><strong>${escapeHtml(cycle.question)}</strong><div class="entity-meta"><span>${escapeHtml(cycle.cycle_date)}</span><span>${escapeHtml(cycle.question_key)}</span><span>${escapeHtml(cycle.digest?.selection?.mode === "approved_research_intelligence" ? "Research Intelligence" : "mandate fallback")}</span><span>${escapeHtml(cycle.digest?.approval?.decision || "founder review required")}</span><span class="mono">${shortHash(cycle.question_digest)}</span></div>${cycle.digest?.selection?.ranking ? `<p>Director score ${number(cycle.digest.selection.ranking.director_score)} · novelty ${number(cycle.digest.selection.ranking.novelty_score)} · evidence ${number(cycle.digest.selection.ranking.evidence_quality)}</p>` : ""}</div>
+      <div class="entity-primary"><strong>${escapeHtml(cycle.question)}</strong><div class="entity-meta"><span>${escapeHtml(cycle.cycle_date)}</span><span>${escapeHtml(cycle.question_key)}</span><span>${escapeHtml(({economic_discovery: humanize(cycle.digest?.selection?.lead?.program || "economic discovery") + " · planning only", approved_research_intelligence: "Founder-nominated literature", pre_oos_screen: "DISC-010 screen · unvalidated", static_fallback: "Standing mandate · not new research"})[cycle.digest?.selection?.mode] || "Origin unverified")}</span><span>${escapeHtml(cycle.digest?.approval?.decision || "founder review required")}</span><span class="mono">${shortHash(cycle.question_digest)}</span></div>${cycle.digest?.selection?.ranking ? `<p>Director score ${number(cycle.digest.selection.ranking.director_score)} · novelty ${number(cycle.digest.selection.ranking.novelty_score)} · evidence ${number(cycle.digest.selection.ranking.evidence_quality)}</p>` : ""}${cycle.digest?.selection?.lead ? `<p>${escapeHtml(cycle.digest.selection.lead.mechanism)}</p><p>Rival: ${escapeHtml(cycle.digest.selection.lead.rival)}</p><p>Test: ${escapeHtml(cycle.digest.selection.lead.discriminator)}</p><p>${escapeHtml(cycle.digest.selection.lead.limitation)}</p>` : ""}</div>
       <div class="entity-side">${cycle.status === "awaiting_brief" && !cycle.digest?.approval ? `<button class="secondary compact" data-research-cycle-decision="rejected" data-cycle-id="${cycle.id}" data-cycle-digest="${cycle.question_digest}">Reject</button><button class="primary compact" data-research-cycle-decision="approved" data-cycle-id="${cycle.id}" data-cycle-digest="${cycle.question_digest}">Approve</button>` : ""}${statusBadge(cycle.status)}</div>
     </div>
   `).join("") : empty("No supervised daily research cycle has been scheduled.");
@@ -2950,7 +2950,31 @@ function renderResearch() {
     element.onclick = async () => {
       const replay = await request(`/api/research/surveillance/${element.dataset.surveillanceId}/replay`);
       openInspector("Surveillance provenance", replay.external_id, `
-        <div class="inspector-section"><p class="section-kicker">Citation replay</p><h3>${escapeHtml(replay.publication_status)}</h3><p>${replay.exact_replay ? "Fetch receipt and publication identity are available." : "Fetch receipt is unavailable; candidate cannot advance."}</p><div class="entity-meta"><span class="mono">${escapeHtml(replay.content_digest)}</span><span>${escapeHtml(replay.canonical_url)}</span></div></div>`);
+        <div class="inspector-section"><p class="section-kicker">Citation replay</p><h3>${escapeHtml(replay.publication_status)}</h3><p>${replay.exact_replay ? "Fetch receipt and publication identity are available." : "Fetch receipt is unavailable; candidate cannot advance."}</p><div class="entity-meta"><span class="mono">${escapeHtml(replay.content_digest)}</span><span>${escapeHtml(replay.canonical_url)}</span></div></div>
+        <div id="daily-nomination"></div>`);
+      const candidate = surveillanceCandidates.find((item) => item.id === element.dataset.surveillanceId);
+      const panel = document.getElementById("daily-nomination");
+      if (!panel || !candidate || !replay.exact_replay || replay.publication_status === "retracted"
+          || candidate.content_digest !== replay.content_digest || candidate.provenance?.access_class !== "public"
+          || !candidate.routing?.proposed_question) return;
+      panel.innerHTML = `<p>${escapeHtml(candidate.routing.proposed_question)}</p>
+        <button class="secondary compact" type="button">Nominate for daily review</button>`;
+      const nominate = panel.querySelector("button");
+      nominate.onclick = async () => {
+        const rationale = window.prompt("Why nominate this question for review? No experiment will run.")?.trim();
+        if (!rationale) return;
+        if (rationale.length < 10 || rationale.length > 1000) return toast("Use 10 to 1,000 characters.");
+        nominate.disabled = true;
+        try {
+          await mutate(`/api/research/surveillance/${candidate.id}/nominate`,
+            { expected_publication_digest: candidate.content_digest, rationale },
+            "Nomination recorded. Daily selection and approval are separate.");
+          nominate.textContent = "Nominated";
+        } catch (error) {
+          toast(error.message);
+          nominate.disabled = false;
+        }
+      };
     };
   });
   document.querySelectorAll("[data-blocked-job-id]").forEach((element) => {

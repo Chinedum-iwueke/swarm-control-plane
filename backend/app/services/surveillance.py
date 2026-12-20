@@ -222,6 +222,21 @@ def dispose_candidate(
         raise HTTPException(
             status_code=404, detail="Surveillance publication not found."
         )
+    if payload.expected_publication_digest is not None:
+        source = db.get(SurveillanceSource, publication.source_id)
+        if (
+            payload.expected_publication_digest != publication.content_digest
+            or publication.project != "systematic-research"
+            or publication.publication_status == "retracted"
+            or not source
+            or not source.is_enabled
+            or source.access_class != "public"
+            or source.project != publication.project
+            or not replay_publication(db, publication_id)["exact_replay"]
+        ):
+            raise HTTPException(
+                status_code=409, detail="Publication changed or unavailable."
+            )
     proposal = {
         "schema_version": "surveillance-routing-proposal-v1.0.0",
         "publication_id": str(publication.id),

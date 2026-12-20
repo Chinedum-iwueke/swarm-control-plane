@@ -490,6 +490,13 @@ class ControlPlaneClient:
             return items
         raise ControlPlaneError("Control plane returned an invalid item collection.")
 
+    async def nominate_publication(self, publication_id: str, payload: dict) -> dict:
+        return await self._request(
+            "POST",
+            f"/v1/research/surveillance/candidates/{publication_id}/disposition",
+            json={**payload, "decision": "propose_question", "decided_by": "founder-operator"},
+        )
+
     async def replay_surveillance_candidate(
         self, publication_id: str
     ) -> dict[str, Any]:

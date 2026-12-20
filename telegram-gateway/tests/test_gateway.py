@@ -729,7 +729,13 @@ async def test_reply_to_prior_message_overrides_selected_thread(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode,label", [
+    ("static_fallback", "not a new discovery"),
+    ("pre_oos_screen", "DISC-010 statistical screen"),
+    ("approved_research_intelligence", "Founder-nominated literature"),
+])
 async def test_daily_research_reply_starts_a_grounded_research_thread(
+    mode, label,
     tmp_path: Path,
 ) -> None:
     telegram = Telegram()
@@ -749,6 +755,7 @@ async def test_daily_research_reply_starts_a_grounded_research_thread(
     channel.research_cycle_values = [
         {
             "id": "cycle-1",
+            "digest": {"selection": {"mode": mode}},
             "status": "awaiting_brief",
             "question": "Do equity shocks predict next-day BTC returns?",
             "question_digest": "23f98fe93e01" + "0" * 52,
@@ -762,6 +769,7 @@ async def test_daily_research_reply_starts_a_grounded_research_thread(
     )
 
     await gateway._notify_research_cycles()
+    assert label in telegram.sent[-1][1]
     await gateway._handle_update(
         {
             "message": {

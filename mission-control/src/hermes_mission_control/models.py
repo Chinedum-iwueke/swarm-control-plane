@@ -62,6 +62,11 @@ class MandateRenewalRequest(StrictModel):
     objective: str = Field(min_length=20, max_length=4000)
 
 
+class SurveillanceNomination(StrictModel):
+    expected_publication_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    rationale: str = Field(min_length=10, max_length=1000)
+
+
 class ResearchCycleDecision(StrictModel):
     expected_question_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     decision: Literal["approved", "rejected"]

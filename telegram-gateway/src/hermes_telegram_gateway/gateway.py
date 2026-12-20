@@ -863,7 +863,7 @@ class RestrictedTelegramGateway:
                 continue
             sent = await self._telegram.send(
                 self._settings.founder_chat_id,
-                f"Daily research · {cycle['status']}\n{cycle['question']}\n"
+                f"{_daily_source(cycle)}\nDaily research · {cycle['status']}\n{cycle['question']}\n"
                 f"Question: {cycle['question_digest'][:12]}",
             )
             context = {
@@ -887,7 +887,7 @@ class RestrictedTelegramGateway:
         lines = ["Hermes daily research"]
         for cycle in cycles[:7]:
             lines.append(
-                f"{cycle['cycle_date']} · {cycle['status']} · {cycle['question_key']}"
+                f"{cycle['cycle_date']} · {cycle['status']} · {cycle['question_key']} · {_daily_source(cycle)}"
             )
         await self._telegram.send(self._settings.founder_chat_id, "\n".join(lines))
 
@@ -1353,6 +1353,19 @@ def title_for(text: str) -> str:
 
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _daily_source(cycle: dict) -> str:
+    mode = (cycle.get("digest") or {}).get("selection", {}).get("mode")
+    if mode == "economic_discovery":
+        lead = cycle["digest"]["selection"]["lead"]
+        return (f"{lead['program'].replace('_', ' ').title()} · historical catalog lead, not validated\n"
+                f"Rival: {lead['rival']}\nTest: {lead['discriminator']}\nLimit: {lead['limitation']}")
+    return {
+        "static_fallback": "Standing mandate reminder · not a new discovery",
+        "approved_research_intelligence": "Founder-nominated literature · not validation",
+        "pre_oos_screen": "DISC-010 statistical screen · not a confirmed effect",
+    }.get(mode, "Research origin unverified")
 
 
 def _daily_research_context(text: str) -> dict[str, str] | None:

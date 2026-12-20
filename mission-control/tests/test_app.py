@@ -1144,6 +1144,22 @@ def test_dossier_inspection_and_replay_are_read_only(
     assert fake.dossier_requested == "dossier-id"
 
 
+def test_nomination_needs_founder_intent_and_cannot_set_authority(settings):
+    from unittest.mock import AsyncMock
+
+    fake = FakeControlPlane()
+    fake.nominate_publication = AsyncMock(return_value={"decision":"propose_question"})
+    publication = "1a479035-3114-49d7-8bfe-005c663a5fc5"
+    url = f"/api/research/surveillance/{publication}/nominate"
+    body = {"rationale":"Review market timing", "expected_publication_digest":"f"*64}
+    headers = {"X-Hermes-Intent":"founder-action"}
+    with TestClient(create_app(settings, control_plane=fake)) as client:
+        assert client.post(url,json=body).status_code == 403
+        assert client.post(url,json=body | {"execution_authority":True},headers=headers).status_code == 422
+        assert client.post(url,json=body,headers=headers).status_code == 200
+    fake.nominate_publication.assert_awaited_once_with(publication,body)
+
+
 def test_surveillance_provenance_replay_is_read_only(
     settings: MissionControlSettings,
 ) -> None:
