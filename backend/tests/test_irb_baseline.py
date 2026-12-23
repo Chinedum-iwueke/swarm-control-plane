@@ -53,3 +53,58 @@ def test_no_comparison_on_wrong_epoch(monkeypatch):
     )
     with pytest.raises(ValueError):
         irb.check(None, data)
+
+
+def test_paired_comparison_uses_same_authorized_snapshot_without_seeding(monkeypatch):
+    from unittest.mock import MagicMock
+
+    data = packet()
+    case = data["cases"][0]
+    data["cases"] = [case]
+    key, value = next(iter(case["anchors"].items()))
+    sessions = []
+    calls = []
+
+    def session():
+        result = MagicMock()
+        sessions.append(result.__enter__.return_value)
+        return result
+
+    def search(db, req, access, *, anchor_trace, ranked_pool):
+        calls.append((db, req.query, access, ranked_pool))
+        anchor_trace[irb.UUID(key)] = (
+            "returned" if ranked_pool else "outside_candidate_pool"
+        )
+        return {
+            "hits": [{"object_id": key}] if ranked_pool else [],
+            "timings_ms": {"total": 3 if ranked_pool else 2},
+            "candidate_counts": {"bounded": 12},
+            "projection_version": "v1",
+            "calibration": "unchanged",
+        }
+
+    monkeypatch.setattr(irb, "SessionLocal", session)
+    monkeypatch.setattr(irb, "_hybrid_search", search)
+    monkeypatch.setattr(
+        irb,
+        "projection_status",
+        lambda db: (SimpleNamespace(source_epoch=data["epoch"]), data["corpus"], False),
+    )
+    monkeypatch.setattr(
+        irb,
+        "get_evidence_object",
+        lambda *a, **k: SimpleNamespace(content_digest=value),
+    )
+    report = irb.run(data, compare=True)
+    assert [row[3] for row in calls] == [False, True, True, False]
+    assert len(sessions) == 2
+    for i, kind in enumerate(("direct", "paraphrase")):
+        assert all(
+            row[:3] == (sessions[i], case[kind], irb.ACCESS)
+            for row in calls[2 * i : 2 * i + 2]
+        )
+    result = report["summary"]["all"]["ranked_pool"]
+    assert result["deltas"]["recall20"] == 1
+    assert result["transitions"] == {"outside_candidate_pool->returned": 2}
+    assert key not in json.dumps(report)
+    assert case["direct"] not in json.dumps(report)

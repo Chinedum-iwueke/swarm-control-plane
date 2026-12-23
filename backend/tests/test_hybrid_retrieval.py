@@ -179,6 +179,21 @@ def test_calibrated_ranking_prioritizes_query_coverage() -> None:
     assert results[0][2] >= 0.18
 
 
+def test_anchor_diagnostics_distinguish_pool_and_filter_without_changing_order():
+    corpus = golden_corpus()
+    channels = ["exact", "lexical", "vector", "graph"]
+    absent = UUID(int=0)
+    known = UUID("22222222-2222-4222-8222-222222222222")
+    for query, expected in [
+        ("Does momentum retain predictive value after transaction costs?", "returned"),
+        ("Does momentum retain predictive value after transaction costs ZQX-999?", "explicit_term_filter"),
+    ]:
+        trace = {absent: "", known: ""}
+        args = (corpus, score_channels(corpus, query), channels, query, 10)
+        assert calibrated_rankings(*args, anchor_trace=trace) == calibrated_rankings(*args)
+        assert trace == {absent: "outside_candidate_pool", known: expected}
+
+
 def test_explicit_unknown_identifiers_force_abstention() -> None:
     corpus = golden_corpus()
     query = "What is the Sharpe ratio of nonexistent ZQX-999 in 2049?"
@@ -219,7 +234,8 @@ def test_project_access_is_denied_before_projection_query() -> None:
     assert error.value.status_code == 403
 
 
-def test_access_and_compatibility_filters_are_applied_to_database_query() -> None:
+@pytest.mark.parametrize("ranked", [False, True])
+def test_access_and_compatibility_filters_are_applied_to_database_query(ranked) -> None:
     db = MagicMock()
     db.scalars.return_value.all.return_value = []
     access = EvidenceAccessContext(
@@ -236,8 +252,12 @@ def test_access_and_compatibility_filters_are_applied_to_database_query() -> Non
             scientific_types=["table"],
         ),
         access,
+        ranked_pool=ranked,
     )
     statement = db.scalars.call_args.args[0]
+    from app.services.retrieval import _DATABASE_CANDIDATE_LIMIT
+    assert statement._limit == _DATABASE_CANDIDATE_LIMIT
+    assert ("ORDER BY ts_rank_cd" in str(statement)) is ranked
     parameters = statement.compile().params
     flattened = repr(parameters)
     assert "protected" not in flattened

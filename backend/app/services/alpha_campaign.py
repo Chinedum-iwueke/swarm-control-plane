@@ -3159,9 +3159,19 @@ def _consume_completed_execution_task(
             409, "Completed alpha task lacks a campaign attempt receipt."
         )
     publication_envelope = _publication_envelope_from_result(task.result)
+    learning = None
     if publication_envelope is not None:
         from app.services.alpha_publication import publish_execution
+        from app.services.research_learning import publication_link
 
+        governed = publication_envelope.get("schema_version") == "alpha003-publication-envelope-v1.0.0"
+        if governed and (
+            publication_envelope.get("task_id") != str(task.id)
+            or publication_envelope.get("campaign_digest") != campaign.campaign_digest
+            or publication_envelope.get("source_commit") != campaign.specification["bulletproof_source_commit"]
+            or raw_attempt.get("expected_campaign_digest") != campaign.campaign_digest
+        ):
+            raise HTTPException(409, "Publication envelope does not match the retained task.")
         publication = publish_execution(db, publication_envelope)
         raw_attempt = {
             **raw_attempt,
@@ -3172,6 +3182,11 @@ def _consume_completed_execution_task(
             "evidence_digests": publication["evidence_digests"],
         }
     payload = AlphaCampaignAttemptCreate.model_validate(raw_attempt)
+    if publication_envelope is not None and governed:
+        learning = publication_link(campaign, task, publication_envelope, publication, payload)
+        # Publication commits its own checkpoints. Reacquire the campaign lock
+        # before deduplication, budget accounting and appending the next event.
+        db.refresh(campaign, with_for_update=True)
     existing = db.scalar(
         select(AlphaCampaignAttempt).where(
             (AlphaCampaignAttempt.campaign_id == campaign.id)
@@ -3180,14 +3195,23 @@ def _consume_completed_execution_task(
     )
     if existing is not None:
         record_attempt(db, campaign, payload)
+        if learning is not None:
+            prior = db.scalar(select(AlphaCampaignEvent).where(
+                AlphaCampaignEvent.campaign_id == campaign.id,
+                AlphaCampaignEvent.event_type == "execution_task_consumed",
+                AlphaCampaignEvent.payload["attempt_key"].astext == payload.attempt_key,
+            ))
+            if prior is not None and prior.payload.get("learning", learning) != learning:
+                raise HTTPException(409, "Attempt already links different publication evidence.")
         return True
-    record_attempt(db, campaign, payload)
+    record_attempt(db, campaign, payload, reconcile=False)
     _append_event(
         db,
         campaign,
         "execution_task_consumed",
         "alpha-campaign-director",
-        {"task_id": str(task.id), "attempt_key": payload.attempt_key},
+        {"task_id": str(task.id), "attempt_key": payload.attempt_key,
+         **({"learning": learning} if learning is not None else {})},
     )
     db.add(
         FounderNotification(
@@ -3207,6 +3231,7 @@ def _consume_completed_execution_task(
             },
         )
     )
+    reconcile_campaign(db, campaign)
     return True
 
 
@@ -3255,7 +3280,8 @@ def _bound_dataset(campaign: AlphaCampaign, build_id, digest: str) -> bool:
 
 
 def record_attempt(
-    db: Session, campaign: AlphaCampaign, payload: AlphaCampaignAttemptCreate
+    db: Session, campaign: AlphaCampaign, payload: AlphaCampaignAttemptCreate, *,
+    reconcile: bool = True,
 ) -> AlphaCampaignAttempt:
     if campaign.campaign_digest != payload.expected_campaign_digest:
         raise HTTPException(409, "Campaign digest changed before attempt publication.")
@@ -3410,7 +3436,8 @@ def record_attempt(
             "evidence_digests": attempt.evidence_digests,
         },
     )
-    reconcile_campaign(db, campaign)
+    if reconcile:
+        reconcile_campaign(db, campaign)
     return attempt
 
 

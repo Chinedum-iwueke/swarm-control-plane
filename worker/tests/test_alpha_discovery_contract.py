@@ -19,6 +19,46 @@ from swarm_worker.policy import AlphaDiscoveryContract, validate_task_policy
 from swarm_worker.workflows import WorkflowLoader
 
 
+def test_new_hypothesis_requires_prospective_contrast_only_for_new_designs():
+    context = {"method_design_policy": {
+        "discovery_reasoning_version": 1, "discovery_programs": ["literature"],
+        "discovery_choice_paths": ["horizon"],
+    }}
+
+    def candidate(context):
+        return _schema("hypothesis", context=context)["properties"]["candidates"]["items"]
+
+    assert "discovery_reasoning" not in candidate({})["required"]
+    assert "discovery_reasoning" in candidate(context)["required"]
+    contrast = candidate(context)["properties"]["discovery_reasoning"]
+    assert set(contrast["properties"]) == set(contrast["required"])
+    choices = contrast["properties"]["decisions"]["items"]["properties"]
+    assert choices["paths"]["items"]["enum"] == ["horizon"]
+    assert "retained_requirement" not in choices["classification"]["enum"]
+    context["founder_research_idea"] = {"constraints": {
+        "retained_candidate_recovery": {"recovery_kind": "scientific_method_correction"}
+    }}
+    assert "discovery_reasoning" not in candidate(context)["required"]
+
+
+def test_prior_results_must_be_assessed_but_can_be_inapplicable():
+    key = "a" * 64
+    context = {"recent_research_memory": {"verified_publications": [{"lesson_digest": key}]}}
+    schema = _schema("intelligence", context=context)["properties"]["research_brief"]
+    assert "prior_result_assessments" in schema["required"]
+    brief = {}
+    output = {"research_brief": brief}
+    with pytest.raises(AlphaDiscoveryError):
+        _normalize_output("intelligence", output, context=context)
+    assessment = {"lesson_digest": key, "decision": "not_applicable",
+                  "reason": "The earlier instrument has different market hours."}
+    brief["prior_result_assessments"] = [assessment]
+    assert _normalize_output("intelligence", output, context=context) == output
+    assessment["lesson_digest"] = "b" * 64
+    with pytest.raises(AlphaDiscoveryError):
+        _normalize_output("intelligence", output, context=context)
+
+
 def test_new_discovery_handoff_preserves_availability_and_choice_policy():
     document = alpha_discovery_contract()
     document['stage'] = 'representation'

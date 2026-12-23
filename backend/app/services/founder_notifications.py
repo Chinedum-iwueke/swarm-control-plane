@@ -53,6 +53,8 @@ def approval_readiness(
 def reconcile_founder_notifications(db: Session) -> list[FounderNotification]:
     now = datetime.now(UTC)
     _reconcile_stalled_conversations(db, now)
+    from app.services.research_operations import reconcile_alerts
+    reconcile_alerts(db, now)
     approvals = db.scalars(
         select(TaskApproval).where(TaskApproval.status == "pending")
     ).all()

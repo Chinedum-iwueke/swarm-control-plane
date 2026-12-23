@@ -1,9 +1,10 @@
 """Offline IRB-R pilot. Run with backend on PYTHONPATH and a reporting DB."""
 
+import argparse
 import hashlib
 import json
 import math
-import sys
+from collections import Counter
 from pathlib import Path
 from statistics import mean, median
 from uuid import UUID
@@ -76,7 +77,7 @@ def check(db, packet):
         raise ValueError("stale or different corpus; re-adjudicate before comparison")
 
 
-def run(packet):
+def run(packet, *, compare=False):
     validate(packet)
     rows = []
     for case in packet["cases"]:
@@ -93,8 +94,23 @@ def run(packet):
                     if obj.content_digest != digest:
                         raise ValueError("reference changed")
                 # Same ranker, authorization and hydration; no activity events or writes.
-                result = _hybrid_search(db, req, ACCESS)
+                variants = [False, True] if compare else [False]
+                if len(rows) % 2:
+                    variants.reverse()
+                trials = {}
+                for ranked in variants:
+                    trace = {UUID(key): "" for key in case["anchors"]}
+                    result = _hybrid_search(
+                        db, req, ACCESS, anchor_trace=trace, ranked_pool=ranked
+                    )
+                    trials[ranked] = (result, trace)
+                result, trace = trials[False]
                 hits = [str(hit["object_id"]) for hit in result["hits"]]
+                if any(
+                    not stage or (stage == "returned") != (str(key) in hits)
+                    for key, stage in trace.items()
+                ):
+                    raise ValueError("anchor trace and hydrated results disagree")
                 metrics = score(case["anchors"], hits)
                 if "grades" in case:
                     metrics.update(graded_scores(case["grades"], hits))
@@ -103,15 +119,44 @@ def run(packet):
                         "case": case["id"],
                         "kind": kind,
                         "ms": result["timings_ms"]["total"],
+                        "anchor_stages": dict(Counter(trace.values())),
+                        "candidate_counts": result["candidate_counts"],
                         **metrics,
                     }
                 )
+                if compare:
+                    alternate, stages = trials[True]
+                    alt_hits = [str(hit["object_id"]) for hit in alternate["hits"]]
+                    if any(
+                        not stage or (stage == "returned") != (str(key) in alt_hits)
+                        for key, stage in stages.items()
+                    ):
+                        raise ValueError(
+                            "alternate trace and hydrated results disagree"
+                        )
+                    rows[-1]["ranked_pool"] = {
+                        "ms": alternate["timings_ms"]["total"],
+                        "candidate_counts": alternate["candidate_counts"],
+                        "anchor_stages": dict(Counter(stages.values())),
+                        "transitions": dict(
+                            Counter(f"{v}->{stages[k]}" for k, v in trace.items())
+                        ),
+                        **score(case["anchors"], alt_hits),
+                        **(
+                            graded_scores(case["grades"], alt_hits)
+                            if "grades" in case
+                            else {}
+                        ),
+                    }
     summaries = {}
     for kind in ("direct", "paraphrase", "all"):
         subset = [row for row in rows if kind == "all" or row["kind"] == kind]
         times = sorted(row["ms"] for row in subset)
         summaries[kind] = dict(
             count=len(subset),
+            anchor_stages=dict(
+                sum((Counter(row["anchor_stages"]) for row in subset), Counter())
+            ),
             median_ms=median(times),
             p95_ms=times[math.ceil(0.95 * len(times)) - 1],
             **{
@@ -119,6 +164,8 @@ def run(packet):
                 for k in ("recall10", "recall20", "rr20", "complete20")
             },
         )
+        if compare:
+            summaries[kind]["ranked_pool"] = paired_summary(subset)
     return {
         "benchmark": packet["version"],
         "corpus": packet["corpus"],
@@ -136,5 +183,27 @@ def run(packet):
     }
 
 
+def paired_summary(rows):
+    transitions = Counter()
+    for row in rows:
+        transitions.update(row["ranked_pool"]["transitions"])
+    return {
+        "transitions": dict(transitions),
+        "median_ms_delta": median(row["ranked_pool"]["ms"] - row["ms"] for row in rows),
+        "deltas": {
+            key: mean(row["ranked_pool"][key] - row[key] for row in rows)
+            for key in ("recall10", "recall20", "rr20", "complete20")
+        },
+    }
+
+
 if __name__ == "__main__":
-    print(json.dumps(run(json.loads(Path(sys.argv[1]).read_text())), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("--compare", action="store_true")
+    args = parser.parse_args()
+    print(
+        json.dumps(
+            run(json.loads(args.input.read_text()), compare=args.compare), indent=2
+        )
+    )

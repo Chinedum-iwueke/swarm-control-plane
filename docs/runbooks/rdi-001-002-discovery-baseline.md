@@ -111,3 +111,201 @@ embedding comparison inspect candidate inclusion separately from ranking:
 retrieval._authorized_projections uses exact and lexical preselection before
 vector scoring. Merely swapping the vector function can leave absent candidates
 unreachable. Stop here before trained embeddings or RDI-002E.
+
+## Development before operator review
+
+The baseline above is historical. Do not assign causes to its misses without a
+new matched run. The offline runner now reports per-case candidate counts and
+anchor stages, with totals by query form. Each verified anchor has one terminal
+stage: outside the authorized candidate pool, no enabled channel score, outside
+the channel cutoff, explicit-term rejection, insufficient overlap, low confidence,
+outside the final limit, or returned. Absence from the pool does not by itself
+prove a lexical selection defect. No anchor IDs are added to the public response.
+
+For a question-only development review, use an authorized local export, not a
+live query from the benchmark. Keep the export and judgments outside Git and
+the searchable corpus. Input is JSON with a private nonempty `seed` and `cycles`
+containing daily cycle `id`, `question`, `question_digest` and `digest.selection`.
+From backend in the configured reporting environment:
+
+```sh
+PYTHONPATH=. .venv/bin/python benchmarks/question_review.py /private/input.json
+PYTHONPATH=. .venv/bin/python benchmarks/question_review.py /private/input.json --reveal /private/reviews.json
+```
+
+Give only the first output to the reviewer. Inspect the text for accidental
+source clues before sharing; masking metadata cannot hide distinctive wording.
+Judge only what the question states. Is there a falsifiable prediction? Are
+inputs observable? Does it explain a mechanism, name a rival, and identify an
+observation separating them? Mark missing information unclear. This does not
+adjudicate the underlying evidence or represent data admission.
+
+Return `{"packet_digest":"...","reviews":[{"id":"Q001","reason":"...","ratings":{"falsifiability":"yes","observable_inputs":"unclear","mechanism":"no","rival":"no","discriminator":"unclear"}}]}`
+with one entry per card. Reveal verifies the frozen assignment and completeness,
+then reports ratings by distinct normalized question, cycle counts by mode and
+the private linkage. Repeats still count as exposures. Standing reminders are
+controls, not new proposals. Never promote a question from this report.
+
+## Priorities 3–5: candidate comparison and pre-representation checks
+
+From backend in an authorized reporting environment with the matching frozen corpus:
+
+```sh
+PYTHONPATH=. .venv/bin/python benchmarks/retrieval_baseline.py benchmarks/irb1-development.json --compare
+```
+
+Each query compares the original bounded broad match against PostgreSQL cover
+density ranking before the same cutoff (object ID breaks ties). Both run in
+the same read-only snapshot with identical exact, precise, graph, authorization,
+hydration and final scoring rules. Order alternates across queries. Inspect
+`summary.paraphrase.ranked_pool.transitions` for recovered AND lost anchors,
+paired recall and reciprocal-rank deltas, and latency. A timeout invalidates
+the comparison; do not drop slow cases. Both variants still require matching
+terms or graph links. This is not independent semantic retrieval or evidence
+that the alternative is better. Live search is unchanged.
+
+New ALPHA-004 cycles advertise discovery reasoning v1 in method_design_policy.
+Deploy the matched worker before the producing API. The six programs share
+one gate at hypothesis generation, not six separate agents. Raw daily leads
+and reminders remain suggestions, not reviewed hypotheses. Legacy contexts
+and retained recovery identities do not acquire new scientific obligations.
+
+Each candidate identifies a rival and falsifier by zero-based index, different
+predictions about a common observable, a discriminating test and rejection rule.
+Decision paths cover predictor, target, horizon, parameter budget, research
+timeframe, history minimum, liquidity floor and falsification criteria. Empirical
+assumptions require supplied candidate citations; prospective choices require
+rationale, alternatives and limitations. No self-declared frozen requirements.
+The controller records discovery_reasoning_rejected per invalid candidate
+before representation. Valid siblings can proceed. The initial record and
+values remain digest-bound in scientific_design_evidence.discovery_reasoning
+on the review card; subsequent method choices still require separate checks.
+Structural checks do not establish plausibility, citation entailment, completeness
+of numerical claims embedded in prose, or experimental feasibility. Independent
+review must assess the actual predictions, controls and changes.
+
+## Priorities 6–8: assisted research, recall and replay
+
+**Assistance.** Use the orchestrator-authenticated campaign API. Under
+`/v1/research/alpha-campaigns/{campaign_id}`, POST `interventions` once per
+manual clarification, scientific correction, implementation repair, infrastructure
+recovery or manual reconciliation. Ordinary approvals are not interventions.
+Supply a stable intervention UUID, expected campaign digest, source candidate
+ID and digest from the frozen queue, stage, kind, reason, change, before and
+after evidence digests and positive operator_seconds. Do not include secrets,
+private reasoning or raw data. Use the same ID and payload after a lost response.
+A conflicting replay returns 409. The campaign lock serializes ledger appends.
+
+GET `learning` returns reported effort, each linked intervention, trial counts,
+attempt dispositions, failure stages, smoke event references and publication
+links. Reports are operator assertions, not cryptographic proof of authorship
+or a grant of permission. Recording a change does not execute it. No reports
+means unverified, never autonomous. Reports are not captured automatically
+from chat; record each one explicitly. Older unmatched attempts stay visible
+without attributing scientific conclusions or inventing missing links.
+
+**Reuse.** On new governed ALPHA-003-envelope execution completions, retain the
+candidate, task, plan, consumed approval, dataset, commit, trial, run object,
+bridge, publication, result, decision and memory evidence identities with the
+consumption event. An explicit native evaluation must agree with the outcome
+and meet qualification and validity requirements. Otherwise its conclusion
+is unresolved. Smoke, failed operations, deferred work and an administrative
+negative label alone cannot establish a negative scientific finding.
+
+New discovery snapshots include up to six recent confirmed negatives and six
+positives. Intelligence must assess one to three distinct delivered lessons
+when supplied, including the option to explain non-applicability. Inspect
+`research_brief.prior_result_assessments` against
+`recent_research_memory.verified_publications` in that cycle's context.
+The receipt proves a recorded assessment, not that it improved a prediction.
+This is bounded recent recall, not exhaustive semantic search or a backfill.
+
+**Recovery.** Preserve the completed worker output. Reconcile through the
+normal campaign path; do not rerun the experiment to replace a missing
+acknowledgement. Reuse matching committed transitions only. Investigate a
+409 before retrying. Never substitute a new envelope, change stored receipts
+or count unmatched history as completed science. Deploy the matching worker
+before enabling the updated backend. No schema migration is required.
+
+Offline coverage: `backend/tests/test_research_learning.py`,
+`backend/tests/test_alpha_campaign.py` and
+`worker/tests/test_alpha_discovery_contract.py`. Failure injection uses
+simulated committed state at projection, memory and both final bridge steps.
+It does not certify production worker interruption, database concurrency,
+model judgment, or real-data completion. For commissioning, verify one real
+authorized case end to end, then check its receipt in a subsequent cycle.
+
+Operator gates: independent relevance judgments, assessment of question quality
+and scientific trade-offs, then selection of an assisted experiment. These are
+not supplied by unit tests. No new model, live campaign or execution is implied.
+
+## Research modes and operator handback
+
+Mission Control > Command > Research modes selects one campaign. Controls
+are append-only campaign events. A stale revision, wrong plan, changed attempt
+or closed campaign rejects a release. This is an extra dispatch condition for
+tasks carrying the campaign digest in their approval policy, not a global
+pause, a discovery switch, or authority to execute. Leases already issued,
+independent reviews outside that binding, reconciliation and expiry continue.
+
+| Mode | Dispatch |
+| --- | --- |
+| Autonomous (default) | Existing scheduler and approval gates |
+| Assisted | Same, plus founder intervention alerts |
+| Guided | Release each queued task plan; same-plan retries may proceed |
+| Direct | Release each queued attempt, including retries |
+
+Changing modes clears releases. Returning to Assisted or Autonomous removes
+the additional hold. On the next founder notification poll, supervised modes
+report needs-attention campaigns, blocked tasks, expired leases, stale
+execution heartbeats, operator checkpoints and observed 15-minute queue waits.
+A queue wait does not establish a worker failure. Delivery depends on the
+founder gateway polling and Telegram availability. Inspect current state
+before acting on an old message. Refresh the dialog for current dispatch state.
+
+1. Use the task UUID and frozen question to locate the failed stage. In
+   Assisted, let permitted recovery continue unless a hold is necessary.
+2. Reproduce the defect in isolation. In VS Code change the smallest responsible
+   component and retain the failing case as a regression test. Capture SHA-256
+   of the original and corrected artifacts and the saved test report, e.g.
+   `sha256sum original.yaml corrected.yaml test-report.xml`. Never upload secrets.
+3. Record a correction against the exact task and candidate. Select an optional
+   future discovery reminder. Matching task types surface prior reports; only a
+   fixed checklist key and report digest can reach new discovery contexts.
+   This is not fine-tuning, independent validation, or executable prompt text.
+4. Use ordinary change review and rollout for shared code, or a reviewed
+   successor for frozen artifacts. A report never requeues failed work or edits
+   a signed plan. Return eligible work to Assisted; verify an actual new lease,
+   independent review and eventually the governed receipt. Reconcile or seek
+   new authority for terminal work. Count this as an assisted run.
+
+### VS Code assisted handback
+
+Tell Codex: "Intervene on task <UUID> using AGENTS.md. Bind the correction
+before editing, run the regression and publish the intervention receipt."
+From a separate checkout such as Bulletproof, reference the absolute path to
+this repository's AGENTS.md and CLI. The CLI uses the authenticated Mission
+Control loopback service (on Linux via SSH alias mac2; directly on macOS).
+No browser, operator token in VS Code, or manual matching is required.
+
+The lookup is limited to tasks with a unique campaign and frozen question.
+Before/after digests hash sorted JSON maps of relative names to SHA-256 or
+null for missing files. The test receipt binds the original session, changed
+files, command, exit and log hash. Private manifests and test output remain
+under ~/.local/state/invariance/interventions/<UUID>/ on the initiating
+machine. The server receives hashes, test identifier and operator report,
+not the local files. Reported success is not independent verification.
+Do not use the command with sensitive logs or credentials. A changed plan
+or attempt blocks first publication. An identical replay after a lost
+acknowledgement returns the original receipt even if the task has moved on.
+
+### Offline review
+
+The question CLI also accepts an authorized cycle array on stdin using
+`--export /new/private/directory`. Only share masked.json with the reviewer.
+Open `mission-control/src/hermes_mission_control/static/blind-review.html`
+locally or use Command > Blind review. Select masked.json, complete all five
+ratings per distinct question, explain each judgment and download judgments.json.
+Use private.json with the --reveal command above only after scoring.
+The same page displays a successful --compare JSON report. A timed-out run
+is invalid; never compare partial rankings or silently omit slow queries.

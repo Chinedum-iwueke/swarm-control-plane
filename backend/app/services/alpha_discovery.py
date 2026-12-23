@@ -64,6 +64,8 @@ from app.services.alpha_campaign import (
 from app.services.alpha_data_admission import register_selected_panel_receipt
 from app.services.alpha_coverage_policy import discovery_panels, coverage_window
 from app.services.economic_discovery import economic_slate
+from app.services.research_learning import correction_reminders, recent_lessons, validate_recall
+from app.contracts import discovery_reasoning
 from app.services.authority import resolve_authority
 from app.services.discovery_portfolio import register_portfolio
 from app.services.evidence import ORCHESTRATOR_ACCESS
@@ -1075,6 +1077,8 @@ def _bounded_context(db: Session, mandate: AlphaResearchMandate) -> dict:
     latest_catalog = lake_inventory_summary(db) if catalog_binding else catalog
     data_availability = availability_snapshot(_dataset_inventory(mandate), latest_catalog, catalog)
     research_memory = _recent_research_memory(db)
+    research_memory["verified_publications"] = recent_lessons(db)
+    research_memory["operator_check_reminders"] = correction_reminders(db)
     research_memory["exploration_frontier"] = _exploration_frontier(
         catalog, research_memory, ordinal=getattr(mandate, "cycle_count", 0) + 1
     )
@@ -1119,6 +1123,9 @@ def _bounded_context(db: Session, mandate: AlphaResearchMandate) -> dict:
         "data_availability": data_availability,
         "method_design_policy": {
             "version": 1,
+            "discovery_reasoning_version": 1,
+            "discovery_programs": list(discovery_reasoning.PROGRAMS),
+            "discovery_choice_paths": list(discovery_reasoning.PATHS),
             "require_choice_classification": True,
             "scope": "new_candidates_only_not_historical_recovery",
             "model_choices_are_not_founder_requirements": True,
@@ -2217,6 +2224,9 @@ def _apply_representation_plans(
     audit = {}
     for key, candidate in candidates.items():
         plan = plans[key]
+        reasoning = discovery_reasoning.bind_reasoning(candidate, context)
+        if reasoning is not None:
+            candidate.pop("discovery_reasoning")
         membership_records = (
             (context or {}).get("lake_catalog", {}).get("membership_records", [])
         )
@@ -2282,6 +2292,7 @@ def _apply_representation_plans(
             retained = (recovery or {}).get("rejected_method_identity", (recovery or {}).get("method_identity"))
             candidate["scientific_design_evidence"] = {
                 "scope": "initial_candidate_proposal_not_current_method_after_correction",
+                **({"discovery_reasoning": reasoning} if reasoning else {}),
                 "scientific_approval": False,
                 "design_decision_record": bind_decisions(candidate, plan.design_decisions, allowed, retained),
                 "definition_artifact": definition_artifact({
@@ -3080,7 +3091,7 @@ def _reconcile_data_admissions(
         **cycle.metrics,
         "accepted": len(accepted),
         "awaiting_data_admission": 0,
-        "rejected": len(candidates) - len(accepted),
+        "rejected": len(candidates) - len(accepted) + cycle.metrics.get("reasoning_rejected", 0),
     }
     _portfolio_and_campaign(db, mandate, cycle, accepted, activate=activate_campaign_after_admission)
     return True
@@ -3513,6 +3524,12 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         cycle.next_action = "review_invalid_intelligence_output"
         return
     brief = {k: v for k, v in brief.items() if k != "method_evidence_handoff"}
+    try:
+        validate_recall(cycle.context, brief)
+    except ValueError:
+        cycle.status = "needs_attention"
+        cycle.next_action = "review_invalid_prior_result_assessment"
+        return
     saved = (getattr(cycle, "research_brief", None) or {}).get("method_evidence_handoff")
     if saved:
         brief = {**brief, "method_evidence_handoff": saved}
@@ -3574,6 +3591,26 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         cycle.status = "needs_attention"
         cycle.next_action = "review_invalid_hypothesis_output"
         return
+    proposal_context = method_evidence_context(cycle.context, brief)
+    reasoning_failures = []
+    if discovery_reasoning.required(proposal_context):
+        eligible = []
+        for candidate in raw:
+            try:
+                discovery_reasoning.bind_reasoning(candidate, proposal_context)
+            except (TypeError, ValueError) as exc:
+                finding = {
+                    "task_id": str(hypothesis.id),
+                    "candidate_key": candidate.get("candidate_key") if isinstance(candidate, dict) else None,
+                    "candidate_digest": digest_document(candidate), "detail": str(exc),
+                    "owner": "senior_researcher", "representation_skipped": True,
+                }
+                reasoning_failures.append(finding)
+                if cycle.representation_task_id is None:
+                    _event(db, mandate, "discovery_reasoning_rejected", finding, cycle)
+            else:
+                eligible.append(candidate)
+        raw = eligible
     availability_deferrals = []
     snapshot = cycle.context.get("data_availability")
     if snapshot:
@@ -3604,6 +3641,14 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
                 "owner": "data_admission",
                 "recovery_condition": "Reconsider against a new inventory snapshot with verified missing inputs.",
             }
+        if reasoning_failures:
+            abstention = {
+                "reason_code": "discovery_reasoning_incomplete",
+                "reason": "No candidate cleared both reasoning and inventory checks.",
+                "evidence": reasoning_failures + availability_deferrals,
+                "owner": "senior_researcher",
+                "recovery_condition": "Resolve recorded contrast or assumption findings before reconsideration.",
+            }
         if not isinstance(abstention, dict):
             abstention = {
                 "reason_code": "legacy_reason_not_recorded",
@@ -3612,10 +3657,10 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
                 "owner": "senior_researcher",
                 "recovery_condition": "Inspect retained inputs and output; do not infer a scientific reason or retry unchanged evidence.",
             }
-        cycle.metrics = {"generated": len(availability_deferrals), "accepted": 0, "awaiting_data_admission": len(availability_deferrals),
-                         "rejected": 0, "duplicated": 0}
+        cycle.metrics = {"generated": len(availability_deferrals) + len(reasoning_failures), "accepted": 0, "awaiting_data_admission": len(availability_deferrals),
+                         "rejected": len(reasoning_failures), "duplicated": 0}
         _event(db, mandate, "hypothesis_generation_abstained", {
-            "task_id": str(hypothesis.id), "candidate_count": len(availability_deferrals),
+            "task_id": str(hypothesis.id), "candidate_count": len(availability_deferrals) + len(reasoning_failures),
             "representation_skipped": True, "execution_authority": False,
             "abstention": abstention, "abstention_verified": False,
         }, cycle)
@@ -3628,7 +3673,7 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
             cycle,
             "representation",
             {
-                **method_evidence_context(cycle.context, brief),
+                **proposal_context,
                 "research_brief": brief,
                 "raw_candidates": raw,
                 "outcome_data_available": False,
@@ -3676,7 +3721,7 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         represented, representation_brief = _apply_representation_plans(
             raw,
             raw_plans if isinstance(raw_plans, list) else [],
-            cycle.context,
+            proposal_context,
         )
     except (ValidationError, ValueError) as exc:
         detail = str(exc)[:2000]
@@ -3705,10 +3750,11 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         item for item in records if item.disposition == "awaiting_data_admission"
     ]
     cycle.metrics = {
-        "generated": len(records),
+        "generated": len(records) + len(reasoning_failures),
+        **({"reasoning_rejected": len(reasoning_failures)} if reasoning_failures else {}),
         "accepted": len(accepted),
         "awaiting_data_admission": len(awaiting_data),
-        "rejected": len(records) - len(accepted) - len(awaiting_data),
+        "rejected": len(records) - len(accepted) - len(awaiting_data) + len(reasoning_failures),
         "duplicated": sum(
             bool(
                 {"duplicate_prior_question", "semantic_duplicate_prior_question"}

@@ -359,10 +359,13 @@ def lease_next_task(
         ),
     )
 
+    from app.services.research_operations import dispatch_allowed, holds
+    supervised = holds(db)
     candidates = db.scalars(
         select(Task)
         .where(
             Task.status == "queued",
+            Task.id.not_in(supervised) if supervised else True,
             Task.attempt_count < Task.max_attempts,
             Task.risk_level <= agent.risk_ceiling,
             Task.required_capabilities.contained_by(agent.capabilities),
@@ -418,6 +421,8 @@ def lease_next_task(
             None,
         )
         if blocking_workflow is not None:
+            continue
+        if not dispatch_allowed(db, candidate):
             continue
         authority_snapshots = resolve_task_authority(db, candidate, agent, now)
         if authority_snapshots and all(item["allowed"] for item in authority_snapshots):

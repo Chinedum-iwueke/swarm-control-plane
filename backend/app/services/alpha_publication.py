@@ -542,14 +542,18 @@ def publish_execution(db: Session, envelope: dict[str, Any]) -> dict[str, Any]:
     trial = _existing(
         db, ResearchTrial, run_id=f"ALPHA002-{trial_data['trial_id'][:32]}"
     )
+    plan = TrialPlan(
+        run_id=f"ALPHA002-{trial_data['trial_id'][:32]}",
+        task_id=uuid.UUID(envelope["task_id"]),
+        code_commit=envelope["source_commit"],
+        dataset_digest=proposal.dataset["dataset_digest"],
+        engine_digest=trial_data["code_digest"],
+    )
+    if trial is not None and (
+        trial.experiment_id != experiment.id or trial.plan != plan.model_dump(mode="json")
+    ):
+        raise HTTPException(409, "Trial identity already binds another execution plan.")
     if trial is None:
-        plan = TrialPlan(
-            run_id=f"ALPHA002-{trial_data['trial_id'][:32]}",
-            task_id=uuid.UUID(envelope["task_id"]),
-            code_commit=envelope["source_commit"],
-            dataset_digest=proposal.dataset["dataset_digest"],
-            engine_digest=trial_data["code_digest"],
-        )
         document = {
             "experiment_digest": experiment.manifest_digest,
             "trial_number": next_trial_number(db, experiment.id),
@@ -617,6 +621,14 @@ def publish_execution(db: Session, envelope: dict[str, Any]) -> dict[str, Any]:
             ),
         )
     result = _existing(db, ResearchResult, trial_id=trial.id)
+    if result is not None and (
+        result.result.get("output_artifact_digest") != trial_data["bundle_digest"]
+        or result.result.get("evidence_artifacts") != [
+            trial_data["bundle_digest"], trial_data["bundle_manifest_digest"]
+        ]
+        or result.outcome != ("rejected" if envelope["producer_gate_report"]["failed_gates"] else "accepted")
+    ):
+        raise HTTPException(409, "Trial result differs from the retained execution evidence.")
     if result is None:
         producer_gates = envelope["producer_gate_report"]
         passed = not producer_gates["failed_gates"]
@@ -764,10 +776,47 @@ def publish_execution(db: Session, envelope: dict[str, Any]) -> dict[str, Any]:
                 receipt={"publication_id": str(publication.id)},
             ),
         )
-    graph = db.get(EvidenceGraphProjectionState, "canonical-knowledge-graph")
-    retrieval = db.get(EvidenceRetrievalState, "canonical-scientific")
-    corpus = db.get(EvidenceCorpusFreshness, "canonical-scientific")
-    _require_current_projections(graph, retrieval, corpus)
+    publication, bridge = _finish_publication(db, publication, bridge, envelope)
+    final_gate_report = {
+        **envelope["producer_gate_report"],
+        "independent_review_complete": True,
+        "shadow_eligible": shadow_eligible,
+    }
+    return {
+        "bridge_id": str(bridge.id),
+        "bridge_state": bridge.state,
+        "publication_id": str(publication.id),
+        "publication_state": publication.state,
+        "result_id": str(result.id),
+        "execution_approval_id": str(execution_approval.id) if execution_approval else None,
+        "trial_id": str(trial.id),
+        "run_object_id": str(run.id),
+        "decision_id": str(decision.id),
+        "dataset_digest": publication_payload.dataset_digest,
+        "memory_receipt_digest": digest_document(publication.memory_receipt),
+        "outcome": publication_outcome,
+        "gate_report": final_gate_report,
+        "evidence_digests": [
+            trial_data["bundle_digest"],
+            trial_data["bundle_manifest_digest"],
+            result.record_digest,
+        ],
+    }
+
+
+def _finish_publication(db, publication, bridge, envelope):
+    """Resume only uncommitted transitions; verify persisted evidence on every replay."""
+    memory = MemoryReceiptCreate.model_validate(envelope["memory_receipt"])
+    expected = memory.model_dump(mode="json")
+    if memory.bundle_digest != publication.bundle_digest:
+        raise HTTPException(409, "Memory evidence belongs to another bundle.")
+    if bridge.receipts.get("published", {}).get("publication_id") != str(publication.id):
+        raise HTTPException(409, "Bridge is bound to another publication.")
+    if publication.state != "complete" or bridge.state != "complete":
+        graph = db.get(EvidenceGraphProjectionState, "canonical-knowledge-graph")
+        retrieval = db.get(EvidenceRetrievalState, "canonical-scientific")
+        corpus = db.get(EvidenceCorpusFreshness, "canonical-scientific")
+        _require_current_projections(graph, retrieval, corpus)
     if publication.state == "awaiting_projections":
         publication = record_projection_receipt(
             db,
@@ -781,11 +830,10 @@ def publish_execution(db: Session, envelope: dict[str, Any]) -> dict[str, Any]:
             ),
         )
     if publication.state == "awaiting_memory":
-        publication = record_memory_receipt(
-            db,
-            publication.id,
-            MemoryReceiptCreate.model_validate(envelope["memory_receipt"]),
-        )
+        publication = record_memory_receipt(db, publication.id, memory)
+    if (publication.state != "complete" or not publication.projection_receipt
+            or publication.memory_receipt != expected):
+        raise HTTPException(409, "Publication lacks matching projection and memory evidence.")
     if bridge.state == "published":
         bridge = advance_bridge(
             db,
@@ -796,6 +844,8 @@ def publish_execution(db: Session, envelope: dict[str, Any]) -> dict[str, Any]:
                 receipt=envelope["memory_receipt"],
             ),
         )
+    if bridge.receipts.get("memory_confirmed") != envelope["memory_receipt"]:
+        raise HTTPException(409, "Bridge memory receipt differs from the retained envelope.")
     if bridge.state == "memory_confirmed":
         bridge = advance_bridge(
             db,
@@ -809,22 +859,8 @@ def publish_execution(db: Session, envelope: dict[str, Any]) -> dict[str, Any]:
                 },
             ),
         )
-    final_gate_report = {
-        **envelope["producer_gate_report"],
-        "independent_review_complete": True,
-        "shadow_eligible": shadow_eligible,
-    }
-    return {
-        "bridge_id": str(bridge.id),
-        "bridge_state": bridge.state,
-        "publication_id": str(publication.id),
-        "publication_state": publication.state,
-        "result_id": str(result.id),
-        "outcome": publication_outcome,
-        "gate_report": final_gate_report,
-        "evidence_digests": [
-            trial_data["bundle_digest"],
-            trial_data["bundle_manifest_digest"],
-            result.record_digest,
-        ],
-    }
+    if bridge.state != "complete" or bridge.receipts.get("complete") != {
+        "publication_id": str(publication.id), "publication_state": "complete"
+    }:
+        raise HTTPException(409, "Bridge has not confirmed the completed publication.")
+    return publication, bridge

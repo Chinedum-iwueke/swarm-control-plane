@@ -19,6 +19,10 @@ class Rows:
 
 
 class DB:
+    def execute(self, statement):
+        # No campaign supervision events or pending checkpoint notices.
+        return []
+
     def __init__(self, scalar_groups, event, task=None):
         self.scalar_groups = iter(scalar_groups)
         self.event = event

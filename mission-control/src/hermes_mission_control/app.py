@@ -496,6 +496,22 @@ def create_app(
     async def replay_surveillance_candidate(publication_id: str) -> dict:
         return await client.replay_surveillance_candidate(publication_id)
 
+    @app.get("/api/research/intervention-targets/{task_id}")
+    async def intervention_target(task_id: UUID) -> dict:
+        return await client.intervention_target(str(task_id))
+
+    @app.get("/api/research/campaigns/{campaign_id}/operation")
+    async def research_operation(campaign_id: UUID) -> dict:
+        return await client.campaign_operation(str(campaign_id))
+
+    @app.post("/api/research/campaigns/{campaign_id}/operation", dependencies=[Depends(_mutation_intent)])
+    async def change_operation(campaign_id: UUID, payload: dict) -> dict:
+        return await client.campaign_operation(str(campaign_id), payload)
+
+    @app.post("/api/research/campaigns/{campaign_id}/interventions", dependencies=[Depends(_mutation_intent)])
+    async def report_intervention(campaign_id: UUID, payload: dict) -> dict:
+        return await client.campaign_operation(str(campaign_id), payload, intervention=True)
+
     @app.get("/api/conversations")
     async def conversations() -> list[dict]:
         return await client.conversations()

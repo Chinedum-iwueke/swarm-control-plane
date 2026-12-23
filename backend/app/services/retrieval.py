@@ -532,6 +532,9 @@ def _hybrid_search(
     db: Session,
     request: HybridRetrievalRequest,
     access: EvidenceAccessContext,
+    *,
+    anchor_trace: dict[UUID, str] | None = None,
+    ranked_pool: bool = False,
 ) -> dict:
     started = time.perf_counter()
     state, current_digest, stale = projection_status(db)
@@ -545,7 +548,10 @@ def _hybrid_search(
         raise HTTPException(
             status_code=409, detail="Projection version is incompatible."
         )
-    projections = _authorized_projections(db, request, access)
+    projections = (
+        _authorized_projections(db, request, access, ranked_pool=True)
+        if ranked_pool else _authorized_projections(db, request, access)
+    )
     candidates_finished = time.perf_counter()
     channel_scores = score_channels(projections, request.query)
     selected = calibrated_rankings(
@@ -554,6 +560,7 @@ def _hybrid_search(
         request.channels,
         request.query,
         request.limit,
+        anchor_trace=anchor_trace,
     )
     ranking_finished = time.perf_counter()
     by_id = {item.object_id: item for item in projections}
@@ -691,6 +698,8 @@ def calibrated_rankings(
     channels: list[str],
     query: str,
     limit: int,
+    *,
+    anchor_trace: dict[UUID, str] | None = None,
 ) -> list[tuple[UUID, float, float, dict[str, int]]]:
     items = list(projections)
     by_id = {item.object_id: item for item in items}
@@ -715,7 +724,18 @@ def calibrated_rankings(
     anchors = explicit_anchor_terms(query)
     requested_concepts = query_concepts(query_terms)
     calibrated = []
+    # Offline benchmarks supply authorized anchor IDs only. Never include this
+    # diagnostic in API responses or use judgments to seed or modify rankings.
+    if anchor_trace is not None:
+        for key in anchor_trace:
+            if key not in by_id:
+                anchor_trace[key] = "outside_candidate_pool"
+            elif not any(key in scores[channel] for channel in channels):
+                anchor_trace[key] = "no_channel_score"
+            else:
+                anchor_trace[key] = "outside_channel_cutoff"
     for object_id, fused_score, ranks in fused:
+        tracked = anchor_trace is not None and object_id in anchor_trace
         item = by_id[object_id]
         item_terms = set(item.lexical_terms)
         identifiers = " ".join(
@@ -723,12 +743,16 @@ def calibrated_rankings(
         ).lower()
         searchable = f"{item.content_text.lower()} {identifiers}"
         if anchors and not anchors.issubset(set(_TERMS.findall(searchable))):
+            if tracked:
+                anchor_trace[object_id] = "explicit_term_filter"
             continue
         overlap = query_terms & item_terms
         concept_overlap = requested_concepts & query_concepts(item_terms)
         exact = scores["exact"].get(object_id, 0.0)
         lexical = scores["lexical"].get(object_id, 0.0)
         if exact == 0 and len(overlap) < 2 and not concept_overlap:
+            if tracked:
+                anchor_trace[object_id] = "insufficient_overlap"
             continue
         coverage = len(overlap) / len(query_terms) if query_terms else 0.0
         concept_coverage = (
@@ -747,10 +771,19 @@ def calibrated_rankings(
             confidence = max(confidence, 0.95)
         if confidence >= MINIMUM_EVIDENCE_CONFIDENCE:
             calibrated.append((object_id, fused_score, confidence, ranks))
-    return sorted(
+            if tracked:
+                anchor_trace[object_id] = "outside_result_limit"
+        elif tracked:
+            anchor_trace[object_id] = "below_confidence"
+    selected = sorted(
         calibrated,
         key=lambda item: (-item[2], -item[1], str(item[0])),
     )[:limit]
+    if anchor_trace is not None:
+        for key, *_ in selected:
+            if key in anchor_trace:
+                anchor_trace[key] = "returned"
+    return selected
 
 
 def informative_terms(text: str) -> set[str]:
@@ -811,6 +844,8 @@ def _authorized_projections(
     db: Session,
     request: HybridRetrievalRequest,
     access: EvidenceAccessContext,
+    *,
+    ranked_pool: bool = False,
 ) -> list[EvidenceRetrievalProjection]:
     statement = _authorized_statement(request, access)
     normalized = request.query.strip().lower()
@@ -852,13 +887,14 @@ def _authorized_projections(
                 ).all()
             )
         candidate_query = func.to_tsquery("simple", " | ".join(terms))
-        lexical.extend(
-            db.scalars(
-                statement.where(document.op("@@")(candidate_query)).limit(
-                    _DATABASE_CANDIDATE_LIMIT
-                )
-            ).all()
-        )
+        broad = statement.where(document.op("@@")(candidate_query))
+        # Offline comparison only. Apply the same authorization and candidate budget.
+        if ranked_pool:
+            broad = broad.order_by(
+                func.ts_rank_cd(document, candidate_query).desc(),
+                EvidenceRetrievalProjection.object_id,
+            )
+        lexical.extend(db.scalars(broad.limit(_DATABASE_CANDIDATE_LIMIT)).all())
 
     candidates = {item.object_id: item for item in (*exact, *lexical)}
     if candidates and "graph" in request.channels:

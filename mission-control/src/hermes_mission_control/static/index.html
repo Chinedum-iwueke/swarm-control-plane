@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/institution.css">
   <link rel="stylesheet" href="/static/cognition.css">
+  <link rel="stylesheet" href="/static/research-desk.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -98,7 +99,11 @@
             </span>
             <span class="autonomy-hero-open">Open live workflow <span aria-hidden="true">→</span></span>
           </button>
-          <div class="autonomy-hero-control" id="autonomy-hero-control"></div>
+          <div class="research-actions">
+            <button class="secondary" id="research-modes">Research modes</button>
+            <button class="text-button" id="research-assessment">Blind review</button>
+            <div class="autonomy-hero-control" id="autonomy-hero-control"></div>
+          </div>
         </section>
 
         <section class="operational-band institution-home" aria-label="Institutional activity">
@@ -774,5 +779,7 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="/static/vendor/knowledge-layout.js" defer></script><script src="/static/vendor/motion-icons.js" defer></script><script src="/static/institution-state.js" defer></script><script src="/static/app.js" defer></script><script src="/static/institution.js" defer></script><script src="/static/telemetry.js" defer></script><script src="/static/cognition.js" defer></script><script src="/static/candidate-blockers.js" defer></script>
+  <dialog class="modal" id="research-desk" aria-labelledby="desk-title"></dialog>
+  <script src="/static/research-desk.js" defer></script>
 </body>
 </html>

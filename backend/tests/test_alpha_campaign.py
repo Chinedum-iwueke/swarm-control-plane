@@ -3479,6 +3479,53 @@ def test_registration_rejects_nonadmitted_bulletproof_receipt():
         service.register_campaign(db, payload)
 
 
+def test_verified_negative_reaches_recall_once_and_invalid_run_does_not(monkeypatch):
+    from app.services import alpha_publication, research_learning
+
+    record = campaign()
+    raw = attempt(record).model_dump(mode="json")
+    gates = raw["gate_report"] | {
+        "execution_class":"qualification", "qualification_authority":True,
+        "required_trade_logging_complete":True,
+    }
+    envelope = {"schema_version":"alpha003-publication-envelope-v1.0.0",
+                "task_id":str(uuid4()), "source_commit":COMMIT, "campaign_digest":DIGEST,
+                "trial":{"hypothesis_evaluation":{"outcome":"negative"}}}
+    task = SimpleNamespace(id=envelope["task_id"], status="succeeded", plan_digest=DIGEST,
+        result={"summary":{"alpha_campaign_attempt":raw, "publication_envelope":envelope}})
+    publication = {key:str(uuid4()) for key in (
+        "publication_id", "bridge_id", "trial_id", "execution_approval_id",
+        "result_id", "decision_id", "run_object_id",
+    )}
+    publication.update(bridge_state="complete", publication_state="complete", outcome="negative",
+        evidence_digests=["a"*64, "b"*64, "c"*64], memory_receipt_digest="d"*64,
+        dataset_digest=DIGEST, gate_report=gates)
+    monkeypatch.setattr(alpha_publication, "publish_execution", lambda *_: publication)
+    monkeypatch.setattr(service, "reconcile_campaign", MagicMock())
+    emit = MagicMock()
+    monkeypatch.setattr(service, "_append_event", emit)
+    db = MagicMock()
+    db.scalar.return_value = None
+    assert service._consume_completed_execution_task(db, record, task)
+    retained = db.add.call_args_list[0].args[0]
+    receipt = emit.call_args.args[-1]
+    assert receipt["learning"]["conclusion"] == "negative"
+    db.scalar.side_effect = [retained, retained, SimpleNamespace(payload=receipt)]
+    assert service._consume_completed_execution_task(db, record, task)
+    assert record.trial_count == 4 and record.hypothesis_count == 1
+    assert emit.call_count == 2
+    db.execute.side_effect = [[(receipt, retained)], []]
+    lessons = research_learning.recent_lessons(db)
+    assert len(lessons) == 1
+    assert lessons[0]["publication_id"] == publication["publication_id"]
+    receipt["learning"]["memory_receipt_digest"] = "e"*64
+    db.execute.side_effect = [[(receipt, retained)], []]
+    assert research_learning.recent_lessons(db) == []
+    payload = attempt(record, governed_bridge_id=publication["bridge_id"],
+                      gate_report={**gates, "truth_certified": False})
+    assert research_learning.publication_link(record, task, envelope, publication, payload)["conclusion"] == "unresolved"
+
+
 def test_negative_attempt_is_retained_and_loop_continues(monkeypatch):
     record = campaign()
     record.terminal_reason = {"category": "prior_stage_pending"}

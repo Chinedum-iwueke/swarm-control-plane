@@ -22,6 +22,8 @@ from app.services.alpha_data_prerequisites import (
     assess_data_prerequisite_checkpoints,
 )
 from app.services.graph import digest_document
+from app.services.research_learning import Intervention, campaign_ledger, record_intervention, task_binding
+from app.services import research_operations as operations
 from app.services.alpha_campaign import (
     activate_campaign,
     cancel_campaign,
@@ -73,6 +75,45 @@ def _locked(db: Session, campaign_id: UUID) -> AlphaCampaign:
     if campaign is None:
         raise HTTPException(404, "Alpha campaign not found.")
     return campaign
+
+
+@router.get("/intervention-targets/{task_id}")
+def intervention_target(task_id: UUID, db: Annotated[Session, Depends(get_db)]):
+    return task_binding(db, task_id)
+
+
+@router.get("/{campaign_id}/operation")
+def operation(campaign_id: UUID, db: Annotated[Session, Depends(get_db)]):
+    campaign = db.get(AlphaCampaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Alpha campaign not found.")
+    return operations.snapshot(db, campaign)
+
+
+@router.post("/{campaign_id}/operation")
+def operate(campaign_id: UUID, payload: operations.Command, db: Annotated[Session, Depends(get_db)]):
+    event = operations.apply(db, _locked(db, campaign_id), payload)
+    revision = event.event_digest
+    db.commit()
+    return {"revision": revision, "execution_authority": False}
+
+
+@router.post("/{campaign_id}/interventions")
+def report_intervention(
+    campaign_id: UUID, payload: Intervention, db: Annotated[Session, Depends(get_db)]
+):
+    event = record_intervention(db, _locked(db, campaign_id), payload)
+    db.commit()
+    return {"event_digest": event.event_digest, "sequence": event.sequence,
+            "execution_authority": False}
+
+
+@router.get("/{campaign_id}/learning")
+def learning(campaign_id: UUID, db: Annotated[Session, Depends(get_db)]):
+    campaign = db.get(AlphaCampaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Alpha campaign not found.")
+    return campaign_ledger(db, campaign)
 
 
 @router.post(

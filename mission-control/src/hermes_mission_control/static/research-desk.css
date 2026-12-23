@@ -1,0 +1,17 @@
+.research-actions, .desk-line { display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:space-between }
+.research-actions { padding:10px 16px }
+#research-desk { padding:22px; font-size:13px; color:var(--ink); overflow-wrap:anywhere }
+#research-desk form { padding:0 }
+#research-desk :is(input,select,textarea) { width:100%; min-width:0; padding:8px; border:1px solid var(--line); background:var(--surface) }
+#research-desk :is(small,p) { color:var(--muted); line-height:1.5; margin:6px 0 }
+#research-desk h3 { margin:22px 0 8px; font-size:14px }
+#research-desk :is(details,.desk-line,fieldset) { border:0; border-top:1px solid var(--line); padding:12px 0; min-width:0 }
+#research-desk summary { cursor:pointer; font-weight:600 }
+#research-desk legend { padding-top:18px; font-weight:600 }
+.desk-line > div { flex:1 1 250px; min-width:0 }
+.desk-modes { display:grid; grid-template-columns:repeat(4,1fr); border:1px solid var(--line); border-radius:6px; overflow:hidden }
+.desk-modes button { padding:10px 3px; font-size:12px; background:transparent; color:var(--ink); border:0 }
+.desk-modes button:hover { background:#eef3f1 }
+.desk-modes [aria-pressed=true] { background:var(--green); color:white }
+#desk-status { position:sticky; bottom:0; background:var(--surface) }
+@media(max-width:680px) { .desk-modes { grid-template-columns:1fr 1fr } .research-actions { gap:5px } }

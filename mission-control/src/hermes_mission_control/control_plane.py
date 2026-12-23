@@ -978,6 +978,15 @@ class ControlPlaneClient:
             json=payload,
         )
 
+    async def intervention_target(self, task_id: str):
+        return await self._request("GET", f"/v1/research/alpha-campaigns/intervention-targets/{task_id}")
+
+    async def campaign_operation(self, campaign_id: str, payload=None, *, intervention=False):
+        path = f"/v1/research/alpha-campaigns/{campaign_id}/"
+        if payload is None:
+            return await self._request("GET", path + "operation")
+        return await self._request("POST", path + ("interventions" if intervention else "operation"), json=payload)
+
     async def _request(
         self,
         method: str,

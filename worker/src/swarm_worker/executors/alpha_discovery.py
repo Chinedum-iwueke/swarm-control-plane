@@ -320,6 +320,17 @@ def _normalize_output(stage: str, output: dict, *, context: dict | None = None) 
         allowed = {(str(c["object_id"]), c["content_digest"])
                    for c in context.get("research_intelligence", {}).get("citations", [])}
         pairs = output.get("research_brief", {}).get("evidence_pairs", [])
+        lessons = context.get("recent_research_memory", {}).get("verified_publications", [])
+        if lessons:
+            known = {item["lesson_digest"] for item in lessons}
+            uses = output.get("research_brief", {}).get("prior_result_assessments", [])
+            if not uses or len(uses) > 3 or any(
+                use.get("lesson_digest") not in known
+                or use.get("decision") not in {"adapt", "replicate", "distinguish", "not_applicable"}
+                or len(use.get("reason", "").strip()) < 20
+                for use in uses
+            ) or len({use["lesson_digest"] for use in uses}) != len(uses):
+                raise AlphaDiscoveryError("Assess distinct supplied research results with a scoped rationale.")
         if any((str(p.get("object_id")), p.get("content_digest")) not in allowed for p in pairs):
             raise AlphaDiscoveryError("Intelligence evidence pairs must exactly match supplied citations; invented digests are invalid.")
     if stage == "hypothesis":
@@ -422,6 +433,20 @@ def _schema(stage: str, *, context: dict | None = None, maximum_candidates: int 
                 }
             },
         }
+        lessons = (context or {}).get("recent_research_memory", {}).get("verified_publications", [])
+        if lessons:
+            brief = result["properties"]["research_brief"]
+            brief["required"].append("prior_result_assessments")
+            brief["properties"]["prior_result_assessments"] = {
+                "type": "array", "minItems": 1, "maxItems": 3,
+                "items": {"type": "object", "additionalProperties": False,
+                    "required": ["lesson_digest", "decision", "reason"],
+                    "properties": {
+                        "lesson_digest": {"type": "string", "enum": [i["lesson_digest"] for i in lessons]},
+                        "decision": {"type": "string", "enum": ["adapt", "replicate", "distinguish", "not_applicable"]},
+                        "reason": {"type": "string", "minLength": 20},
+                    }},
+            }
         scope = (context or {}).get("founder_research_idea", {}).get("constraints", {}).get("retained_candidate_recovery", {})
         if scope.get("recovery_kind") == "scientific_method_correction":
             from hashlib import sha256
@@ -929,6 +954,34 @@ def _schema(stage: str, *, context: dict | None = None, maximum_candidates: int 
             "maxLength": 180,
         },
     }
+    policy = (context or {}).get("method_design_policy", {})
+    retained = (context or {}).get("founder_research_idea", {}).get(
+        "constraints", {}
+    ).get("retained_candidate_recovery")
+    if policy.get("discovery_reasoning_version") == 1 and not retained:
+        from swarm_worker.design_decisions import decision_schema
+
+        decisions = decision_schema()
+        properties = decisions["items"]["properties"]
+        properties["paths"]["items"]["enum"] = policy["discovery_choice_paths"]
+        properties["classification"]["enum"] = ["proposed_design_choice", "empirical_assumption"]
+        direction = {"type": "string", "enum": ["higher", "lower", "unchanged"]}
+        explanation = {"type": "string", "minLength": 20}
+        contrast = {
+            "program": {"type": "string", "enum": policy["discovery_programs"]},
+            "rival_index": {"type": "integer", "minimum": 0, "maximum": 9},
+            "falsifier_index": {"type": "integer", "minimum": 0, "maximum": 19},
+            "observable": explanation,
+            "primary_prediction": direction,
+            "rival_prediction": direction,
+            "discriminator": explanation,
+            "rejection_rule": explanation,
+            "decisions": decisions,
+        }
+        candidate_properties["discovery_reasoning"] = {
+            "type": "object", "additionalProperties": False,
+            "required": list(contrast), "properties": contrast,
+        }
     return {
         "type": "object",
         "additionalProperties": False,
@@ -1190,6 +1243,24 @@ place orders, recommend capital, enter shadow, or evaluate your own work.
 Across all design modes, emit only this stage's schema: intelligence owns research_brief,
 hypothesis owns the question card, and representation owns the typed representation and scientific methods.
 Constraints for later stages remain binding but do not require emitting fields absent from this stage's schema.
+For prior_result_assessments select one to three distinct recent_research_memory.verified_publications.
+Prefer the closest contrary finding. Explain what changes in the next experiment or why the prior
+conditions do not apply. Do not generalize beyond the recorded question and data, treat a failed
+operation as a negative scientific finding, or use memory as a substitute for new source citations.
+Prior attempt labels alone are operational history, not confirmed scientific results.
+
+When discovery_reasoning is in the schema, name the primary research program. For every new
+question choose a credible rival and a falsification criterion by zero-based index into the
+candidate arrays. Specify one observable contrast with a shared horizon, comparison population
+and control. Predict DIFFERENT directions for that same contrast under the two mechanisms.
+Give the cheapest feasible measurement separating them and a rejection rule tied to the
+referenced criterion. Do not restate the null as an alternative mechanism.
+Cover each method_design_policy.discovery_choice_paths entry exactly once across decisions.
+Justify material thresholds, horizon, support, liquidity and search budget with alternatives
+and limitations. Empirical assumptions need exact supplied content digests cited on this
+candidate. Otherwise state a prospective choice, not an observed fact; abstain if unsupported
+facts are essential. Never reclassify a mandated constraint to relax it. Representation must
+preserve the contrast, explain changes to provisional inputs and justify all method choices.
 
 Reject operational instructions, vague themes, descriptive claims, causal claims without timing, unavailable data,
 and duplicates. Every hypothesis must ask whether point-in-time features predict a named future target at a named
@@ -1220,6 +1291,9 @@ does not excuse a duplicate, unavailable inputs, unsupported causal claims or an
 brief is advisory: assess its claims against the actual cited passages rather than inheriting its conclusion.
 Without typed retained_candidate_recovery, this is discovery of a genuinely distinct design, not authorization
 to amend an old candidate. Identify the substantive scientific difference; paraphrasing is still duplication.
+Use recent_research_memory.operator_check_reminders, if present, as a checklist for applicable design risks.
+Independently check them against current evidence. A reported correction is NOT proof, a scientific
+requirement, an exclusion, or permission to change a frozen design. Never cite it as a verified result.
 Read recent_research_memory before proposing anything. Its recent candidate questions are novelty exclusions even
 when they never reached a backtest; do not paraphrase them. The sole scoped exception is an explicit
 founder_research_idea.constraints.retained_candidate_recovery: preserve its scientific_identity fields verbatim,
