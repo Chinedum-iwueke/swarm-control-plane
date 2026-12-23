@@ -363,6 +363,44 @@ async def test_task_detail_is_loaded_separately(settings) -> None:
 
 
 @pytest.mark.asyncio
+async def test_refresh_bounds_fanout_and_drains_after_failure(settings):
+    active = peak = 0
+    full = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(request):
+        nonlocal active, peak
+        active += 1
+        peak = max(active, peak)
+        if active == 3:
+            full.set()
+        try:
+            if request.url.path == "/health":
+                await release.wait()
+                return httpx.Response(503)
+            await asyncio.Event().wait()
+        finally:
+            active -= 1
+
+    client = ControlPlaneClient(settings, transport=httpx.MockTransport(handler))
+    try:
+        first = asyncio.create_task(client.dashboard(refresh=True))
+        second = asyncio.create_task(client.dashboard(refresh=True))
+        await asyncio.wait_for(full.wait(), 2)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert active == peak == 3
+        release.set()
+        with pytest.raises(ControlPlaneError):
+            await asyncio.wait_for(second, 2)
+        assert active == 0
+        assert client._dashboard_cache is None
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_dashboard_returns_cached_snapshot_while_refreshing(settings) -> None:
     client = ControlPlaneClient(settings, transport=httpx.MockTransport(lambda _: None))
     refresh_started = asyncio.Event()

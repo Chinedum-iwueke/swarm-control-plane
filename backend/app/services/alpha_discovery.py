@@ -9,8 +9,8 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session, defer
 
 from app.models.agent import Agent
 from app.models.alpha_campaign import AlphaCampaign, AlphaCampaignAttempt
@@ -3877,9 +3877,10 @@ def reconcile_all(db: Session) -> list[AlphaResearchMandate]:
     return mandates
 
 
-def serialize_mandate(mandate: AlphaResearchMandate) -> dict:
+def serialize_mandate(mandate: AlphaResearchMandate, *, specification=None) -> dict:
     return {
-        key: getattr(mandate, key)
+        key: specification if key == "specification" and specification is not None
+        else getattr(mandate, key)
         for key in (
             "id",
             "mandate_key",
@@ -3903,14 +3904,29 @@ def serialize_mandate(mandate: AlphaResearchMandate) -> dict:
     }
 
 
-def overview(db: Session) -> dict:
-    mandates = db.scalars(
+def overview(db: Session, *, compact: bool = False) -> dict:
+    mandate_page = (
         select(AlphaResearchMandate)
         .order_by(AlphaResearchMandate.created_at.desc())
         .limit(30)
-    ).all()
+    )
+    if compact:
+        model = AlphaResearchMandate
+        # Never shorten a mandate awaiting founder review.
+        rows = db.execute(mandate_page.options(defer(model.specification)).add_columns(
+            case((model.status == "awaiting_approval", model.specification),
+                 else_=func.jsonb_build_object(
+                     "mandate_kind", model.specification["mandate_kind"], "summary_only", True
+                 ))
+        )).all()
+        mandates = [item for item, _ in rows]
+        summaries = [serialize_mandate(item, specification=spec) for item, spec in rows]
+    else:
+        mandates = db.scalars(mandate_page).all()
+        summaries = [serialize_mandate(item) for item in mandates]
     cycles = db.scalars(
         select(AlphaDiscoveryCycle)
+        .options(defer(AlphaDiscoveryCycle.context), defer(AlphaDiscoveryCycle.research_brief))
         .order_by(AlphaDiscoveryCycle.created_at.desc())
         .limit(100)
     ).all()
@@ -3977,7 +3993,7 @@ def overview(db: Session) -> dict:
     ]
     return {
         "generated_at": now(),
-        "mandates": [serialize_mandate(item) for item in mandates],
+        "mandates": summaries,
         "cycles": [
             {
                 "id": str(item.id),
@@ -4019,7 +4035,11 @@ def overview(db: Session) -> dict:
                 "cycle_id": str(item.cycle_id) if item.cycle_id else None,
                 "idea": item.idea,
                 "idea_digest": item.idea_digest,
-                "constraints": item.constraints,
+                "constraints": {
+                    key: item.constraints[key]
+                    for key in ("minimum_history_days", "maximum_variants", "universe_slices")
+                    if key in item.constraints
+                } if compact else item.constraints,
                 "status": item.status,
                 "created_at": item.created_at,
             }

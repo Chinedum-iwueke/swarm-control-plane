@@ -2085,9 +2085,24 @@ function renderApprovals() {
   ` : empty("No active authority policy. Consequential decisions fail closed.");
 }
 
-function openDecision(id, action) {
-  const item = (state.dashboard.approval_center?.items || []).find((entry) => String(entry.approval.id) === id);
+let reviewRequest = 0;
+async function openDecision(id, action) {
+  const sequence = ++reviewRequest;
+  let item = (state.dashboard.approval_center?.items || []).find((entry) => String(entry.approval.id) === id);
   if (!item) return;
+  if (!state.demo && item.task?.summary_only) {
+    try {
+      const detail = await request(`/api/approvals/${encodeURIComponent(id)}`);
+      if (sequence !== reviewRequest || state.demo) return;
+      if (detail.approval?.id !== id || detail.review_digest !== item.review_digest ||
+          !detail.task?.input_contract || detail.task.summary_only) {
+        return toast("Approval changed or incomplete. Refresh before reviewing.");
+      }
+      item = detail;
+    } catch (error) {
+      return toast(error.message || "Full approval record unavailable.");
+    }
+  }
   const approval = item.approval;
   const task = item.task || {};
   const form = document.getElementById("decision-form");

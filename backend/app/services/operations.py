@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.db.session import SessionLocal
 from app.models.operation import Operation, OperationEvent
@@ -188,7 +188,14 @@ def reconcile_task_operations(
     db: Session, *, now: datetime | None = None, stall_after_seconds: int = 180
 ) -> int:
     observed_at = now or datetime.now(UTC)
-    tasks = list(db.scalars(select(Task).order_by(Task.created_at)).all())
+    # Historical inputs and scientific results do not participate in lifecycle reconciliation.
+    tasks = db.scalars(select(Task).options(load_only(
+        Task.id, Task.task_number, Task.task_type, Task.title, Task.project,
+        Task.allowed_machines, Task.required_capabilities, Task.mission_id,
+        Task.attempt_count, Task.max_attempts, Task.plan_digest, Task.failure,
+        Task.status, Task.lease_expires_at, Task.last_execution_heartbeat_at,
+        raiseload=True,
+    )).order_by(Task.created_at)).all()
     operations = {
         operation.operation_key: operation
         for operation in db.scalars(

@@ -23,6 +23,7 @@ from app.schemas import (
 from app.services.governance import rearm_task_approval
 from app.services.missions import refresh_mission
 from app.services.tasks import (
+    compact_task_rows,
     append_task_event,
     build_task,
     persist_new_task,
@@ -134,14 +135,11 @@ def list_tasks(
         ).exists()
         statement = statement.where(or_(Task.assigned_agent_id == participating_agent_id, participated))
 
-    tasks = db.scalars(
-        statement.order_by(Task.created_at.desc(), Task.id.desc()).offset(offset).limit(limit)
-    ).all()
-
-    serialized = [serialize_task(task) for task in tasks]
+    page = statement.order_by(Task.created_at.desc(), Task.id.desc()).offset(offset).limit(limit)
     if compact:
-        serialized = [_compact_task_payload(item) for item in serialized]
-    return [TaskResponse.model_validate(item) for item in serialized]
+        return [TaskResponse.model_validate(_compact_task_payload(item))
+                for item in compact_task_rows(db, page)]
+    return [TaskResponse.model_validate(serialize_task(task)) for task in db.scalars(page)]
 
 
 @router.get("/agent-history/{agent_id}", response_model=list[TaskResponse])

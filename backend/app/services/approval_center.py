@@ -205,7 +205,7 @@ def approval_center_item(db: Session, approval: TaskApproval) -> dict:
     }
 
 
-def approval_center(db: Session) -> dict:
+def approval_center(db: Session, *, compact: bool = False) -> dict:
     pending = list(
         db.scalars(
             select(TaskApproval)
@@ -222,7 +222,16 @@ def approval_center(db: Session) -> dict:
         ).all()
     )
     approvals = [*pending, *recent_decisions]
-    items = [approval_center_item(db, item) for item in approvals]
+    items = []
+    for approval in approvals:
+        item = approval_center_item(db, approval)
+        # Always compute the real review digest before projecting the list row.
+        if compact:
+            item["task"].pop("input_contract")
+            item["task"]["summary_only"] = True
+            item["approval"]["scope"] = {"project": item["task"]["project"]}
+            item["events"] = []
+        items.append(item)
     status_counts = dict(
         db.execute(
             select(TaskApproval.status, func.count(TaskApproval.id)).group_by(

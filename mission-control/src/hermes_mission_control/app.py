@@ -207,6 +207,10 @@ def create_app(
             "research_inbox": str(settings.research_inbox),
         }
 
+    @app.get("/api/approvals/{approval_id:uuid}")
+    async def approval_review(approval_id) -> dict:
+        return await client.approval_review(str(approval_id))
+
     @app.get("/api/dashboard")
     async def dashboard(refresh: bool = False) -> dict:
         result = await client.dashboard(refresh=refresh)

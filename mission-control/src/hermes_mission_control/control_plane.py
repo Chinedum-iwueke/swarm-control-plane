@@ -123,10 +123,9 @@ class ControlPlaneClient:
 
     async def dashboard(self, *, refresh: bool = False) -> dict[str, Any]:
         if refresh:
-            await self._ensure_dashboard_refresh()
-            return copy.deepcopy(self._dashboard_cache or {})
+            return copy.deepcopy(await asyncio.shield(self._ensure_dashboard_refresh()))
         if self._dashboard_cache is None:
-            snapshot = await self._ensure_dashboard_refresh()
+            snapshot = await asyncio.shield(self._ensure_dashboard_refresh())
             return copy.deepcopy(snapshot)
 
         snapshot = copy.deepcopy(self._dashboard_cache)
@@ -166,7 +165,7 @@ class ControlPlaneClient:
                 "GET", "/v1/approvals", params={"status": "pending"}
             ),
             "approval_center": self._optional_object(
-                "/v1/approval-center",
+                "/v1/approval-center?compact=true",
                 {
                     "generated_at": None,
                     "counts": {
@@ -220,7 +219,7 @@ class ControlPlaneClient:
                 },
             ),
             "alpha_discovery": self._optional_object(
-                "/v1/research/alpha-discovery/overview",
+                "/v1/research/alpha-discovery/overview?compact=true",
                 {
                     "mandates": [],
                     "cycles": [],
@@ -354,9 +353,23 @@ class ControlPlaneClient:
                 },
             ),
         }
-        values = await asyncio.gather(*fetches.values())
-        # Mission Control supports the Mac's Python 3.9; zip(strict=...) is 3.10+.
-        result = dict(zip(fetches, values))
+        # Leave pool headroom for workers. Never orphan requests on a failed refresh.
+        pending = iter(fetches.items())
+        result = dict.fromkeys(fetches)
+
+        async def consume():
+            for key, request in pending:
+                result[key] = await request
+
+        workers = [asyncio.create_task(consume()) for _ in range(3)]
+        try:
+            await asyncio.gather(*workers)
+        finally:
+            for worker in workers:
+                worker.cancel()
+            for _, request in pending:
+                request.close()
+            await asyncio.gather(*workers, return_exceptions=True)
         counts: dict[str, int] = {}
         for operation in result["operations"]:
             state = operation.get("state", "unknown")
@@ -769,6 +782,9 @@ class ControlPlaneClient:
             f"/v1/proposals/{proposal_id}/{action}",
             json=payload,
         )
+
+    async def approval_review(self, approval_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/v1/approval-center/{approval_id}")
 
     async def decide_approval(
         self,

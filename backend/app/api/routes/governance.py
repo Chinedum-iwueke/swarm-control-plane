@@ -34,8 +34,9 @@ router = APIRouter(tags=["governance"])
 )
 def approval_center_overview(
     db: Annotated[Session, Depends(get_db)],
+    compact: bool = False,
 ) -> ApprovalCenterResponse:
-    return ApprovalCenterResponse.model_validate(approval_center(db))
+    return ApprovalCenterResponse.model_validate(approval_center(db, compact=compact))
 
 
 @router.get(

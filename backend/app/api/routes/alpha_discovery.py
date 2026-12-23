@@ -256,5 +256,5 @@ def recover_admission(
 
 
 @router.get("/overview", response_model=AlphaDiscoveryOverview)
-def get_overview(db: Annotated[Session, Depends(get_db)]):
-    return overview(db)
+def get_overview(db: Annotated[Session, Depends(get_db)], compact: bool = False):
+    return overview(db, compact=compact)

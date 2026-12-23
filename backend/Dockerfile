@@ -42,6 +42,9 @@ COPY app /app/app
 
 USER swarm
 
+# Bound glibc arena retention across the synchronous API thread pool.
+ENV MALLOC_ARENA_MAX=4
+
 EXPOSE 8787
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8787", "--proxy-headers"]

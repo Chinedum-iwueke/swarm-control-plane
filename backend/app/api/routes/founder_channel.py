@@ -53,7 +53,7 @@ from app.services.founder_notifications import (
 from app.services.governance import approve_task, decide_task
 from app.services.proposals import materialize_proposal, reject_proposal
 from app.services.supervision import approve_supervision
-from app.services.tasks import build_task, persist_new_task, serialize_task
+from app.services.tasks import build_task, compact_task_rows, persist_new_task, serialize_task
 
 router = APIRouter(
     prefix="/v1/founder-channel",
@@ -119,8 +119,13 @@ def _founder_request_task(
 def list_tasks(
     db: Annotated[Session, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    compact: bool = True,
 ) -> list[TaskResponse]:
-    tasks = db.scalars(select(Task).order_by(Task.updated_at.desc()).limit(limit)).all()
+    page = select(Task).order_by(Task.updated_at.desc(), Task.id.desc()).limit(limit)
+    if compact:
+        return [TaskResponse.model_validate(item)
+                for item in compact_task_rows(db, page, notifications=True)]
+    tasks = db.scalars(page).all()
     return [TaskResponse.model_validate(serialize_task(task)) for task in tasks]
 
 

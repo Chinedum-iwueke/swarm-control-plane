@@ -6,7 +6,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, column, exists, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session, aliased
 
 from app.core.security import (
@@ -132,6 +133,38 @@ def persist_new_task(db: Session, task: Task) -> None:
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def compact_task_rows(db: Session, statement, *, notifications=False):
+    """Project before fetching: a single retained contract can be several MB."""
+    from types import SimpleNamespace
+
+    fields = {
+        "input_contract": ("workflow", "milestone_id"),
+        "result": ("success", "workflow", "base_commit"),
+        "failure": ("category", "error_category", "message"),
+    }
+    omitted = {"expected_outputs", "acceptance_criteria", "approval_policy"}
+    columns = [
+        col for col in Task.__table__.columns
+        if col.key not in fields and col.key not in omitted
+        and col.key not in {"lease_token_prefix", "lease_token_digest"}
+    ]
+    if not notifications:
+        for name, keys in fields.items():
+            # Extract all requested keys in one pass over each compressed JSON document.
+            record = func.jsonb_to_record(getattr(Task, name)).table_valued(
+                *(column(key, JSONB) for key in keys)
+            ).render_derived(with_types=True)
+            columns.append(select(func.to_jsonb(record.table_valued()))
+                           .select_from(record).correlate(Task).scalar_subquery().label(name))
+    for row in db.execute(statement.with_only_columns(*columns)).mappings():
+        details = dict(row)
+        for name in fields:
+            details[name] = {k: v for k, v in (row.get(name) or {}).items() if v is not None}
+        yield serialize_task(SimpleNamespace(
+            **details, expected_outputs=[], acceptance_criteria=[], approval_policy={}
+        ))
 
 
 def serialize_task(task: Task) -> dict[str, Any]:
