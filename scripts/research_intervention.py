@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -23,7 +24,7 @@ CHECKS = (
 
 def request(path, body=None):
     # Only UUID paths generated here reach the fixed loopback API. No tokens on disk.
-    cmd = ["curl", "-q", "--noproxy", "*", "-fsS", "--max-time", "25"]
+    cmd = ["curl", "-q", "--noproxy", "127.0.0.1", "-fsS", "--max-time", "25"]
     if body is not None:
         cmd.extend(
             [
@@ -45,7 +46,7 @@ def request(path, body=None):
             "-o",
             "ConnectTimeout=8",
             "mac2",
-            *cmd,
+            shlex.join(cmd),
         ]
     response = subprocess.run(
         cmd,

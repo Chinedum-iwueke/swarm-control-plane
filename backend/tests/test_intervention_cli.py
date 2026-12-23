@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import shlex
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -12,6 +13,23 @@ spec = importlib.util.spec_from_file_location(
 )
 cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
+
+
+def test_ssh_preserves_loopback_and_keeps_report_off_command_line(monkeypatch):
+    from types import SimpleNamespace
+
+    def send(cmd, **kwargs):
+        remote = shlex.split(cmd[-1])
+        assert cmd[-2] == "mac2"
+        assert remote[remote.index("--noproxy") + 1] == "127.0.0.1"
+        assert "*" not in remote and "private" not in cmd[-1]
+        assert json.loads(kwargs["input"]) == {"reason": "private"}
+        assert remote[-1] == "http://127.0.0.1:8790/api/research/test"
+        return SimpleNamespace(stdout=b"{}")
+
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setattr(cli.subprocess, "run", send)
+    cli.request("test", {"reason": "private"})
 
 
 def test_assistance_capture_and_replay(tmp_path, monkeypatch):
