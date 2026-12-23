@@ -112,6 +112,11 @@ async def test_dashboard_uses_bearer_without_exposing_token(
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
+        if request.url.path in {
+            "/v1/tasks", "/v1/approval-center", "/v1/research/alpha-campaigns",
+            "/v1/research/alpha-discovery/overview",
+        }:
+            assert request.url.params["compact"] == "true"
         if request.url.path == "/health":
             return httpx.Response(200, json={"status": "ok"})
         if request.url.path == "/v1/research/alpha-campaigns/backtests/activity":

@@ -30,6 +30,7 @@ from app.services.alpha_campaign import (
     register_campaign,
     resume_campaign,
     serialize_campaign,
+    campaign_summaries,
 )
 
 router = APIRouter(
@@ -89,13 +90,15 @@ def list_campaigns(
     db: Annotated[Session, Depends(get_db)],
     campaign_status: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    compact: bool = False,
 ):
     statement = select(AlphaCampaign)
     if campaign_status:
         statement = statement.where(AlphaCampaign.status == campaign_status)
-    campaigns = db.scalars(
-        statement.order_by(AlphaCampaign.created_at.desc()).limit(limit)
-    ).all()
+    page = statement.order_by(AlphaCampaign.created_at.desc()).limit(limit)
+    if compact:
+        return campaign_summaries(db, page)
+    campaigns = db.scalars(page).all()
     return [serialize_campaign(db, item) for item in campaigns]
 
 

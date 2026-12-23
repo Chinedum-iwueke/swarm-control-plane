@@ -202,7 +202,7 @@ class ControlPlaneClient:
                 "/v1/research/data-contracts/builds"
             ),
             "alpha_campaigns": self._optional_collection(
-                "/v1/research/alpha-campaigns"
+                "/v1/research/alpha-campaigns?compact=true"
             ),
             "backtest_activity": self._optional_object(
                 "/v1/research/alpha-campaigns/backtests/activity",

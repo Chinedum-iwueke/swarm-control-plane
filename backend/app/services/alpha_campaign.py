@@ -7,8 +7,8 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import String, cast, func, select
+from sqlalchemy.orm import Session, defer, load_only
 
 from app.contracts.engineering_evidence import decode_engineering_evidence
 from app.models import Agent
@@ -4074,8 +4074,49 @@ def cancel_campaign(
     )
 
 
+def campaign_summaries(db: Session, page) -> list[dict]:
+    """Resolve lifecycle observations without fetching evidence or full task documents."""
+    from app.services.campaign_observation import OUTCOMES
+
+    digest = Task.approval_policy["campaign_digest"].astext
+    prefix = func.left(cast(AlphaCampaign.id, String), 8)
+    latest = select(Task.id).where(
+        (digest == AlphaCampaign.campaign_digest)
+        | (Task.task_number.like("A%-" + prefix + "-%") & digest.is_(None))
+    ).order_by(Task.created_at.desc()).limit(1).correlate(AlphaCampaign).scalar_subquery()
+    rows = db.execute(page.options(defer(AlphaCampaign.specification)).add_columns(
+        func.jsonb_array_length(AlphaCampaign.specification["dataset_bindings"]),
+        latest,
+    )).all()
+    if not rows:
+        return []
+    events = {}
+    for event in db.scalars(select(AlphaCampaignEvent).where(
+        AlphaCampaignEvent.campaign_id.in_([c.id for c, _, _ in rows]),
+        AlphaCampaignEvent.event_type.in_(OUTCOMES),
+    ).order_by(AlphaCampaignEvent.sequence)):
+        events[event.campaign_id] = [event]
+    tasks = {
+        task.id: (task, disposition)
+        for task, disposition in db.execute(select(
+            Task, Task.result["summary"]["disposition"]
+        ).where(Task.id.in_([tid for _, _, tid in rows if tid])).options(load_only(
+            Task.id, Task.task_number, Task.status, Task.task_type, Task.attempt_count,
+            Task.max_attempts, Task.last_execution_heartbeat_at, raiseload=True,
+        )))
+    }
+    summaries = []
+    for campaign, count, task_id in rows:
+        task, disposition = tasks.get(task_id, (None, None))
+        summaries.append(_campaign_view(
+            campaign, [], events.get(campaign.id, []), task,
+            summary={"summary_only": True, "dataset_count": count or 0},
+            disposition=disposition,
+        ))
+    return summaries
+
+
 def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
-    from app.services.campaign_observation import campaign_observation
     attempts = db.scalars(
         select(AlphaCampaignAttempt)
         .where(AlphaCampaignAttempt.campaign_id == campaign.id)
@@ -4094,6 +4135,11 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
         .order_by(Task.created_at.desc())
         .limit(1)
     )
+    return _campaign_view(campaign, attempts, events, execution_task)
+
+
+def _campaign_view(campaign, attempts, events, execution_task, *, summary=None, disposition=None):
+    from app.services.campaign_observation import campaign_observation
     observation = campaign_observation(campaign, events, execution_task=execution_task)
     return {
         "id": campaign.id,
@@ -4103,7 +4149,7 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
         "objective": campaign.objective,
         "discovery_portfolio_id": campaign.discovery_portfolio_id,
         "campaign_digest": campaign.campaign_digest,
-        "specification": campaign.specification,
+        "specification": summary if summary is not None else campaign.specification,
         "budget": campaign.budget,
         "status": observation['state'] if observation['state'] != 'recorded' else campaign.status,
         "observation": observation,
@@ -4112,7 +4158,9 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
         "hypothesis_count": campaign.hypothesis_count,
         "trial_count": campaign.trial_count,
         "consecutive_failures": campaign.consecutive_failures,
-        "terminal_reason": campaign.terminal_reason,
+        "terminal_reason": campaign.terminal_reason if summary is None else {
+            "category": (campaign.terminal_reason or {}).get("category")
+        },
         "candidate_attempt_id": campaign.candidate_attempt_id,
         "created_by": campaign.created_by,
         "created_at": campaign.created_at,
@@ -4155,7 +4203,7 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
                 "event_digest": item.event_digest,
                 "created_at": item.created_at,
             }
-            for item in events
+            for item in (events if summary is None else [])
         ],
         "execution": (
             {
@@ -4165,8 +4213,8 @@ def serialize_campaign(db: Session, campaign: AlphaCampaign) -> dict:
                 "attempt_count": execution_task.attempt_count,
                 "max_attempts": execution_task.max_attempts,
                 "heartbeat_at": execution_task.last_execution_heartbeat_at,
-                "failure": execution_task.failure,
-                "disposition": execution_task.result.get("summary", {}).get(
+                "failure": execution_task.failure if summary is None else None,
+                "disposition": disposition if summary is not None else execution_task.result.get("summary", {}).get(
                     "disposition"
                 ),
             }
