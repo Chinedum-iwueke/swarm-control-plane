@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import disc010_cycle as worker
 
@@ -38,6 +40,29 @@ def test_daily_reservations_allow_resume_and_reset(tmp_path):
     assert worker.reserve(tmp_path, "a", 11)
     assert not worker.reserve(tmp_path, "e", 11)
     assert worker.reserve(tmp_path, "e", 86400)
+
+
+def test_release_preflight_preserves_pins_before_charge(tmp_path, monkeypatch):
+    monkeypatch.setenv("SWARM_DISC010_SCIENCE", "v1")
+    monkeypatch.setattr(worker, "QUEUE", tmp_path)
+    monkeypatch.setattr(worker, "available", lambda: True)
+    monkeypatch.setattr(
+        worker,
+        "sha",
+        lambda path: (
+            worker.science.NATIVE_SHA
+            if worker.SCIENCE_BT in path.parents
+            else worker.LEGACY_SHA
+        ),
+    )
+    assert worker.release(None) == (worker.SCIENCE_BT, True)
+    path = tmp_path / "reasoning" / "a.json"
+    worker.atomic_json(path, {"diagnostic_hash": worker.LEGACY_SHA})
+    assert worker.release(path) == (worker.BT, False)
+    worker.atomic_json(path, {"diagnostic_hash": "bad"})
+    with pytest.raises(ValueError, match="Unrecognized native pin"):
+        worker.cycle()
+    assert not (tmp_path / "daily").exists()
 
 
 def test_cycle_deferral_and_failure_cooldown(tmp_path, monkeypatch):
@@ -82,6 +107,10 @@ def test_bounded_allocation_age_and_recovery(tmp_path):
     assert worker.reserve(tmp_path, "b", 3)
     assert worker.allocate(tmp_path, 3, False) == (new, "resume")
     new.unlink()
+    assert worker.allocate(tmp_path, 3, False) == (None, "daily_limit")
+    assert worker.allocate(tmp_path, 3, True) == (None, "assess")
+    for key in "efg":
+        enqueue(tmp_path, key, "needs_independent_review", 1)
     assert worker.allocate(tmp_path, 3, True) == (None, "daily_limit")
     worker.atomic_json(tmp_path / "sessions" / old.name, {"status": "calling"})
     assert worker.allocate(tmp_path, 3, True) == (old, "resume")

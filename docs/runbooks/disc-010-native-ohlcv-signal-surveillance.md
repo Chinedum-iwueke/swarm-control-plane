@@ -263,3 +263,53 @@ equal diagnostic allowance the first pick passed both descriptive checks
 versus zero for FIFO; at two picks both found one. The sample influenced
 policy design. This is not blind validation, matched billing or grounds to
 raise throughput.
+
+### ASD-005: scientific investigation
+
+Commission v1 only with a matched Bulletproof diagnostic release. Stage
+1d55778 beside 92d0a7d under /opt/invariance/disc010-1d55778 and install
+worker/systemd/disc010-investigation-science.conf as a drop-in for
+invariance-swarm-disc010-investigation.service. Reload systemd between
+passes. A full daily ledger permits prefetch up to four assessed families
+but no new paid sessions. New assessments use 1d55778. Old reasoning tickets
+remain on 92d0a7d and are not evidence of ASD-005. The new digest
+must equal `disc010_science.NATIVE_SHA` and the new native reasoning ticket.
+Unknown pins fail before reservation. Roll back by stopping admission and
+draining current-source tickets first; never point new tickets at old code.
+Never rewrite an existing ticket to follow a new diagnostic. The source
+worktree is not the live installation. Keep the same four calls, three
+observations (including lookups), verification reserve and daily ceiling.
+
+For a single-family evidence replay set `SWARM_DISC010_CATALOG_SHA256` to
+the approved export's digest. The only accepted location is
+`catalogs/<parent>.json` under the investigation queue. A trusted operator
+must approve the export and its permission-filtered scope before use; an
+agent cannot grant permission through text. Do not configure one family's
+digest globally across unrelated families. No catalog means no external
+evidence, not an absence of contrary findings. This is a bounded local
+lookup, not internet access or automatic Research Intelligence export.
+
+Export fields: schema `disc010-evidence-v1`, parent, assessment_hash and
+records (at most 64, file at most 64,000 bytes). Each record carries trial
+digest in trial, permission disc010_read, source, sha256 of the referenced
+source, stance (support, contrary or context) and an approved excerpt up to
+500 characters. Mechanism, reported event, availability and implementation
+questions select approved_claim, public_primary, archive_coverage and
+runtime_receipt respectively. Lookup returns four contrary-first records
+and reports remaining count. A missing record or a restricted source cannot
+verify a claim. Never include secrets or restricted excerpts.
+
+Each measured action saves the trial contract, comparison, both predeclared
+predictions and source identities before the native call. A verdict compares
+observations to that contract, not to an invented threshold. Read the frozen
+rule and all measurements, not just prose. The trigger comparison uses
+30 days to fix predictor quantiles and the first four eligible nonoverlapping
+seven-day pre/post pairs. It excludes boundary-crossing labels. A minimum
+of two supported pairs is necessary; partial support never becomes zero.
+Different descriptive tests answer different questions. Disjoint windows
+do not establish statistical independence or replace a sealed holdout.
+
+2026-12-24 retrospective integration replay of the four ASD-003 parents,
+not live inference: 39712d89 missing_analogue, 7c946dc9 and 91475cf9 rival
+(both prior and post-trigger windows met the original effect floor),
+938bce03 indeterminate. No engineering, backtest or promotion authority.

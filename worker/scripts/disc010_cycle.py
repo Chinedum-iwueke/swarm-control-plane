@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from heapq import nsmallest
 from pathlib import Path
 
+import disc010_science as science
 import httpx
 from disc010_publish import atomic_json
 from disc010_reason import UNCERTAINTIES, active, sha, tick
@@ -30,6 +31,8 @@ RUNS = STATE / "disc010/runs"
 PAUSE = STATE / "alpha-autonomy.paused"
 DRAIN = STATE / "alpha-autonomy-drain.json"
 BT = Path("/opt/invariance/disc010-92d0a7d")
+SCIENCE_BT = Path("/opt/invariance/disc010-1d55778")
+LEGACY_SHA = "b66fe271b51497a0e836ce49a8471dc4239b844f4240f232c4b513a85f37708d"
 PYTHON = Path("/home/omenka/Projects/bulletproof_bt/.venv/bin/python")
 DATA = PYTHON.parents[2] / "research_data"
 
@@ -150,10 +153,13 @@ def allocate(queue, now, pending):
         "charged": len(charged),
         "slate": rows,
     }
-    if native_only and not any(r["age_seconds"] >= 900 for r in rows):
+    if native_only and (
+        len(charged) >= DAILY or not any(r["age_seconds"] >= 900 for r in rows)
+    ):
         return native_only, "native_only"
     if len(charged) >= DAILY:
-        reason = "daily_limit"
+        # Only stage assessments: a full daily ledger still forbids new planner calls.
+        reason = "assess" if pending and len(tickets) < SLATE else "daily_limit"
     elif (
         pending and len(rows) < SLATE and not any(r["age_seconds"] >= 900 for r in rows)
     ):
@@ -180,6 +186,26 @@ def cycle():
         except BlockingIOError:
             return "busy"
         return admitted_cycle()
+
+
+def release(ticket):
+    mode = os.getenv("SWARM_DISC010_SCIENCE", "")
+    if not mode:
+        return BT, False
+    if mode != "v1":
+        raise ValueError("Unknown science policy")
+    digest = science.NATIVE_SHA
+    if ticket:
+        if ticket.is_symlink() or ticket.stat().st_size > 4096:
+            raise ValueError("Unsafe ticket")
+        digest = json.loads(ticket.read_text())["diagnostic_hash"]
+    if digest not in (science.NATIVE_SHA, LEGACY_SHA):
+        raise ValueError("Unrecognized native pin")
+    native = SCIENCE_BT if digest == science.NATIVE_SHA else BT
+    diagnostic = native / "scripts/disc010_diagnostic.py"
+    if diagnostic.is_symlink() or sha(diagnostic) != digest:
+        raise ValueError("Diagnostic release mismatch")
+    return native, digest == science.NATIVE_SHA
 
 
 def admitted_cycle():
@@ -216,6 +242,7 @@ def admitted_cycle():
             return reason
     elif policy != "legacy":
         raise ValueError("Unknown allocation policy")
+    native, scientific = release(ticket)
     if not ticket:
         # No credentials, no user packages and one numerical thread in the native child.
         result = subprocess.run(
@@ -230,7 +257,7 @@ def admitted_cycle():
                 DRAIN,
                 "--queue-reasoning",
             ],
-            cwd=BT,
+            cwd=native,
             timeout=120,
             capture_output=True,
             check=True,
@@ -273,11 +300,12 @@ def admitted_cycle():
         DATA,
         PAUSE,
         DRAIN,
-        BT,
+        native,
         PYTHON,
         admission=available,
         ticket=ticket,
         native_only=reason == "native_only",
+        scientific=scientific,
     )
     if status == "planner_failed":
         atomic_json(

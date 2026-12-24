@@ -14,6 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import disc010_science as science
 from disc010_publish import atomic_json
 
 from swarm_worker.model_lane import model_call_allowed, provider_key, route_command
@@ -47,13 +48,16 @@ PLAN_FIELDS = ("observable", "prediction", "rival_prediction")
 TERMINAL = {"stop": "stopped", "request_method": "method_requested"}
 
 
-def decision_schema(actions):
+def decision_schema(actions, plans=None):
     plan = {
         "type": "object",
         "additionalProperties": False,
         "properties": {key: {"type": "string"} for key in PLAN_FIELDS},
         "required": list(PLAN_FIELDS),
     }
+    if plans:
+        for field, spec in plan["properties"].items():
+            spec["enum"] = sorted({p[field] for p in plans.values()})
     properties = {
         "action": {"type": "string", "enum": list(actions)},
         "summary": {"type": "string"},
@@ -103,7 +107,7 @@ def valid_choice(answer, actions, history):
     )
 
 
-def valid_observation(result, request, contract):
+def valid_observation(result, request, contract, frame=None):
     def number(value):
         return (type(value) is float and math.isfinite(value)) or (
             type(value) is int and value.bit_length() < 1024
@@ -132,6 +136,11 @@ def valid_observation(result, request, contract):
         return False
     values = result["measurement"]
     method = request["method"]
+    if method == science.EPISODES:
+        try:
+            return science.valid_pairs(values, stats, contract, frame)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return False
     if method == "reverse_pair":
         return (
             set(values) == {"reverse", "cutoff"}
@@ -269,7 +278,8 @@ def choose(context, timeout):
     with tempfile.TemporaryDirectory() as tmp:
         schema = Path(tmp) / "response.json"
         output = Path(tmp) / "answer.json"
-        atomic_json(schema, decision_schema(context["actions"]))
+        contract = context.get("scientific_contract", {})
+        atomic_json(schema, decision_schema(context["actions"], contract.get("plans")))
         env = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": tmp,
@@ -319,7 +329,11 @@ def choose(context, timeout):
                 command,
                 env,
                 tmp,
-                (PROMPT + json.dumps(context, allow_nan=False)).encode(),
+                (
+                    PROMPT
+                    + (science.GUIDANCE if contract else "")
+                    + json.dumps(context, allow_nan=False)
+                ).encode(),
                 timeout,
             )
         if output.is_symlink() or output.stat().st_size > 4096:
@@ -332,7 +346,7 @@ def choose(context, timeout):
         return answer
 
 
-def options(trials, history):
+def options(trials, history, scientific=False):
     actions = {"stop": "Record remaining limitations and stop."}
     actions["request_method"] = "Record an unavailable investigation method and stop."
     if len(history) >= TOOLS:
@@ -341,7 +355,10 @@ def options(trials, history):
     for i, t in enumerate(trials):
         if t["status"] not in UNCERTAINTIES:
             continue
-        for name in METHODS:
+        methods = list(METHODS)
+        if scientific:
+            methods.extend([science.EPISODES, *science.ROUTES])
+        for name in methods:
             if (
                 name == "overlap_phases"
                 and not 2 <= t["contract"]["target_horizon_bars"] <= 12
@@ -353,7 +370,7 @@ def options(trials, history):
     return actions
 
 
-def valid_checkpoint(state, trials):
+def valid_checkpoint(state, trials, frame=None, records=()):
     history = state["history"]
     if (
         type(state["tools"]) is not int
@@ -371,15 +388,29 @@ def valid_checkpoint(state, trials):
             return False
         choice = dict(entry)
         result = choice.pop("evidence", None)
-        actions = options(trials, history[:i])
+        scientific = "science" in state["binding"]
+        actions = options(trials, history[:i], scientific)
+        if scientific:
+            frozen = choice.pop("frozen", None)
+            verdict = choice.pop("verdict", None)
         if (
             not valid_choice(choice, actions, history[:i])
             or choice["action"] in TERMINAL
         ):
             return False
         key = choice["action"]
-        contract = trials[int(key.split(":")[0])]["contract"]
-        if not valid_observation(result, actions[key], contract):
+        trial = trials[int(key.split(":")[0])]
+        if scientific and (
+            choice["plan"] != science.expected(key)
+            or frozen != science.freeze(key, trial, frame, state["binding"], records)
+        ):
+            return False
+        if actions[key]["method"] in science.ROUTES:
+            if result != science.lookup(records, actions[key]):
+                return False
+        elif not valid_observation(result, actions[key], trial["contract"], frame):
+            return False
+        if scientific and verdict != science.classify(frozen, result):
             return False
     return True
 
@@ -407,7 +438,10 @@ def objective(assessment, history):
     }
 
 
-def session(path, binding, assessment, allowed, permit, planner, measure):
+def session(
+    path, binding, assessment, allowed, permit, planner, measure, *, records=()
+):
+    scientific = "science" in binding
     if path.exists():
         state = json.loads(path.read_text())
         if state["binding"] != binding:
@@ -466,7 +500,7 @@ def session(path, binding, assessment, allowed, permit, planner, measure):
         return save("invalid_trials")
     receipts = state.get("receipts")
     if (
-        not valid_checkpoint(state, trials)
+        not valid_checkpoint(state, trials, assessment["frame"], records)
         or not isinstance(receipts, list)
         or len(receipts) != state["calls"]
         or any(
@@ -483,7 +517,7 @@ def session(path, binding, assessment, allowed, permit, planner, measure):
             return save("expired")
         if not allowed():
             return save("paused" if "choice" not in state else "chosen")
-        actions = options(assessment["trials"], state["history"])
+        actions = options(assessment["trials"], state["history"], scientific)
         if CALLS - len(state["history"]) <= 1:
             actions = {k: v for k, v in actions.items() if k in TERMINAL}
         if "choice" not in state:
@@ -504,6 +538,24 @@ def session(path, binding, assessment, allowed, permit, planner, measure):
                 "seconds_left": remaining(),
                 "limits": {"summary_chars": 500, "plan_chars_per_field": 300},
             }
+            if scientific:
+                context["scientific_contract"] = {
+                    "decision_rules": science.RULES,
+                    "evidence_routes": science.ROUTES,
+                    "episode_design": science.DESIGN,
+                    "plans": {
+                        k: science.expected(k) for k in actions if k not in TERMINAL
+                    },
+                    "contrary_index": {
+                        t["trial_digest"]: {
+                            q: science.search(records, t["trial_digest"], q)[
+                                "contrary_found"
+                            ]
+                            for q in science.ROUTES
+                        }
+                        for t in trials
+                    },
+                }
             if len(json.dumps(context, allow_nan=False).encode()) > 48000:
                 return save("context_limit")
             if not permit():
@@ -554,16 +606,29 @@ def session(path, binding, assessment, allowed, permit, planner, measure):
             state["summary"] = answer["summary"]
             return save(TERMINAL[key])
         request = actions[key]
+        trial = trials[int(key.split(":")[0])]
+        if scientific:
+            if answer["plan"] != science.expected(key):
+                return save("invalid_discriminator")
+            answer["frozen"] = science.freeze(
+                key, trial, assessment["frame"], binding, records
+            )
         state["tools"] += 1
         state["history"].append(answer)
         save("measuring")
         try:
             if remaining() < 1:
                 return save("expired")
-            result = measure(request.copy(), min(90, remaining()))
-            trial = assessment["trials"][int(key.split(":")[0])]
-            if not valid_observation(result, request, trial["contract"]):
-                return save("invalid_measurement")
+            if request["method"] in science.ROUTES:
+                result = science.lookup(records, request)
+            else:
+                result = measure(request.copy(), min(90, remaining()))
+                if not valid_observation(
+                    result, request, trial["contract"], assessment["frame"]
+                ):
+                    return save("invalid_measurement")
+            if scientific:
+                answer["verdict"] = science.classify(answer["frozen"], result)
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
             return save("diagnostic_failed")
         answer["evidence"] = result
@@ -582,6 +647,7 @@ def tick(
     admission=None,
     ticket=None,
     native_only=False,
+    scientific=None,
 ):
     if not active(pause, drain):
         return "paused"
@@ -687,6 +753,15 @@ def tick(
                 and asyncio.run(model_call_allowed())
             )
 
+        records = []
+        if scientific is None:
+            scientific = os.getenv("SWARM_DISC010_SCIENCE") == "v1"
+        if scientific:
+            if binding["diagnostic_hash"] != science.NATIVE_SHA:
+                raise ValueError("ASD-005 requires the reviewed native diagnostic")
+            digest = os.environ.get("SWARM_DISC010_CATALOG_SHA256")
+            records = science.catalog(queue / "catalogs" / ticket.name, digest, binding)
+            binding.update(science=sha(Path(science.__file__)), catalog=digest)
         result = session(
             queue / "sessions" / ticket.name,
             binding,
@@ -695,6 +770,7 @@ def tick(
             permit,
             choose,
             measure,
+            records=records,
         )
         if result not in {"paused", "await_capacity", "chosen"}:
             ticket.unlink()
