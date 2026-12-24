@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -38,7 +39,9 @@ def receipt_files(output_root: Path) -> list[Path]:
     return sorted(
         path
         for path in root.glob("*/receipt.json")
-        if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root)
+        if path.is_file()
+        and not path.is_symlink()
+        and path.resolve().is_relative_to(root)
     )
 
 
@@ -47,6 +50,7 @@ def publish(
     client: httpx.Client,
     output_root: Path,
     state_path: Path,
+    discovery_queue: Path | None = None,
 ) -> dict:
     state = (
         json.loads(state_path.read_text(encoding="utf-8"))
@@ -56,9 +60,10 @@ def publish(
             "registrations": {},
         }
     )
-    if set(state) != {"schema_version", "registrations"} or state[
-        "schema_version"
-    ] != "disc010-publisher-state-v1.0.0":
+    if (
+        set(state) != {"schema_version", "registrations"}
+        or state["schema_version"] != "disc010-publisher-state-v1.0.0"
+    ):
         raise ValueError("DISC-010 publisher state is malformed")
     registrations = state["registrations"]
     published = 0
@@ -89,9 +94,13 @@ def publish(
             "receipt_id": record["id"],
             "path": str(path),
         }
+        if discovery_queue and receipt.get("result", {}).get(
+            "question_candidate_digests"
+        ):
+            registrations[digest]["followup_pending"] = True
         published += 1
     atomic_json(state_path, state)
-    return {
+    summary = {
         "event": "disc010_publication_complete",
         "published": published,
         "recovered": 0,
@@ -99,12 +108,42 @@ def publish(
         "registered_total": len(registrations),
         "authority": "research_only",
     }
+    if discovery_queue:
+        # Persist registration first. A failed handoff retries without another POST.
+        sent = failures = 0
+        for key, item in registrations.items():
+            if not item.get("followup_pending"):
+                continue
+            if sent + failures >= 32:
+                break
+            if not re.fullmatch("[a-f0-9]{64}", key):
+                raise ValueError("Invalid follow-up digest")
+            try:
+                atomic_json(
+                    discovery_queue / "pending" / f"{key}.json",
+                    {
+                        "schema": "disc010-followup-v1",
+                        "parent": key,
+                        "run": Path(item["path"]).parent.name,
+                        "registration": item["receipt_id"],
+                    },
+                )
+            except OSError:
+                failures += 1
+                continue
+            del item["followup_pending"]
+            sent += 1
+        if sent:
+            atomic_json(state_path, state)
+        summary.update(followups_sent=sent, followup_errors=failures)
+    return summary
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", required=True, type=Path)
     parser.add_argument("--state", required=True, type=Path)
+    parser.add_argument("--discovery-queue", type=Path)
     parser.add_argument("--api-url-file", required=True, type=Path)
     parser.add_argument("--token-file", required=True, type=Path)
     args = parser.parse_args()
@@ -114,7 +153,12 @@ def main() -> int:
         headers={"Authorization": f"Bearer {read_secret(args.token_file)}"},
         timeout=60,
     ) as client:
-        result = publish(client=client, output_root=args.output_root, state_path=args.state)
+        result = publish(
+            client=client,
+            output_root=args.output_root,
+            state_path=args.state,
+            discovery_queue=args.discovery_queue,
+        )
     print(json.dumps(result, sort_keys=True))
     return 0
 

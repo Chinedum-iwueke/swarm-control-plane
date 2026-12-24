@@ -89,6 +89,113 @@ The installer enables separate replenishment and publication timers. Mission Con
 shows registered families, evaluated/invalid trials, candidate questions and their
 closed-authority boundary under **Research -> Signal surveillance ledger**.
 
+## Optional statistical follow-up pilot
+
+Disabled by default. Requires Bulletproof's matching research checkout with
+`scripts/disc010_followup.py`. Do not run inside the publication service.
+The publisher's optional `--discovery-queue QUEUE` records pending handoffs
+on **new registrations only** with nonempty question candidate digests.
+No historical flood on enablement. Up to 32 tickets are emitted per pass;
+inspect followup_errors and pending registrations after storage failures.
+Ticket key = parent receipt digest. Use a dedicated private directory outside
+the runs tree. The queue trusts the local publisher for the registration ID.
+
+From the matching Bulletproof root, a single bounded pass is:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONPATH=.:src \
+  python -m scripts.disc010_followup QUEUE RUNS DATA_ROOT PAUSE_FILE DRAIN_FILE
+```
+
+Use the existing autonomy pause marker and drain state. A stopped or missing
+drain contract blocks admission. One local lock, one family per invocation;
+no scheduled unit installed by this change. Budget separate CPU and memory
+through capacity admission before enabling unattended operation.
+
+The worker validates the receipt, bindings and selected trial contracts.
+At most eight log-return survivors and 100,000 exploration bars per family.
+Reproduce the exact signed effect and support with predictor warmup, then
+remove rolling 72-hour windows. A drop below half the effect flags episode
+replication; a nonpositive or subminimum remainder stops forecast work.
+Otherwise compare own-history, linear peer and binned peer forecasts on
+four purged forward blocks, fitting tail cutoffs on training only. A model
+must beat own history in every block to request independent review. These
+are exploratory triage rules, not tests of significance or new frozen science.
+
+Read individual trial dispositions in `QUEUE/assessments/<digest>.json`;
+assessed means processing completed, not that the question passed. Negative
+results are retained locally. Conflicts or malformed inputs go to blocked.
+Repeated tickets reuse the completed assessment. No automatic episode
+execution, institutional memory ingestion, downstream approval or promotion.
+
+### Optional reasoning session
+
+Use a private, operator-owned queue per commissioning batch. Keep the
+publisher, deterministic assessment and reasoning processes separate.
+Add `--queue-reasoning` to the Bulletproof follow-up invocation only for
+approved batches. This emits source-bound tickets under `QUEUE/reasoning`
+for assessed families, without changing their dispositions. The default
+does not enqueue model work. Do not automatically replay historical queues.
+
+Run a single ticket with the installed swarm worker Python from the control
+plane checkout, passing absolute paths:
+
+```bash
+worker/.venv/bin/python worker/scripts/disc010_reason.py \
+  "$QUEUE" "$RUNS" "$DATA_ROOT" "$PAUSE_FILE" "$DRAIN_FILE" \
+  "$BULLETPROOF_CHECKOUT" "$BULLETPROOF_PYTHON"
+```
+
+Requires the discovery worker's SWARM_CODEX_HOME, SWARM_CODEX_MODEL,
+SWARM_API_URL and SWARM_AGENT_TOKEN via its protected environment. Uses
+the configured model billing lane and provider permit, never offline
+permit fallback. Run only against a trusted matching Bulletproof checkout.
+No agent token is passed to either child. Do not install an unattended
+timer until capacity admission and provider failure reporting are integrated.
+
+One family shares four planner invocations, three native tool invocations
+and 600 seconds from session creation (including pauses), with a 90-second
+child timeout, 48,000-byte serialized context and 4,096-byte response bound.
+These limits bound invocations. They do not guarantee a token count or spend.
+The Linux worker requires `/usr/bin/prlimit` and gives each diagnostic 2 GiB
+of virtual address space, at most 90 CPU seconds, an 8 KiB file limit and
+single-threaded numerical library settings. Its wall timeout shrinks with the
+remaining session budget. The planner and capacity checks remain separate.
+
+The assessment controls eligibility. Within the eligible set the agent chooses
+which trial to investigate, which measurement can distinguish competing
+explanations, when to switch trials and when to stop early. No ranking or
+fixed test order is imposed. Before each measurement the checkpoint records
+the observable, prediction and distinct rival prediction. The worker derives
+the native request from the selected action ID. Free text, paths and model
+parameters cannot become diagnostic arguments. The native adapter revalidates
+the parent and replays its baseline before measuring:
+
+- Event sensitivity: exclude one, three or seven days ending at the
+  influential timestamp. This is not independent replication.
+- Overlap phases: separate the offsets of two-to-twelve-bar labels.
+- Reverse pair: swap source and target as a directional control.
+- Volatility split: compare trailing target volatility states descriptively.
+
+Inspect `QUEUE/sessions/<parent>.json` for reservations, prospective plans,
+observations and the final `conclusion`. Each subsequent choice must reference
+the latest measurement in `basis`. Closing decisions must reference all
+measured actions. The worker checks the method-specific output shape, finite
+values and suppression of means below minimum support. It cannot validate
+the scientific merit of a prediction or interpretation.
+
+- `stopped` closes exploratory work without granting scientific acceptance.
+- `method_requested` records a missing observation or prerequisite in the
+  summary for a reviewer. It does not install a tool or schedule more work.
+- `chosen` retains a paused decision. A resume validates its binding, counters,
+  past decisions and measurements before using the reservation.
+- `interrupted_reservation`, `invalid_checkpoint`, an invalid result or a failed
+  child requires inspection. Keep the checkpoint and all negative evidence.
+  A policy change invalidates the old binding. Do not delete or rebind a
+  session to restore its budget.
+
+No discovery question publication, approval, capital or execution is granted.
+
 ## Closure
 
 The initial transparent cross-asset real-lake boundary is operationally complete.
