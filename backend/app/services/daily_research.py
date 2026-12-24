@@ -105,14 +105,10 @@ def _tokens(value: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", value.lower()))
 
 
-def _current_routes(project, now):
+def _current_publications(project, now):
     newer = aliased(SurveillancePublication)
     return (
-        select(SurveillancePublication, SurveillanceRoutingEvent)
-        .join(
-            SurveillanceRoutingEvent,
-            SurveillanceRoutingEvent.publication_id == SurveillancePublication.id,
-        )
+        select(SurveillancePublication)
         .join(
             SurveillanceSource,
             SurveillanceSource.id == SurveillancePublication.source_id,
@@ -140,6 +136,17 @@ def _current_routes(project, now):
                 | (newer.supersedes_id == SurveillancePublication.id),
             )
             .exists(),
+        )
+    )
+
+
+def _current_routes(project, now):
+    return (
+        _current_publications(project, now)
+        .add_columns(SurveillanceRoutingEvent)
+        .join(
+            SurveillanceRoutingEvent,
+            SurveillanceRoutingEvent.publication_id == SurveillancePublication.id,
         )
         .where(SurveillanceRoutingEvent.decided_by == "founder-operator")
         .order_by(

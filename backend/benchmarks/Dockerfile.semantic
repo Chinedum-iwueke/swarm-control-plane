@@ -1,0 +1,11 @@
+# Build from the backend directory with the matching application image.
+ARG BASE
+FROM ${BASE}
+USER root
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: \
+    numpy==2.2.6 safetensors==0.5.3 tokenizers==0.21.4 onnxruntime==1.22.1
+USER swarm
+ENV OPENBLAS_NUM_THREADS=3 RAYON_NUM_THREADS=3 PYTHONPATH=/app
+COPY app/services/retrieval.py /app/app/services/retrieval.py
+COPY benchmarks/ /app/benchmarks/
+ENTRYPOINT ["python","-u","benchmarks/retrieval_baseline.py","benchmarks/irb1-development.json","--semantic-model","/model"]

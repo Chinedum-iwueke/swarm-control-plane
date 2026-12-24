@@ -535,6 +535,9 @@ def _hybrid_search(
     *,
     anchor_trace: dict[UUID, str] | None = None,
     ranked_pool: bool = False,
+    semantic_index=None,
+    reranker=None,
+    paired_projections=None,
 ) -> dict:
     started = time.perf_counter()
     state, current_digest, stale = projection_status(db)
@@ -548,10 +551,32 @@ def _hybrid_search(
         raise HTTPException(
             status_code=409, detail="Projection version is incompatible."
         )
-    projections = (
-        _authorized_projections(db, request, access, ranked_pool=True)
-        if ranked_pool else _authorized_projections(db, request, access)
-    )
+    if semantic_index is not None and ranked_pool:
+        raise ValueError("Compare one candidate change at a time")
+    dense = {}
+    if semantic_index is not None:
+        dense = semantic_index.search(state, request, access, _DATABASE_CANDIDATE_LIMIT)
+    if paired_projections is not None:
+        if ranked_pool or anchor_trace is None:
+            raise ValueError("Shared pools are for offline paired trials only")
+        projections = paired_projections
+    elif ranked_pool:
+        projections = _authorized_projections(db, request, access, ranked_pool=True)
+    else:
+        projections = _authorized_projections(db, request, access)
+    by_id = {item.object_id: item for item in projections}
+    missing = dense.keys() - by_id.keys()
+    if missing:
+        rows = db.scalars(
+            _authorized_statement(request, access).where(
+                EvidenceRetrievalProjection.object_id.in_(missing)
+            )
+        )
+        by_id.update((item.object_id, item) for item in rows)
+        if dense.keys() - by_id.keys():
+            raise HTTPException(
+                409, "Semantic candidates no longer authorized or available."
+            )
     candidates_finished = time.perf_counter()
     channel_scores = score_channels(projections, request.query)
     selected = calibrated_rankings(
@@ -559,11 +584,39 @@ def _hybrid_search(
         channel_scores,
         request.channels,
         request.query,
-        request.limit,
+        _CALIBRATION_CANDIDATES_PER_CHANNEL if dense else request.limit,
         anchor_trace=anchor_trace,
     )
+    semantic_trace = {}
+    shortlist = []
+    if dense:
+        channel_scores["semantic"] = dense
+        selected, semantic_trace = semantic_fusion(
+            selected, dense, by_id, request.query, max(50, request.limit), anchor_trace
+        )
+        shortlist = [str(item[0]) for item in selected]
+        if reranker:
+            scores = reranker.score(
+                request.query, [by_id[item[0]].content_text for item in selected]
+            )
+            if len(scores) != len(selected) or not all(map(math.isfinite, scores)):
+                raise ValueError("Invalid cross-encoder scores")
+            # Keep exact identifiers first; stable ties preserve the fused order.
+            selected = [
+                pair[0]
+                for pair in sorted(
+                    zip(selected, scores, strict=True),
+                    key=lambda pair: (pair[0][2] < 0.95, -pair[1]),
+                )
+            ]
+        if anchor_trace is not None:
+            for i, (key, *_) in enumerate(selected):
+                if key in anchor_trace:
+                    anchor_trace[key] = (
+                        "returned" if i < request.limit else "outside_result_limit"
+                    )
+        selected = selected[: request.limit]
     ranking_finished = time.perf_counter()
-    by_id = {item.object_id: item for item in projections}
     hits = []
     for object_id, fused_score, confidence, ranks in selected:
         item = by_id[object_id]
@@ -575,7 +628,7 @@ def _hybrid_search(
             )
         scores = {
             channel: round(channel_scores[channel].get(object_id, 0.0), 8)
-            for channel in request.channels
+            for channel in [*request.channels, *(["semantic"] if dense else [])]
             if object_id in channel_scores[channel]
         }
         coordinates = canonical.payload["coordinates"]
@@ -617,6 +670,14 @@ def _hybrid_search(
         "confidence": round(hits[0]["confidence"], 8) if hits else 0.0,
         "abstained": not hits,
         "calibration": CALIBRATION_VERSION,
+        **(
+            {
+                "semantic_trace": semantic_trace,
+                "shortlist_digest": hashlib.sha256(_canonical(shortlist)).hexdigest(),
+            }
+            if semantic_index is not None
+            else {}
+        ),
         "timings_ms": {
             "freshness": _milliseconds(started, freshness_finished),
             "candidates": _milliseconds(freshness_finished, candidates_finished),
@@ -625,11 +686,52 @@ def _hybrid_search(
             "total": _milliseconds(started, completed),
         },
         "candidate_counts": {
-            "bounded": len(projections),
+            "bounded": len(by_id),
+            **(
+                {"semantic": len(dense), "semantic_only": len(missing)}
+                if semantic_index is not None
+                else {}
+            ),
             **{channel: len(channel_scores[channel]) for channel in request.channels},
         },
         "hits": hits,
     }
+
+
+def semantic_fusion(incumbent, dense, by_id, query, limit, trace):
+    """Offline late fusion. Cosine is not calibrated evidence confidence."""
+    terms = explicit_anchor_terms(query)
+    eligible = {}
+    diagnostics = {}
+    original = {key: (confidence, ranks) for key, _, confidence, ranks in incumbent}
+    for position, (key, similarity) in enumerate(_rank(dense), 1):
+        item = by_id[key]
+        searchable = " ".join(
+            [item.content_text, str(key), item.content_digest, *map(str, item.aliases)]
+        )
+        excluded = terms and not terms.issubset(set(_TERMS.findall(searchable.lower())))
+        if trace is not None and key in trace:
+            diagnostics[key] = position
+            trace[key] = "explicit_term_filter" if excluded else "outside_result_limit"
+        if not excluded:
+            eligible[key] = similarity
+    lists = {
+        "incumbent": {key: -i for i, key in enumerate(original)},
+        "semantic": eligible,
+    }
+    merged = fuse_rankings(lists, list(lists), len(original) + len(eligible))
+    # Preserve identifier matches before fusing the remaining results.
+    merged.sort(key=lambda row: original.get(row[0], (0,))[0] < 0.95)
+    selected = []
+    if trace is not None:
+        for key in trace.keys() & original.keys():
+            trace[key] = "outside_result_limit"
+    for key, score, ranks in merged[:limit]:
+        confidence, channels = original.get(key, (0.0, {}))
+        if trace is not None and key in trace:
+            trace[key] = "returned"
+        selected.append((key, score, confidence, {**channels, **ranks}))
+    return selected, diagnostics
 
 
 def score_channels(

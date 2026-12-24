@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
+from app.contracts.scientific_definitions import digest as document_digest
 from app.models.quantitative_receipt import QuantitativeProducerReceipt as Receipt
 from app.services.quantitative_receipt import (
     QuantitativeReceiptConflict,
@@ -34,6 +35,30 @@ def recent_screens(db, now):
     )
 
 
+def screen_design(spec, frame, trial_digest):
+    """Prospective explanations only. Never reinterpret the registered observation."""
+    source, target = spec["predictor_instrument"], spec["target_instrument"]
+    same = spec["relation"] == "same_direction"
+    mechanism = (
+        f"Information visible first in {source} may reach {target} with a delay."
+        if same
+        else f"Temporary cross-market pressure accompanying the {source} shock may unwind in {target}."
+    )
+    return {
+        "trial_digest": trial_digest,
+        "mechanism": mechanism,
+        "rival": "A shared market shock, stale target price or target autocorrelation could mimic the relation.",
+        "discriminator": (
+            f"Compare signed forward {target} returns after {source} shocks with matched non-shocks "
+            f"on synchronized completed {frame} bars. Match lagged target returns, volatility and clock time; "
+            "exclude stale bars, control for a common factor excluding both assets and check reversed leadership."
+        ),
+        "limitation": "Proposed explanation, not measured causality. Verify factor coverage, frozen threshold, "
+        "overlap and family-wide selection bias before testing. No sealed data.",
+        "execution_authority": False,
+    }
+
+
 def screen_questions(records, prior_digests, digest):
     for record in records:
         try:
@@ -58,6 +83,7 @@ def screen_questions(records, prior_digests, digest):
             tail = spec.get("tail_quantile")
             if (
                 not direction
+                or a == b
                 or spec.get("predictor") != "log_return"
                 or spec.get("parameters")
                 or not all(
@@ -77,17 +103,23 @@ def screen_questions(records, prior_digests, digest):
             )
             if digest(question) in prior_digests:
                 continue
+            design = screen_design(spec, frame, key)
             yield (
                 {
                     "question": question,
                     "question_key": f"screen-{key[:16]}",
                     "source": "pre_oos_screen",
                     "tags": [a, b, frame, spec["relation"]],
-                    "rationale": "Screen nomination only. Check timing, coverage and rival explanations independently.",
+                    "rationale": "Screen nomination only. "
+                    + design["mechanism"]
+                    + " "
+                    + design["rival"],
                 },
                 {
                     "schema_version": "daily-research-selection-v1.0.0",
                     "mode": "pre_oos_screen",
+                    "design": design,
+                    "design_digest": document_digest(design),
                     "receipt_id": str(record.id),
                     "receipt_digest": record.receipt_digest,
                     "trial_digest": key,

@@ -114,22 +114,90 @@
     }
   }
 
+  function reviewEvidence(target, packet, packet_digest) {
+    if (!standalone || !/^[a-f0-9]{64}$/.test(packet_digest) ||
+        !packet.cards.length || packet.cards.length > 100) throw Error();
+    const cards = packet.cards;
+    const rows = cards.map(c => ({id:c.id, ratings:{relevance:""}, reason:""}));
+    function show(i) {
+      const card = cards[i], row = rows[i];
+      const selected = () => rows.filter((r,j) =>
+        cards[j].question === card.question && r.ratings.relevance === "select").length;
+      target.innerHTML = `<form><h3>Passage ${i+1} of ${cards.length} · ${esc(card.id)}</h3>
+        <strong>${esc(card.question)}</strong>
+        <p class="desk-passage" tabindex="0">${esc(card.passage)}</p>
+        <label>Usefulness for a testable hypothesis<select required>
+          <option value="">Not rated</option><option value="select">Select for hypothesis design</option>
+          <option value="relevant">Relevant, not selected</option>
+          <option value="unrelated">Unrelated</option><option value="unclear">Unclear</option>
+        </select></label>
+        <label>Scientific rationale (required for selections)<textarea></textarea></label>
+        <p class="selection"></p><div class="desk-line">
+          <button type="button" class="text-button" ${i===0?"disabled":""}>Previous</button>
+          <button class="command">${i===cards.length-1?"Download judgments":"Next"}</button>
+        </div></form>`;
+      const form = target.querySelector("form"), select = form.querySelector("select"), note = form.querySelector("textarea");
+      select.value = row.ratings.relevance;
+      note.value = row.reason;
+      function sync() {
+        row.ratings.relevance = select.value;
+        row.reason = note.value.trim();
+        form.querySelector(".selection").textContent = selected()+" / 3 selected for this question";
+        select.setCustomValidity(selected()>3 ? "Select at most three per question." : "");
+        note.setCustomValidity(select.value==="select" && !row.reason ? "Explain why this passage helps." : "");
+      }
+      sync();
+      form.oninput = sync;
+      form.querySelector("button").onclick = () => show(i-1);
+      form.onsubmit = e => {
+        e.preventDefault();
+        if (i+1 < cards.length) return show(i+1);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([JSON.stringify({packet_digest,reviews:rows})],{type:"application/json"}));
+        link.download="evidence-judgments.json";
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+      };
+      desk.scrollTop = 0;
+    }
+    show(0);
+  }
+
   document.getElementById("research-assessment").onclick = () => {
     if (!standalone && state.demo) return toast("Unavailable in demonstration mode.");
-    open("Blind review", '<label>Local masked question packet or retrieval comparison (JSON)<input type="file" accept=".json" id="desk-file"></label><div id="desk-review"></div>');
+    open("Blind review", '<label>Local review packet or retrieval comparison (JSON)<input type="file" accept=".json" id="desk-file"></label><div id="desk-review"></div>');
     $("#desk-file").onchange = async e => {
       const target = $("#desk-review");
       target.replaceChildren();
       try {
         const file = e.target.files[0];
         if (!file || file.size > 5000000) throw Error();
-        const {packet,packet_digest,summary,fixture} = JSON.parse(await file.text());
-        if (summary?.all?.ranked_pool) {
-          target.innerHTML = `<h3>Known-anchor recall · top 20</h3>`+["direct","paraphrase","all"].map(key=>{
-            const row = summary[key], alt = row.ranked_pool;
+        const {packet,packet_digest,summary,fixture,diagnostic_only,statement_timeout_seconds,semantic_index,cross_encoder} = JSON.parse(await file.text());
+        if (packet?.version==="discovery-evidence-dev-v1") return reviewEvidence(target,packet,packet_digest);
+        if (summary?.all?.ranked_pool || summary?.all?.semantic_pool) {
+          const variant = summary.all.semantic_pool ? "semantic_pool" : "ranked_pool";
+          const notice = diagnostic_only ? `<p><strong>Diagnostic only · ${Number(statement_timeout_seconds)} s statement limit</strong></p>` : "";
+          if (summary.all.reranked && semantic_index && cross_encoder) {
+            const score = (row, arm) => {
+              const recall = row.recall20 + (arm?.deltas.recall20 ?? 0);
+              return `<td>${(100 * recall).toFixed(1)}%<br><small>${Math.round(arm?.median_ms ?? row.median_ms)} ms</small></td>`;
+            };
+            target.innerHTML = notice + `<h3>Known-anchor recall · top 20</h3>
+              <table class="desk-comparison"><thead><tr><th>Queries</th><th>Baseline</th><th>Hybrid + semantic</th><th>Reranked</th></tr></thead>
+              <tbody>${["direct","paraphrase","all"].map(key => {
+                const row = summary[key];
+                return `<tr><th scope="row">${label(key)} (${Number(row.count)})</th>${score(row)}${score(row,row.semantic_pool)}${score(row,row.reranked)}</tr>`;
+              }).join("")}</tbody></table>
+              <p>Median query latency · ${Number(statement_timeout_seconds)} s statement limit</p>
+              <p>Encoder: ${esc(semantic_index.model)}<br>Reranker: ${esc(cross_encoder.model)}</p>
+              <small>Fixture ${esc(fixture)}</small>`;
+            return;
+          }
+          target.innerHTML = notice + `<h3>Known-anchor recall · top 20</h3>`+["direct","paraphrase","all"].map(key=>{
+            const row = summary[key], alt = row[variant];
             const pct = n => (100*n).toFixed(1)+"%";
             return `<div class="desk-line"><strong>${label(key)} · ${Number(row.count)}</strong><span>${pct(row.recall20)} → ${pct(row.recall20+alt.deltas.recall20)} · median Δ ${Number(alt.median_ms_delta).toFixed(1)} ms</span></div>`;
-          }).join("")+`<p>Baseline → ranked pool · fixture ${esc(fixture)}</p>`;
+          }).join("")+`<p>Baseline → ${variant === "semantic_pool" ? "hybrid + semantic" : "ranked pool"} · fixture ${esc(fixture)}</p>`;
           return;
         }
         if(packet.version!=="daily-questions-dev-v1" || !packet.cards.length || packet.cards.length>500 ||

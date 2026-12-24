@@ -98,6 +98,106 @@ def golden_corpus() -> list:
     ]
 
 
+def test_independent_semantic_retrieval_reauthorizes_and_hydrates(monkeypatch):
+    from app.services import retrieval
+
+    db = MagicMock()
+    item = golden_corpus()[0]
+    request = HybridRetrievalRequest(
+        query="Why are dealers unwilling to supply liquidity?", project=PROJECT
+    )
+    access = EvidenceAccessContext("irb-offline", frozenset({PROJECT}), "internal")
+    state = SimpleNamespace(projection_version=PROJECTION_VERSION)
+    monkeypatch.setattr(
+        retrieval, "projection_status", lambda db: (state, "corpus", False)
+    )
+    monkeypatch.setattr(retrieval, "_authorized_projections", lambda *args: [])
+    hydrate = MagicMock(
+        return_value=SimpleNamespace(
+            content_digest=item.content_digest, payload={"coordinates": {}}
+        )
+    )
+    monkeypatch.setattr(retrieval, "get_evidence_object", hydrate)
+    index = MagicMock()
+    index.search.return_value = {item.object_id: 0.71}
+    assert not retrieval._hybrid_search(db, request, access)["hits"]
+    with pytest.raises(HTTPException, match="no longer authorized"):
+        retrieval._hybrid_search(db, request, access, semantic_index=index)
+    hydrate.assert_not_called()
+    db.scalars.return_value = [item]
+    trace = {item.object_id: ""}
+    result = retrieval._hybrid_search(
+        db, request, access, semantic_index=index, anchor_trace=trace
+    )
+    assert result["hits"][0]["object_id"] == item.object_id
+    assert result["hits"][0]["channel_ranks"] == {"semantic": 1}
+    assert result["hits"][0]["confidence"] == 0
+    assert trace[item.object_id] == "returned"
+    assert result["candidate_counts"]["semantic_only"] == 1
+    hydrate.assert_called_once_with(db, item.object_id, access, audit=False)
+    request.query = "liquidity in 2025"
+    assert not retrieval._hybrid_search(
+        db, request, access, semantic_index=index, anchor_trace=trace
+    )["hits"]
+    assert trace[item.object_id] == "explicit_term_filter"
+    request.query = "liquidity"
+    hydrate.return_value.content_digest = "changed"
+    with pytest.raises(HTTPException, match="no longer matches"):
+        retrieval._hybrid_search(db, request, access, semantic_index=index)
+
+
+def test_cross_encoder_changes_order_not_membership_or_authority(monkeypatch):
+    from app.services import retrieval
+
+    items = golden_corpus()[:2]
+    first, second = [item.object_id for item in items]
+    request = HybridRetrievalRequest(query="dealer liquidity", project=PROJECT, limit=1)
+    access = EvidenceAccessContext("irb-offline", frozenset({PROJECT}), "internal")
+    db, index, reranker = MagicMock(), MagicMock(), MagicMock()
+    db.scalars.return_value = items
+    index.search.return_value = {first: 0.8, second: 0.7}
+    reranker.score.return_value = [-10.0, 1.2]
+    state = SimpleNamespace(projection_version=PROJECTION_VERSION)
+    monkeypatch.setattr(
+        retrieval, "projection_status", lambda db: (state, "corpus", False)
+    )
+    monkeypatch.setattr(retrieval, "_authorized_projections", lambda *args: [])
+
+    def canonical(db, key, access, audit):
+        assert not audit
+        item = next(i for i in items if i.object_id == key)
+        return SimpleNamespace(
+            content_digest=item.content_digest, payload={"coordinates": {}}
+        )
+
+    monkeypatch.setattr(retrieval, "get_evidence_object", canonical)
+    trace = {first: "", second: ""}
+
+    def run(model):
+        return retrieval._hybrid_search(
+            db,
+            request,
+            access,
+            semantic_index=index,
+            anchor_trace=trace,
+            reranker=model,
+        )
+
+    original = run(None)
+    assert trace == {first: "returned", second: "outside_result_limit"}
+    revised = run(reranker)
+    assert revised["shortlist_digest"] == original["shortlist_digest"]
+    assert trace == {first: "outside_result_limit", second: "returned"}
+    assert revised["hits"][0]["confidence"] == 0
+    reranker.score.assert_called_once_with(
+        request.query, [item.content_text for item in items]
+    )
+    for bad in ([0.5], [float("nan"), 1]):
+        reranker.score.return_value = bad
+        with pytest.raises(ValueError, match="cross-encoder"):
+            run(reranker)
+
+
 def ranked(query: str) -> list[UUID]:
     scores = score_channels(golden_corpus(), query)
     return [
@@ -186,11 +286,16 @@ def test_anchor_diagnostics_distinguish_pool_and_filter_without_changing_order()
     known = UUID("22222222-2222-4222-8222-222222222222")
     for query, expected in [
         ("Does momentum retain predictive value after transaction costs?", "returned"),
-        ("Does momentum retain predictive value after transaction costs ZQX-999?", "explicit_term_filter"),
+        (
+            "Does momentum retain predictive value after transaction costs ZQX-999?",
+            "explicit_term_filter",
+        ),
     ]:
         trace = {absent: "", known: ""}
         args = (corpus, score_channels(corpus, query), channels, query, 10)
-        assert calibrated_rankings(*args, anchor_trace=trace) == calibrated_rankings(*args)
+        assert calibrated_rankings(*args, anchor_trace=trace) == calibrated_rankings(
+            *args
+        )
         assert trace == {absent: "outside_candidate_pool", known: expected}
 
 
@@ -256,6 +361,7 @@ def test_access_and_compatibility_filters_are_applied_to_database_query(ranked) 
     )
     statement = db.scalars.call_args.args[0]
     from app.services.retrieval import _DATABASE_CANDIDATE_LIMIT
+
     assert statement._limit == _DATABASE_CANDIDATE_LIMIT
     assert ("ORDER BY ts_rank_cd" in str(statement)) is ranked
     parameters = statement.compile().params

@@ -33,6 +33,13 @@ def test_rank_boundaries_and_partial_coverage():
         irb.score({"10"}, hits + hits)
 
 
+def test_contextual_requires_digest_and_rerank_requires_context():
+    with pytest.raises(ValueError,match="digest"):
+        irb.run(packet(),semantic_model="model",contextual_index="index")
+    with pytest.raises(ValueError,match="contextual"):
+        irb.run(packet(),cross_encoder="cross")
+
+
 def test_pooled_metrics_do_not_assume_unjudged_are_irrelevant():
     grades = {"primary": 3, "secondary": 1, "irrelevant": 0}
     with pytest.raises(ValueError):
@@ -55,7 +62,10 @@ def test_no_comparison_on_wrong_epoch(monkeypatch):
         irb.check(None, data)
 
 
-def test_paired_comparison_uses_same_authorized_snapshot_without_seeding(monkeypatch):
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_paired_comparison_uses_same_authorized_snapshot_without_seeding(
+    monkeypatch, diagnostic
+):
     from unittest.mock import MagicMock
 
     data = packet()
@@ -95,7 +105,15 @@ def test_paired_comparison_uses_same_authorized_snapshot_without_seeding(monkeyp
         "get_evidence_object",
         lambda *a, **k: SimpleNamespace(content_digest=value),
     )
-    report = irb.run(data, compare=True)
+    report = irb.run(data, compare=True, diagnostic=diagnostic)
+    assert report["diagnostic_only"] is diagnostic
+    seconds = 60 if diagnostic else 8
+    assert report["statement_timeout_seconds"] == seconds
+    for db in sessions:
+        assert (
+            str(db.execute.call_args_list[1].args[0])
+            == f"SET LOCAL statement_timeout = '{seconds}s'"
+        )
     assert [row[3] for row in calls] == [False, True, True, False]
     assert len(sessions) == 2
     for i, kind in enumerate(("direct", "paraphrase")):

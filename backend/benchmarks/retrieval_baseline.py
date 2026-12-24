@@ -4,15 +4,21 @@ import argparse
 import hashlib
 import json
 import math
+import sys
 from collections import Counter
 from pathlib import Path
 from statistics import mean, median
+from time import perf_counter
 from uuid import UUID
 
 from app.db.session import SessionLocal
 from app.schemas.retrieval import HybridRetrievalRequest
 from app.services.evidence import EvidenceAccessContext, get_evidence_object
-from app.services.retrieval import _hybrid_search, projection_status
+from app.services.retrieval import (
+    _authorized_projections,
+    _hybrid_search,
+    projection_status,
+)
 from sqlalchemy import text
 
 PROJECT = "systematic-research"
@@ -77,8 +83,53 @@ def check(db, packet):
         raise ValueError("stale or different corpus; re-adjudicate before comparison")
 
 
-def run(packet, *, compare=False):
+def run(
+    packet,
+    *,
+    compare=False,
+    diagnostic=False,
+    semantic_model=None,
+    contextual_index=None,
+    index_sha256=None,
+    cross_encoder=None,
+):
     validate(packet)
+    if (contextual_index is None) != (index_sha256 is None) or (
+        contextual_index and not semantic_model
+    ):
+        raise ValueError("Contextual comparison requires model, index and digest")
+    reranker = None
+    if cross_encoder:
+        if not contextual_index:
+            raise ValueError("Cross-encoder comparison requires a contextual index")
+        from benchmarks.contextual_index import CrossEncoder
+
+        reranker = CrossEncoder(cross_encoder)
+    index = None
+    alternative = "ranked_pool"
+    if semantic_model:
+        if compare:
+            raise ValueError("Choose either broad ranking or semantic comparison")
+        from benchmarks.semantic_index import SemanticIndex
+
+        with SessionLocal() as db:
+            db.execute(
+                text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            )
+            # Index construction scans the authorized scope once, outside the timed trials.
+            db.execute(text("SET LOCAL statement_timeout = '60s'"))
+            check(db, packet)
+            scope = HybridRetrievalRequest(
+                query="index scope", project=PROJECT, limit=20
+            )
+            if contextual_index:
+                index = SemanticIndex.contextual(
+                    semantic_model, contextual_index, index_sha256, db, scope, ACCESS
+                )
+            else:
+                index = SemanticIndex(semantic_model, db, scope, ACCESS)
+        alternative = "semantic_pool"
+        compare = True
     rows = []
     for case in packet["cases"]:
         for kind in ("direct", "paraphrase"):
@@ -87,7 +138,13 @@ def run(packet, *, compare=False):
                 db.execute(
                     text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 )
-                db.execute(text("SET LOCAL statement_timeout = '8s'"))
+                db.execute(
+                    text(
+                        "SET LOCAL statement_timeout = '60s'"
+                        if diagnostic
+                        else "SET LOCAL statement_timeout = '8s'"
+                    )
+                )
                 check(db, packet)
                 for key, digest in case["anchors"].items():
                     obj = get_evidence_object(db, UUID(key), ACCESS, audit=False)
@@ -97,12 +154,31 @@ def run(packet, *, compare=False):
                 variants = [False, True] if compare else [False]
                 if len(rows) % 2:
                     variants.reverse()
+                if reranker:
+                    variants.append("reranked")
+                    # LIMIT without ORDER BY can vary even within one DB snapshot.
+                    # Charge the single shared authorized read to each arm.
+                    started = perf_counter()
+                    pool = _authorized_projections(db, req, ACCESS)
+                    pool_ms = round(1000 * (perf_counter() - started), 3)
                 trials = {}
                 for ranked in variants:
                     trace = {UUID(key): "" for key in case["anchors"]}
-                    result = _hybrid_search(
-                        db, req, ACCESS, anchor_trace=trace, ranked_pool=ranked
+                    options = (
+                        {"semantic_index": index}
+                        if ranked and index is not None
+                        else {"ranked_pool": ranked}
                     )
+                    if reranker:
+                        options["paired_projections"] = pool
+                    if ranked == "reranked":
+                        options["reranker"] = reranker
+                    result = _hybrid_search(
+                        db, req, ACCESS, anchor_trace=trace, **options
+                    )
+                    if reranker:
+                        timing = result["timings_ms"]
+                        timing["total"] = round(timing["total"] + pool_ms, 3)
                     trials[ranked] = (result, trace)
                 result, trace = trials[False]
                 hits = [str(hit["object_id"]) for hit in result["hits"]]
@@ -119,13 +195,23 @@ def run(packet, *, compare=False):
                         "case": case["id"],
                         "kind": kind,
                         "ms": result["timings_ms"]["total"],
+                        **({"shared_pool_ms": pool_ms} if reranker else {}),
                         "anchor_stages": dict(Counter(trace.values())),
                         "candidate_counts": result["candidate_counts"],
                         **metrics,
                     }
                 )
-                if compare:
-                    alternate, stages = trials[True]
+                for variant in variants:
+                    if not variant:
+                        continue
+                    name = "reranked" if variant == "reranked" else alternative
+                    alternate, stages = trials[variant]
+                    if (
+                        variant == "reranked"
+                        and alternate["shortlist_digest"]
+                        != trials[True][0]["shortlist_digest"]
+                    ):
+                        raise ValueError("Reranker received a different candidate list")
                     alt_hits = [str(hit["object_id"]) for hit in alternate["hits"]]
                     if any(
                         not stage or (stage == "returned") != (str(key) in alt_hits)
@@ -134,7 +220,7 @@ def run(packet, *, compare=False):
                         raise ValueError(
                             "alternate trace and hydrated results disagree"
                         )
-                    rows[-1]["ranked_pool"] = {
+                    rows[-1][name] = {
                         "ms": alternate["timings_ms"]["total"],
                         "candidate_counts": alternate["candidate_counts"],
                         "anchor_stages": dict(Counter(stages.values())),
@@ -148,6 +234,14 @@ def run(packet, *, compare=False):
                             else {}
                         ),
                     }
+                    if index is not None:
+                        ranks = alternate["semantic_trace"]
+                        rows[-1][name]["shortlist_digest"] = alternate[
+                            "shortlist_digest"
+                        ]
+                        rows[-1][name]["semantic_anchor_ranks"] = sorted(ranks.values())
+                if index is not None:
+                    print(case["id"], kind, "complete", file=sys.stderr)
     summaries = {}
     for kind in ("direct", "paraphrase", "all"):
         subset = [row for row in rows if kind == "all" or row["kind"] == kind]
@@ -165,9 +259,22 @@ def run(packet, *, compare=False):
             },
         )
         if compare:
-            summaries[kind]["ranked_pool"] = paired_summary(subset)
+            summaries[kind][alternative] = paired_summary(subset, alternative)
+        if reranker:
+            summaries[kind]["reranked"] = paired_summary(subset, "reranked")
     return {
         "benchmark": packet["version"],
+        **({"cross_encoder": reranker.metadata} if reranker else {}),
+        **(
+            {
+                "semantic_index": index.metadata,
+                "comparison": "incumbent + independent semantic RRF",
+            }
+            if index is not None
+            else {}
+        ),
+        "diagnostic_only": diagnostic,
+        "statement_timeout_seconds": 60 if diagnostic else 8,
         "corpus": packet["corpus"],
         "epoch": packet["epoch"],
         "fixture": hashlib.sha256(
@@ -183,15 +290,18 @@ def run(packet, *, compare=False):
     }
 
 
-def paired_summary(rows):
+def paired_summary(rows, variant="ranked_pool"):
     transitions = Counter()
     for row in rows:
-        transitions.update(row["ranked_pool"]["transitions"])
+        transitions.update(row[variant]["transitions"])
+    times = sorted(row[variant]["ms"] for row in rows)
     return {
         "transitions": dict(transitions),
-        "median_ms_delta": median(row["ranked_pool"]["ms"] - row["ms"] for row in rows),
+        "median_ms": median(times),
+        "p95_ms": times[math.ceil(len(times) * 0.95) - 1],
+        "median_ms_delta": median(row[variant]["ms"] - row["ms"] for row in rows),
         "deltas": {
-            key: mean(row["ranked_pool"][key] - row[key] for row in rows)
+            key: mean(row[variant][key] - row[key] for row in rows)
             for key in ("recall10", "recall20", "rr20", "complete20")
         },
     }
@@ -201,9 +311,27 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--semantic-model", type=Path)
+    parser.add_argument("--contextual-index", type=Path)
+    parser.add_argument("--index-sha256")
+    parser.add_argument("--cross-encoder", type=Path)
+    parser.add_argument(
+        "--diagnostic",
+        action="store_true",
+        help="60s per statement for offline diagnosis only; not a latency pass",
+    )
     args = parser.parse_args()
     print(
         json.dumps(
-            run(json.loads(args.input.read_text()), compare=args.compare), indent=2
+            run(
+                json.loads(args.input.read_text()),
+                compare=args.compare,
+                semantic_model=args.semantic_model,
+                contextual_index=args.contextual_index,
+                index_sha256=args.index_sha256,
+                cross_encoder=args.cross_encoder,
+                diagnostic=args.diagnostic,
+            ),
+            indent=2,
         )
     )

@@ -164,6 +164,12 @@ the comparison; do not drop slow cases. Both variants still require matching
 terms or graph links. This is not independent semantic retrieval or evidence
 that the alternative is better. Live search is unchanged.
 
+If the 8-second comparison times out, preserve that failure. A separate
+`--compare --diagnostic` run gives both variants a transaction-local 60-second
+statement timeout and marks its JSON `diagnostic_only`. It must still complete
+every pair on the frozen corpus. Compare recall and latency within that run;
+it cannot count as a standard-budget pass.
+
 New ALPHA-004 cycles advertise discovery reasoning v1 in method_design_policy.
 Deploy the matched worker before the producing API. The six programs share
 one gate at hypothesis generation, not six separate agents. Raw daily leads
@@ -183,6 +189,225 @@ on the review card; subsequent method choices still require separate checks.
 Structural checks do not establish plausibility, citation entailment, completeness
 of numerical claims embedded in prose, or experimental feasibility. Independent
 review must assess the actual predictions, controls and changes.
+
+## Independent trained retrieval (development only)
+
+Use the same frozen development packet, not the sealed split. This is a
+pretrained static English encoder, not a model fitted to our questions.
+Download only tokenizer.json and model.safetensors from 0_StaticEmbedding
+in sentence-transformers/static-retrieval-mrl-en-v1 at commit
+f60985c706f192d45d218078e49e5a8b6f15283a. The loader verifies both hashes;
+no remote model code or corpus transfer is required. From backend:
+
+```sh
+docker build -f benchmarks/Dockerfile.semantic --build-arg BASE=<matching-api-image> -t irb-semantic:offline .
+```
+
+Run the image with the authorized reporting DB connection, evidence objects
+and password mounted read-only, the two model files mounted read-only at
+/model, a 7 GiB memory limit and four CPUs. No orchestrator token is needed.
+The equivalent command inside the benchmark environment is:
+
+```sh
+PYTHONPATH=. python benchmarks/retrieval_baseline.py benchmarks/irb1-development.json --semantic-model /model
+```
+
+Only the initial scope scan uses a 60-second build statement limit. Each
+query pair keeps the standard 8-second statement timeout and shares a
+read-only repeatable-read snapshot, alternating variant order. Fail on a
+changed corpus, projection, caller scope or content digest. Discard partial
+runs. The index lives in RAM for one invocation and is capped at one
+million authorized records. No live API, graph or campaign is reconfigured.
+
+The independent list uses exact cosine over normalized 1,024-dimensional
+mean token embeddings without truncation. Its first 500 positive matches are
+resolved against authorized projections, independently of the baseline pool.
+Numeric terms remain mandatory. Rank-fuse that list and up to 500 calibrated
+baseline results using reciprocal rank fusion. Do not interpret a semantic
+match as calibrated evidence: semantic-only results have zero baseline
+confidence. Rehydrate and check canonical digests before scoring. The
+semantic_anchor_ranks field measures candidate recall before numeric filtering
+and fusion; an empty list means no known anchor in the semantic top 500.
+Review the final semantic_pool transitions, latency and regressions separately.
+Known-anchor recall is not a precision or relevance judgment.
+
+Paired observation (2026-12-23, epoch 637436, fixture
+`6d94ea9ad2fd6f0a746578b3518b0eceb8886be84616144574ea012618508fc3`):
+798,085 records indexed in 255.172 s; 654 zero vectors cannot contribute
+positive cosine matches. All 30 query pairs completed with the 8 s statement
+limit. No production promotion.
+
+| Query set | Baseline @20 | Semantic alone @500 / @20 | Combined @20 |
+| --- | ---: | ---: | ---: |
+| Direct | 13/15 | 15/15 / 12/15 | 13/15 |
+| Paraphrase | 0/15 | 2/15 / 0/15 | 0/15 |
+
+Baseline median/p95 was 585/1383 ms vs 1437/2411 ms combined. MRR@20 fell
+from 0.394 to 0.383. The two missing direct anchors entered semantic retrieval
+at ranks 313 (R2) and 16 (R10); paraphrases at 481 (R4) and 44 (R10).
+None reached the fused top 20. Separate model recall from fusion loss in the
+next comparison; do not tune to these known passages or infer that all
+alternative results are irrelevant.
+
+### Contextual retrieval and reranking (offline only)
+
+Use the same image and read-only reporting scope. Place tokenizer.json and
+onnx/model_quint8_avx2.onnx (basename only) for each pinned revision in:
+
+* /model: sentence-transformers/paraphrase-MiniLM-L3-v2 at
+  4ca70771034acceecb2e72475f72050fcdde4ddc
+* /model/cross: cross-encoder/ms-marco-MiniLM-L-2-v2 at
+  1b5cd67b15209f24824c50370e0397743aa9b787
+
+The hashes in benchmarks/contextual_index.py are checked before loading.
+Use a private, empty writable /cache on a trusted indexing host. The stream
+contains internal passages: never log it or send it to an inference service.
+From backend, with the reporting environment on the exporting side:
+
+```bash
+set -o pipefail
+python -c 'import json; from benchmarks.contextual_index import export; export(json.load(open("benchmarks/irb1-development.json")))' |
+  python -c 'import sys; from pathlib import Path; from benchmarks.contextual_index import build; build(iter(list(sys.stdin)), Path("/model"), Path("/cache"), 18)'
+sha256sum /cache/index.npz
+```
+
+Buffering the snapshot in RAM releases the database transaction before CPU
+encoding. Each 512-record checkpoint depends on the ordered input, model
+revision and pooling version. Reuse only trusted checkpoints. Record the
+index digest at build time. Mount the index read-only on the benchmark host
+and pass the recorded digest, not a fresh hash of the received file:
+
+```bash
+python benchmarks/retrieval_baseline.py benchmarks/irb1-development.json \
+  --semantic-model /model --contextual-index /index.npz \
+  --index-sha256 "$INDEX_SHA256" --cross-encoder /model/cross
+```
+
+In the three-arm test, fetch the incumbent's authorized pool once per
+query and charge its measured shared_pool_ms to every arm. Repeated reads
+of the unordered broad SQL LIMIT can differ even at repeatable read.
+This controls within-query variance, not differences between runs. The
+independent encoder still searches the entire authorized index.
+
+The independent search uses 384-dimensional normalized embeddings, with
+126-token windows combined by content length. The optional third arm scores
+the same fused top 50 with the cross-encoder, using the maximum logit across
+passage windows. Mismatched shortlists invalidate the comparison. The third
+arm runs last, so latency may benefit from warm caches. Delete temporary
+copies of indexes and checkpoints after use; treat them as internal evidence.
+
+2026-12-24: same fixture and epoch as above, 798,085 records, 654 zero
+vectors, 747.469 s build. All 30 incumbent reciprocal ranks reproduced.
+All 30 paired shortlist digests matched. No deployment.
+
+| Arm | Direct @20 | Paraphrase @20 | MRR@20 overall | Median / p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Incumbent | 13/15 | 0/15 | 0.394 | 427 / 780 |
+| Plus contextual RRF | 13/15 | 0/15 | 0.355 | 836 / 1278 |
+| Plus reranking | 13/15 | 0/15 | 0.365 | 4054 / 6027 |
+
+Before fusion, contextual search found 13 direct anchors at 500 and 11
+at 20. It found only two paraphrase anchors at 500 (R1 rank 369 and R7
+rank 49), neither at 20. Reranking cannot recover absent candidates.
+Pool and blindly judge alternative passages before inferring relevance
+or training on these queries. Keep the sealed split separate.
+
+### Discovery evidence pilot (offline, not a production admission)
+
+From backend with the read-only reporting environment and current benchmark
+code, stream internal passages only to a trusted private directory:
+
+```bash
+set -o pipefail
+python -m benchmarks.discovery_pilot collect | python -m benchmarks.discovery_pilot export /private/pilot
+python -m benchmarks.discovery_pilot assemble /private/pilot --judgments /private/evidence-judgments.json
+```
+
+Between commands, open the standalone blind-review.html with masked.json.
+Only an authorized internal reviewer may see these passages. Select up to
+three per topic that support a computable predictor, rival mechanism, or
+discriminating test. Explain selections; relevant background alone need not
+be selected. No selection means insufficient pool. Preserve the private
+assignment file separately. Do not send it or reviewer rationales to authors.
+
+This is a new pilot on the frozen development corpus, not a rerun of IRB-R-1.
+Pool the first three results for each plain question and two predefined
+expansions. The four arms use no passages, the plain top three, round-robin
+fusion across queries, or the reviewer subset. Curation is limited to the
+pool, not a literature gold standard. Different passage lengths and counts
+may confound results. Record input tokens and abstentions.
+
+Assembly creates private pilot.json, not model calls. Run only individual
+jobs in isolated contexts under the same approved model, effort, tools
+(none), and output budget. Model-only is a diagnostic, never an admissible
+uncited candidate. Blindly judge plausibility, novelty against prior work,
+grounding, falsifiability, methodology, data feasibility, information gain
+and distinctiveness before revealing assignments. Do not infer scientific
+validity or generalization from three topics.
+
+### Offline paired science review
+
+The following is for the AI-curated pilot only. Each of the first three
+commands can consume subscription inference. From backend, use an absolute
+private directory containing the pilot and ai-evidence-judgments.json:
+
+```bash
+.venv/bin/python benchmarks/discovery_compare.py "$PILOT" generate
+.venv/bin/python benchmarks/discovery_compare.py "$PILOT" review
+.venv/bin/python benchmarks/discovery_compare.py "$PILOT" grounding
+.venv/bin/python benchmarks/discovery_compare.py "$PILOT" summarize
+```
+
+The runner checks the assembled input against the private export and review.
+One ephemeral call per proposal, three separate topic panels and at most
+one citation panel. No task dispatch. The same model judges all arms, not
+an independent human or an independent provider. Matched instructions and
+requested length are not equal actual token usage. Review panels see the
+question and four scientific bodies, not the arm, limitations field,
+curator notes, citations or passages. Wording may still reveal conditions.
+Only the separate grounding call sees claim/passage pairs; it cannot grade
+uncited assertions. No study of novelty against the full literature.
+Reserved/changed calls stop for inspection. Never clear a reservation just
+to repeat inference. Keep private outputs out of version control.
+
+The three fixed topics **do not measure six-path discovery**. For a route
+evaluation freeze a common as-of cutoff and the eligible input inventory.
+Sample consecutive opportunities per route, not only completed questions.
+
+| Path | What this pilot exercised | Required input for route evaluation |
+|---|---|---|
+| Literature | Retrieval for fixed questions only | Discovery corpus, live-equivalent context and issued lead with citation lineage |
+| External | None | Public source receipt, nomination or disposition, and freshness gate |
+| Statistical | None | Development-only DISC-010 nomination and trial ledger |
+| Microstructure | None | Eligible bar-proxy lead and limits on what is observable |
+| Structural | Related topic only | Actual overlapping trade, mark and index lead |
+| Regime / portfolio | Related topics only | Actual multi-asset lead, overlap and baseline constraints |
+
+Report eligibility, no-input, abstention, duplicate and error counts before
+scoring. Compare issued proposals against matched controls on the same
+available inputs. Never count missing routes as zero scientific quality or
+use an evidence-arm comparison to rank discovery programs.
+
+### Six-path historical baseline
+
+From backend, use the reporting environment and a new private directory.
+Keep the snapshot off shared logs. The two optional review commands each
+consume one model call on first use; no nomination or execution is created.
+
+```bash
+set -o pipefail
+python -m benchmarks.six_paths snapshot | python -m benchmarks.six_paths save "$PRIVATE"
+python -m benchmarks.six_paths review "$PRIVATE"
+python -m benchmarks.six_paths review "$PRIVATE" --paired "$PRIVATE"
+```
+
+Compare question-only reviews with context reviews by record ID. The first
+deduplicates text and includes static controls. The second excludes controls
+and rates each issued record. Missing routes have null ratings. Literature
+attribution means matched ID/digest citations in ALPHA context, not exclusive
+origin. The M14 records are earlier-stage questions. Current supply probes
+are not a historical replay of eligibility or all attempted opportunities.
+The rubric measures explicit information, not scientific validity or alpha.
 
 ## Priorities 6–8: assisted research, recall and replay
 
