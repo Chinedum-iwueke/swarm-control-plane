@@ -35,6 +35,48 @@
     $("#desk-campaign").onchange = load;
     load();
   };
+  if (!standalone) {
+    document.getElementById("find-campaign").onclick = async () => {
+      if (state.demo) return toast("Campaigns are unavailable in demonstration mode.");
+      open("Find a campaign", `<label>Search open campaigns<input id="desk-search" type="search" placeholder="Campaign key, UUID, phase or status"></label>
+        <div id="desk-results">Loading campaigns…</div>`);
+      const ticket = generation;
+      const search = $("#desk-search");
+      const results = $("#desk-results");
+      search.focus();
+      try {
+        const campaigns = await request("/api/conversations/campaigns/open", {cache:"no-store"});
+        if (ticket !== generation) return;
+        search.oninput = () => {
+          const query = search.value.trim().toLowerCase();
+          const matches = campaigns.filter(c =>
+            [c.id, c.campaign_key, c.status, c.phase, c.next_action].some(v =>
+              String(v).replaceAll("_", " ").toLowerCase().includes(query.replaceAll("_", " "))));
+          results.innerHTML = matches.map((c,i) =>
+            `<button class="campaign-result" data-result="${i}"><strong>${esc(c.campaign_key)} · ${esc(c.version)}</strong>
+              <span>${esc(label(c.status))} · ${esc(label(c.phase))} · ${esc(label(c.next_action))}</span>
+              <small>${esc(c.id)}</small></button>`).join("") || "No matching open campaigns.";
+          results.querySelectorAll("[data-result]").forEach(button => button.onclick = () => {
+            const campaign = matches[Number(button.dataset.result)];
+            desk.close();
+            const existing = state.conversations.find(thread =>
+              thread.messages?.[0]?.detail?.campaign?.id === campaign.id &&
+              !["archived","stopped","finished"].includes(thread.status));
+            selectThread(existing?.id || null, existing ? null : campaign);
+          });
+        };
+        search.oninput();
+      } catch (error) { results.textContent = error.message; }
+    };
+    document.getElementById("thread-controls").onclick = () => {
+      const ref = threadCampaign();
+      if (!ref || state.demo) return;
+      open("Campaign controls", `<select id="desk-campaign" hidden><option value="${esc(ref.id)}"></option></select>
+        <strong>${esc(ref.campaign_key || ref.id)}</strong><p>${esc(ref.id)}</p><div id="desk-content"></div>`);
+      $("#desk-campaign").dataset.digest = ref.campaign_digest;
+      load();
+    };
+  }
   async function load() {
     const ticket = ++generation;
     const id = $("#desk-campaign").value;
@@ -51,6 +93,11 @@
       return;
     }
     if (ticket !== generation) return;
+    const expectedDigest = $("#desk-campaign").dataset.digest;
+    if (expectedDigest && expectedDigest !== data.campaign_digest) {
+      content.textContent = "Campaign identity changed. Refresh the campaign list.";
+      return;
+    }
     const {mode, tasks, sources, reports} = data;
     content.innerHTML = `<div class="desk-line"><strong>${esc(humanize(data.status))} · ${esc(humanize(data.next_action))}</strong>
       <button class="text-button" id="desk-refresh">Refresh</button></div>

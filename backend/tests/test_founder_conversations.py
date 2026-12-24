@@ -243,3 +243,52 @@ def test_stale_planner_revision_cannot_submit_a_proposal() -> None:
         create_proposal(db, source_task=source, planner=planner, document=document)
 
     assert error.value.status_code == 409
+
+
+def test_thread_includes_hermes_options_and_work_metadata_only():
+    from app.services.conversations import _thread_context, _work_snapshot
+
+    db = MagicMock()
+    thread = UUID("22222222-2222-4222-8222-222222222222")
+    db.scalars.return_value.all.return_value = [
+        SimpleNamespace(role="founder", content="2"),
+        SimpleNamespace(role="hermes", content="1. Wait 2. Review"),
+    ]
+    assert _thread_context(db, thread) == [
+        {"role": "hermes", "content": "1. Wait 2. Review"},
+        {"role": "founder", "content": "2"},
+    ]
+    task = SimpleNamespace(
+        id=thread, conversation_id=thread, task_number="TEST-123", status="running",
+        project="p", task_type="test", assigned_agent_id=None, updated_at=datetime.now(UTC),
+        input_contract={"private": "never forward"},
+    )
+    db.scalars.return_value.__iter__.return_value = [task]
+    snapshot = _work_snapshot(db, thread, f"Check TEST-123 {thread}")
+    assert snapshot["recent_and_referenced_tasks"][str(thread)]["status"] == "running"
+    assert "private" not in str(snapshot)
+
+
+def test_campaign_context_refreshes_by_uuid_and_digest_without_dispatch():
+    from app.services.conversations import _campaign_context
+
+    thread = UUID("22222222-2222-4222-8222-222222222222")
+    cid = UUID("33333333-3333-4333-8333-333333333333")
+    db = MagicMock()
+    db.scalar.return_value = {"campaign": {"id": str(cid), "campaign_digest": "a" * 64}}
+    db.get.return_value = SimpleNamespace(
+        campaign_key="campaign", campaign_digest="a" * 64, phase="method",
+        status="running", next_action="review",
+    )
+    with patch("app.services.research_operations.snapshot") as snapshot:
+        for mode in ("assisted", "guided", "direct", "autonomous"):
+            snapshot.return_value = dict(mode=mode, revision=None, tasks=[], sources=[], reports=["private"])
+            context = _campaign_context(db, thread)["campaign"]
+            assert context["mode"] == mode and context["id"] == str(cid)
+            assert context["execution_authority"] is False
+            assert "private" not in str(context)
+        db.get.return_value.campaign_digest = "b" * 64
+        with pytest.raises(HTTPException) as exc:
+            _campaign_context(db, thread)
+        assert exc.value.status_code == 409
+    db.commit.assert_not_called()

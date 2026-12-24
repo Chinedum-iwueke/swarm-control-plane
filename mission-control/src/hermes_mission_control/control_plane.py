@@ -724,11 +724,15 @@ class ControlPlaneClient:
             "GET", f"/v1/conversations/{conversation_id}/work-events", params=params
         )
 
-    async def create_conversation(self, title: str, message: str) -> dict[str, Any]:
+    async def open_campaigns(self) -> list[dict]:
+        return await self._request("GET", "/v1/conversations/campaigns/open")
+
+    async def create_conversation(self, title: str, message: str, *, campaign: dict | None = None) -> dict[str, Any]:
         return await self._request(
             "POST",
             "/v1/conversations",
             json={
+                **({"campaign": campaign} if campaign else {}),
                 "founder_key": "founder:primary",
                 "channel": "mission-control",
                 "title": title,

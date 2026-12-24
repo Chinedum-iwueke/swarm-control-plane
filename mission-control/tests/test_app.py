@@ -1376,3 +1376,26 @@ def test_agent_detail_endpoint_returns_a_safe_paginated_projection(settings):
         "source": "canonical_task_assignment_and_lease_events",
     }
     assert "credential" not in payload["agent"]
+
+
+def test_chat_campaign_reference_only_on_creation(settings: MissionControlSettings):
+    ref = {"id": "33333333-3333-4333-8333-333333333333", "campaign_digest": "a" * 64}
+
+    class CampaignPlane(FakeControlPlane):
+        async def open_campaigns(self):
+            return [ref]
+
+        async def create_conversation(self, title, message, *, campaign=None):
+            assert campaign == ref
+            return {"conversation": {"id": "new"}}
+
+    with TestClient(create_app(settings, control_plane=CampaignPlane())) as client:
+        assert client.get("/api/conversations/campaigns/open").json() == [ref]
+        headers = {"X-Hermes-Intent": "founder-action"}
+        data = dict(title="Campaign", message="What is held?", campaign=ref)
+        assert client.post("/api/conversations", json=data, headers=headers).status_code == 200
+        assert client.post("/api/conversations/new/turns", json={
+            "message": "Switch", "campaign": ref,
+        }, headers=headers).status_code == 422
+        data["campaign"] = {"id": ref["id"], "campaign_digest": "invalid"}
+        assert client.post("/api/conversations", json=data, headers=headers).status_code == 422

@@ -503,7 +503,7 @@ class FounderConversationFormat(StrictModel):
 class FounderConversationReasoningDocument(StrictModel):
     schema_version: Literal[1]
     response_kind: Literal["respond", "needs_clarification", "compile_proposal"]
-    summary: str = Field(min_length=10, max_length=1000)
+    summary: str = Field(min_length=10, max_length=3600)
     interpretation: str = Field(min_length=10, max_length=4000)
     grounding_citations: list[str] = Field(default_factory=list, max_length=20)
     clarification_questions: list[str] = Field(default_factory=list, max_length=20)
@@ -514,6 +514,8 @@ class FounderConversationReasoningDocument(StrictModel):
 
     @model_validator(mode="after")
     def clarification_is_complete(self) -> "FounderConversationReasoningDocument":
+        if self.response_kind != "respond" and len(self.summary) > 1000:
+            raise ValueError("proposal summaries are limited to 1000 characters")
         if self.response_kind == "needs_clarification":
             if not self.clarification_questions or not self.unresolved_fields:
                 raise ValueError(
@@ -526,7 +528,7 @@ class FounderConversationReasoningDocument(StrictModel):
 
 class FounderProposalDocument(StrictModel):
     schema_version: Literal[1]
-    summary: str = Field(min_length=10, max_length=1000)
+    summary: str = Field(min_length=10, max_length=3600)
     interpretation: str = Field(min_length=10, max_length=4000)
     recommended_action: Literal[
         "create_task", "needs_clarification", "decline", "respond"
@@ -545,6 +547,8 @@ class FounderProposalDocument(StrictModel):
 
     @model_validator(mode="after")
     def task_matches_action(self) -> "FounderProposalDocument":
+        if self.recommended_action != "respond" and len(self.summary) > 1000:
+            raise ValueError("proposal summaries are limited to 1000 characters")
         if self.recommended_action == "create_task" and self.proposed_task is None:
             raise ValueError("create_task requires proposed_task")
         if self.recommended_action != "create_task" and self.proposed_task is not None:

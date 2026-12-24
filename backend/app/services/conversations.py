@@ -76,6 +76,7 @@ def create_conversation(
             channel_message_id=payload.channel_message_id,
             reply_to_channel_message_id=payload.reply_to_channel_message_id,
         ),
+        campaign=payload.campaign.model_dump(mode="json") if payload.campaign else None,
     )
     _event(
         db,
@@ -89,7 +90,8 @@ def create_conversation(
 
 
 def append_turn(
-    db: Session, conversation: FounderConversation, payload: ConversationTurnCreate
+    db: Session, conversation: FounderConversation, payload: ConversationTurnCreate,
+    *, campaign: dict | None = None,
 ) -> Task:
     if conversation.founder_key != payload.founder_key:
         raise HTTPException(status_code=404, detail="Conversation not found.")
@@ -153,6 +155,19 @@ def append_turn(
         if payload.reply_to_channel_message_id
         else {},
     )
+    if campaign:
+        if sequence != 1 or payload.channel != "mission-control":
+            raise HTTPException(409, "Choose a campaign when opening a Mission Control thread.")
+        from app.models.alpha_campaign import AlphaCampaign
+        from app.services.research_operations import OPEN
+
+        selected = db.get(AlphaCampaign, uuid.UUID(campaign["id"]))
+        if not selected or selected.status not in OPEN or selected.campaign_digest != campaign["campaign_digest"]:
+            raise HTTPException(409, "Campaign changed. Refresh the campaign picker.")
+        message.detail = {
+            **message.detail,
+            "campaign": {**campaign, "campaign_key": selected.campaign_key},
+        }
     db.add(message)
     # Production sessions disable autoflush; persist the turn before deriving context.
     db.flush()
@@ -316,6 +331,78 @@ def active_conversation(db: Session, founder_key: str) -> FounderConversation | 
     )
 
 
+def _thread_context(db: Session, conversation_id: uuid.UUID) -> list[dict]:
+    recent = db.scalars(
+        select(FounderConversationMessage)
+        .where(FounderConversationMessage.conversation_id == conversation_id)
+        .order_by(FounderConversationMessage.sequence.desc())
+        .limit(20)
+    ).all()
+    return [{"role": row.role, "content": row.content} for row in reversed(recent)]
+
+
+def _work_snapshot(db: Session, conversation_id: uuid.UUID, query: str) -> dict:
+    # Exclude intake prompts and private execution payloads.
+    from sqlalchemy.orm import load_only
+
+    tasks = select(Task).where(Task.task_type != "founder_request").options(load_only(
+        Task.id, Task.conversation_id, Task.task_number, Task.task_type, Task.status,
+        Task.project, Task.assigned_agent_id, Task.updated_at,
+    ))
+    refs = re.findall(r"\b[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+\b", query)[:24]
+    ids = [uuid.UUID(ref) for ref in refs if re.fullmatch(
+        r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", ref
+    )]
+    linked = tasks.where(
+        (Task.conversation_id == conversation_id) | Task.task_number.in_(refs) | Task.id.in_(ids)
+    )
+    rows = {}
+    for statement in (linked, tasks):
+        for task in db.scalars(statement.order_by(Task.updated_at.desc()).limit(10)):
+            rows[str(task.id)] = {
+                "number": task.task_number, "project": task.project,
+                "type": task.task_type, "status": task.status,
+                "agent_id": str(task.assigned_agent_id) if task.assigned_agent_id else None,
+                "updated_at": task.updated_at.isoformat(),
+                "in_thread": task.conversation_id == conversation_id,
+            }
+    return {"as_of": datetime.now(UTC).isoformat(), "recent_and_referenced_tasks": rows}
+
+
+def _campaign_context(db: Session, conversation_id: uuid.UUID) -> dict:
+    from app.models.alpha_campaign import AlphaCampaign
+    from app.services import research_operations
+
+    detail = db.scalar(select(FounderConversationMessage.detail).where(
+        FounderConversationMessage.conversation_id == conversation_id,
+        FounderConversationMessage.sequence == 1,
+    ))
+    ref = (detail or {}).get("campaign")
+    if not ref:
+        return {}
+    campaign = db.get(AlphaCampaign, uuid.UUID(ref["id"]))
+    if not campaign or campaign.campaign_digest != ref["campaign_digest"]:
+        raise HTTPException(409, "Campaign identity changed. Reopen the campaign picker.")
+    snapshot = research_operations.snapshot(db, campaign)
+    return {"campaign": {
+        **ref,
+        "campaign_key": campaign.campaign_key,
+        "phase": campaign.phase,
+        "status": campaign.status,
+        "mode": snapshot["mode"],
+        "revision": snapshot["revision"],
+        "next_action": campaign.next_action,
+        "open_task_count": len(snapshot["tasks"]),
+        "tasks": [
+            {k: str(t[k]) if k == "id" else t[k] for k in (
+                "id", "task_number", "status", "task_type", "attempt_count", "held", "issue"
+            )} for t in snapshot["tasks"][:20]
+        ],
+        "questions": [str(t.get("question") or "")[:600] for t in snapshot["sources"][:8]],
+        "execution_authority": False,
+    }}
+
+
 def _planning_task(
     db: Session, conversation: FounderConversation, messages: list[str], actor: str
 ) -> Task:
@@ -330,10 +417,14 @@ def _planning_task(
         "objective": messages[0],
         "conversation_id": str(conversation.id),
         "conversation_revision": conversation.revision,
-        "conversation_context": messages[-20:],
+        "conversation_context": _thread_context(db, conversation.id),
         "suggested_identifiers": suggested,
         "specification_guide": _specification_guide(conversation.project),
-        "grounding_context": _grounding_context(db, conversation.project, messages[-1]),
+        "grounding_context": {
+            **_grounding_context(db, conversation.project, messages[-1]),
+            **_campaign_context(db, conversation.id),
+            "work": _work_snapshot(db, conversation.id, " ".join(messages[-3:])),
+        },
     }
     task = build_task(
         TaskCreate(
@@ -482,7 +573,16 @@ def _grounding_context(db: Session, project: str | None, query: str) -> dict:
             for item in hypotheses
         ],
         "task_capabilities": [
-            {"slug": item.slug, "machine": item.machine, "capabilities": item.capabilities, "risk_ceiling": item.risk_ceiling}
+            {
+                "id": str(item.id),
+                "slug": item.slug,
+                "machine": item.machine,
+                "capabilities": item.capabilities,
+                "risk_ceiling": item.risk_ceiling,
+                "status": item.status,
+                "last_heartbeat_at": item.last_heartbeat_at.isoformat()
+                if item.last_heartbeat_at else None,
+            }
             for item in agents
         ],
         "active_research_mandates": [

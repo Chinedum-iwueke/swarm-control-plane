@@ -13,7 +13,13 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class CampaignReference(StrictModel):
+    id: uuid.UUID
+    campaign_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class ConversationCreate(StrictModel):
+    campaign: CampaignReference | None = None
     founder_key: str = Field(
         min_length=3, max_length=160, pattern=r"^[A-Za-z0-9][A-Za-z0-9:._-]*$"
     )

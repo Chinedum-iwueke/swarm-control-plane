@@ -109,8 +109,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONPATH=.:src \
 
 Use the existing autonomy pause marker and drain state. A stopped or missing
 drain contract blocks admission. One local lock, one family per invocation;
-no scheduled unit installed by this change. Budget separate CPU and memory
-through capacity admission before enabling unattended operation.
+the opt-in timer below checks capacity before starting a pass.
 
 The worker validates the receipt, bindings and selected trial contracts.
 At most eight log-return survivors and 100,000 exploration bars per family.
@@ -150,8 +149,8 @@ Requires the discovery worker's SWARM_CODEX_HOME, SWARM_CODEX_MODEL,
 SWARM_API_URL and SWARM_AGENT_TOKEN via its protected environment. Uses
 the configured model billing lane and provider permit, never offline
 permit fallback. Run only against a trusted matching Bulletproof checkout.
-No agent token is passed to either child. Do not install an unattended
-timer until capacity admission and provider failure reporting are integrated.
+No agent token is passed to either child. The scheduled worker reports failures locally through systemd and its
+private journal. It does not submit a task receipt on behalf of another worker.
 
 One family shares four planner invocations, three native tool invocations
 and 600 seconds from session creation (including pauses), with a 90-second
@@ -206,3 +205,30 @@ receipts. Those receipts account for 56 evaluated, zero invalid trials and zero 
 candidates across 5m, 15m and 1h representations; final OOS remained closed throughout.
 This is an honest null ledger, not a strategy or alpha result. Serial, calendar,
 change-point and other named family expansions remain separate implementation work.
+
+### VM1 opt-in timer
+
+The publisher drop-in disc010-investigation-publisher.conf enables handoff
+only for newly registered candidate families. Install it alongside the
+invariance-swarm-disc010-investigation service and timer from worker/systemd.
+Create /var/lib/invariance-swarm/disc010-investigation and its pending
+subdirectory as omenka with mode 0700. The publisher hands off private
+tickets to the pending directory owner. Stage Bulletproof 92d0a7d under
+/opt/invariance/disc010-92d0a7d with src, orchestrator and the diagnostic,
+followup, replenishment and exploratory lake scan scripts. Use the pinned
+CLI and protected environments specified in the unit.
+
+Enable the timer with systemctl enable --now invariance-swarm-disc010-investigation.timer.
+It checks every two minutes after completion. Check the service Result and
+journal, blocked directory and sessions on VM1. Each pass needs an active
+unpaused agent, fresh capacity and drain state under 120 seconds old, a free
+slot and 11 GiB available for the 3 GiB service and host reserve. The service
+has one CPU. Up to four distinct families enter reasoning per UTC day.
+Planner failures pause further model sessions for six hours. Check
+provider-failure.json and the affected session before resuming. A global
+provider permit is still required for every model call.
+
+To opt out, stop and disable the timer, remove the publisher drop-in and
+reload systemd. Let an active pass finish or use the autonomy pause control.
+Preserve the queue and daily reservations. This lane cannot approve a
+strategy, alter campaign modes or dispatch a backtest.

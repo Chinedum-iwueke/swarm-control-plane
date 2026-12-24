@@ -512,6 +512,10 @@ def create_app(
     async def report_intervention(campaign_id: UUID, payload: dict) -> dict:
         return await client.campaign_operation(str(campaign_id), payload, intervention=True)
 
+    @app.get("/api/conversations/campaigns/open")
+    async def open_campaigns() -> list[dict]:
+        return await client.open_campaigns()
+
     @app.get("/api/conversations")
     async def conversations() -> list[dict]:
         return await client.conversations()
@@ -532,6 +536,10 @@ def create_app(
 
     @app.post("/api/conversations", dependencies=[Depends(_mutation_intent)])
     async def new_conversation(payload: ConversationCreateRequest) -> dict:
+        if payload.campaign:
+            return await client.create_conversation(
+                payload.title, payload.message, campaign=payload.campaign.model_dump(mode="json")
+            )
         return await client.create_conversation(payload.title, payload.message)
 
     @app.post(

@@ -23,7 +23,13 @@ class IntakeRequest(StrictModel):
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=20)
 
 
+class CampaignReference(StrictModel):
+    id: UUID
+    campaign_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class ConversationCreateRequest(StrictModel):
+    campaign: CampaignReference | None = None
     title: str = Field(min_length=3, max_length=160)
     message: str = Field(min_length=1, max_length=12000)
 

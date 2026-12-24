@@ -115,6 +115,20 @@ def list_conversations(
     return [_response(db, item) for item in items]
 
 
+@router.get("/campaigns/open")
+def open_campaigns(db: Annotated[Session, Depends(get_db)]) -> list[dict]:
+    from app.models.alpha_campaign import AlphaCampaign as Campaign
+    from app.services.research_operations import OPEN
+
+    rows = db.execute(select(
+        Campaign.id, Campaign.campaign_key, Campaign.campaign_digest,
+        Campaign.status, Campaign.phase, Campaign.version, Campaign.next_action,
+    ).where(Campaign.status.in_(OPEN)).order_by(
+        (Campaign.status == "running").desc(), Campaign.created_at.desc()
+    ))
+    return [dict(row._mapping) for row in rows]
+
+
 @router.get("/{conversation_id}/workspace", response_model=ConversationWorkspaceResponse)
 def conversation_workspace(
     conversation_id: uuid.UUID,

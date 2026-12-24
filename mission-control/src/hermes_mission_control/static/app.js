@@ -235,6 +235,7 @@ document.querySelectorAll("[data-conversation-filter]").forEach((button) => butt
 }));
 document.getElementById("conversation-new-events").addEventListener("click", () => {
   state.conversationPendingUpdates = 0;
+  showWork(true);
   renderConversationWork({ revealLatest: true });
 });
 document.querySelectorAll("[data-approval-view]").forEach((button) => button.addEventListener("click", () => {
@@ -242,7 +243,7 @@ document.querySelectorAll("[data-approval-view]").forEach((button) => button.add
   document.querySelectorAll("[data-approval-view]").forEach((item) => item.setAttribute("aria-selected", String(item === button)));
   renderApprovals();
 }));
-document.getElementById("new-conversation-form").addEventListener("submit", submitConversation);
+
 document.getElementById("walkthrough-finding-form").addEventListener("submit", submitWalkthroughFinding);
 document.querySelectorAll("[data-close-dialog]").forEach((button) => {
   button.addEventListener("click", () => button.closest("dialog")?.close());
@@ -749,16 +750,146 @@ function closeInvestorWalkthrough() {
   document.getElementById("walkthrough-coach").hidden = true;
 }
 
+const composer = document.getElementById("conversation-message");
+const threadPanel = document.getElementById("thread-panel");
+const workPanel = document.getElementById("work-panel");
+const compactChat = window.matchMedia("(max-width: 1000px)");
+const drafts = new Map();
+const sending = new Set();
+const sendErrors = new Map();
+let listVersion = 0;
+let composingNew = false;
+let selectedCampaign = null;
+
+function threadCampaign() {
+  if (!state.activeConversationId) return selectedCampaign;
+  const item = state.conversations.find(c => c.id === state.activeConversationId);
+  return item?.messages?.[0]?.detail?.campaign;
+}
+
+function draftKey() {
+  return state.activeConversationId || (selectedCampaign ? "campaign-" + selectedCampaign.id : null);
+}
+let transcriptKey;
+let transcriptVersion;
+let streamVersion = 0;
+
+function showThreads(open) {
+  threadPanel.hidden = !open;
+  document.getElementById("toggle-threads").setAttribute("aria-expanded", String(open));
+}
+
+function showWork(open) {
+  workPanel.hidden = !open;
+  if (open) {
+    state.conversationPendingUpdates = 0;
+    renderConversationWork();
+  }
+  document.getElementById("toggle-work").setAttribute("aria-expanded", String(open));
+  if (open && compactChat.matches) showThreads(false);
+}
+
+function resizeComposer() {
+  composer.style.height = "auto";
+  composer.style.height = composer.scrollHeight + 4 + "px";
+}
+
+showThreads(!compactChat.matches);
+compactChat.addEventListener("change", () => showThreads(!compactChat.matches));
+document.getElementById("toggle-threads").onclick = () => showThreads(threadPanel.hidden);
+document.getElementById("toggle-work").onclick = () => showWork(workPanel.hidden);
+document.querySelectorAll(".thread-starters button").forEach((button) => {
+  button.onclick = () => {
+    composer.value = button.textContent;
+    composer.dispatchEvent(new Event("input"));
+    composer.focus();
+  };
+});
+composer.oninput = () => {
+  if (!state.activeConversationId) composingNew = true;
+  drafts.set(draftKey(), composer.value);
+  resizeComposer();
+};
+composer.onkeydown = (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!event.repeat) composer.form.requestSubmit();
+  }
+};
+
+function selectThread(id, campaign = null) {
+  selectedCampaign = campaign;
+  composingNew = !id;
+  state.activeConversationId = id;
+  if (id) window.localStorage.setItem("hermes.activeConversationId", id);
+  state.conversationWorkspace = null;
+  document.getElementById("conversation-new-events").hidden = true;
+  state.conversationWorkspaceLoading = false;
+  resetConversationEventStream();
+  showWork(false);
+  if (compactChat.matches) showThreads(false);
+  renderConversations();
+  if (id) loadConversationWorkspace();
+  composer.focus();
+}
+
+function renderTranscript(item) {
+  const log = document.getElementById("conversation-messages");
+  const messages = item?.messages || [];
+  const changed = transcriptKey !== draftKey();
+  if (changed) {
+    transcriptKey = draftKey();
+    composer.value = drafts.get(transcriptKey) || "";
+    resizeComposer();
+  }
+  const version = JSON.stringify([messages, item?.status]);
+  if (!changed && transcriptVersion === version) return;
+  transcriptVersion = version;
+  const follow = changed || log.scrollHeight - log.clientHeight - log.scrollTop < 60;
+  log.hidden = !item;
+  document.getElementById("conversation-empty").hidden = Boolean(item);
+  log.innerHTML = messages.map((message) => {
+    const founder = message.role === "founder";
+    const text = escapeHtml(message.content);
+    const body = founder ? text : text.replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g,
+      (_, code, bold) => code ? `<code>${code}</code>` : `<strong>${bold}</strong>`);
+    return `<article class="conversation-message ${founder ? "founder" : "hermes"}">
+      <div><strong>${founder ? "You" : "Hermes"}</strong><span>${escapeHtml(message.channel)} · ${formatDate(message.created_at)}</span></div>
+      <p>${body}</p></article>`;
+  }).join("");
+  if (item && messages.at(-1)?.role === "founder" && ["planning", "collecting"].includes(item.status)) {
+    log.insertAdjacentHTML("beforeend", `<small class="thread-waiting">${item.status === "planning" ? "Hermes is working…" : "Waiting for the planner…"}</small>`);
+  }
+  if (follow) log.scrollTop = log.scrollHeight;
+}
+
+function renderSendState(canWrite) {
+  const key = draftKey();
+  const pending = sending.has(key);
+  const submit = composer.form.querySelector("button[type=submit]");
+  composer.disabled = !canWrite || state.demo;
+  composer.readOnly = pending;
+  submit.disabled = composer.disabled || pending;
+  submit.textContent = pending ? "Sending…" : "Send";
+  const feedback = document.getElementById("thread-feedback");
+  feedback.hidden = !sendErrors.has(key);
+  feedback.textContent = sendErrors.get(key) || "";
+}
+
 async function loadConversations() {
   if (state.demo) return;
+  const version = ++listVersion;
   try {
-    state.conversations = await request("/api/conversations");
-    if (state.activeConversationId && !state.conversations.some((item) => item.id === state.activeConversationId)) state.activeConversationId = null;
-    const retained = window.localStorage.getItem("hermes.activeConversationId");
-    if (!state.activeConversationId && retained && state.conversations.some((item) => item.id === retained)) state.activeConversationId = retained;
-    if (!state.activeConversationId && state.conversations.length) state.activeConversationId = state.conversations[0].id;
+    const items = await request("/api/conversations");
+    if (version !== listVersion) return;
+    state.conversations = items;
+    if (!composingNew && !items.some((item) => item.id === state.activeConversationId)) {
+      const retained = window.localStorage.getItem("hermes.activeConversationId");
+      const current = items.find((item) => item.id === retained) || items[0];
+      if (current || state.activeConversationId) return selectThread(current?.id || null);
+    }
     renderConversations();
-    await loadConversationWorkspace();
+    if (state.activeConversationId && !state.conversationWorkspaceLoading) await loadConversationWorkspace();
   } catch (error) {
     toast(error.message);
   }
@@ -769,7 +900,7 @@ function renderConversations() {
   const openStates = new Set(["collecting", "planning", "needs_clarification", "ready_for_review", "attention_required"]);
   const filtered = state.conversations.filter((item) => {
     const archived = item.status === "archived";
-    const stateMatch = state.conversationFilter === "all" || (state.conversationFilter === "archived" ? archived : openStates.has(item.status));
+    const stateMatch = state.conversationFilter === "all" || (state.conversationFilter === "archived" ? archived : !archived);
     const text = `${item.title} ${item.short_id} ${item.project || ""} ${item.working_summary || ""}`.toLowerCase();
     return stateMatch && (!state.conversationSearch || text.includes(state.conversationSearch));
   });
@@ -780,25 +911,35 @@ function renderConversations() {
       <small>${escapeHtml(item.project || "Unclassified")} · revision ${item.revision}</small>
     </button>`).join("") : empty("No conversation threads yet.");
   document.querySelectorAll("[data-conversation-id]").forEach((button) => button.addEventListener("click", () => {
-    state.activeConversationId = button.dataset.conversationId;
-    window.localStorage.setItem("hermes.activeConversationId", state.activeConversationId);
-    state.conversationWorkspace = null;
-    resetConversationEventStream();
-    renderConversations();
-    loadConversationWorkspace();
+    selectThread(button.dataset.conversationId);
   }));
   const item = state.conversations.find((value) => value.id === state.activeConversationId);
-  document.getElementById("conversation-empty").hidden = Boolean(item);
-  document.getElementById("conversation-detail").hidden = !item;
-  if (!item) return;
+  document.querySelector(".conversation-actions").hidden = !item;
+  const ref = threadCampaign();
+  const controls = document.getElementById("thread-controls");
+  controls.hidden = !ref;
+  controls.textContent = ref ? `Campaign controls · ${ref.campaign_key || ref.id}  ›` : "";
+  controls.title = ref?.id || "";
+  document.querySelector("#conversation-empty h2").textContent = ref ? "Continue this campaign" : "What should we work on?";
+  document.querySelector("#conversation-empty p").textContent = ref
+    ? "Ask about this campaign or open Campaign controls to set its operating mode."
+    : "Ask about the system or propose a change for review.";
+  document.querySelector(".thread-starters button").textContent = ref
+    ? "What is the current stage, what is blocked and what should I do next?"
+    : "Which recent tasks need attention?";
+  renderTranscript(item);
+  renderSendState(!item || openStates.has(item.status));
+  if (!item) {
+    document.getElementById("thread-review").hidden = true;
+    document.getElementById("conversation-title").textContent = "New thread";
+    document.getElementById("conversation-thread-id").textContent = "";
+    document.getElementById("conversation-state").textContent = "";
+    document.getElementById("conversation-new-events").hidden = true;
+    return;
+  }
   document.getElementById("conversation-thread-id").textContent = `${item.short_id} · revision ${item.revision}`;
   document.getElementById("conversation-title").textContent = item.title;
   document.getElementById("conversation-state").textContent = `${humanize(item.status)} · ${item.project || "unclassified"}`;
-  document.getElementById("conversation-messages").innerHTML = (item.messages || []).map((message) => `
-    <article class="conversation-message ${message.role}">
-      <div><strong>${message.role === "founder" ? "Founder" : "Hermes"}</strong><span>${escapeHtml(message.channel)} · ${formatDate(message.created_at)}</span></div>
-      <p>${escapeHtml(message.content).replaceAll("\n", "<br>")}</p>
-    </article>`).join("");
   const spec = item.current_specification || {};
   const unresolved = spec.unresolved_fields || [];
   const defaults = spec.resolved_defaults || [];
@@ -809,8 +950,6 @@ function renderConversations() {
     ${defaults.length ? `<section><strong>Resolved defaults</strong>${bulletList(defaults.map((value) => `${value.field}: ${value.value} — ${value.basis}`), "")}</section>` : ""}`;
   renderConversationWork();
   const canWrite = ["collecting", "planning", "needs_clarification", "ready_for_review", "attention_required"].includes(item.status);
-  document.getElementById("conversation-message").disabled = !canWrite;
-  document.querySelector("#conversation-form button").disabled = !canWrite;
   document.querySelectorAll("[data-conversation-action]").forEach((button) => {
     const resumes = button.dataset.conversationAction === "resume";
     button.hidden = resumes ? !["finished", "stopped"].includes(item.status) : !canWrite;
@@ -824,17 +963,19 @@ async function loadConversationWorkspace() {
     renderConversationWork();
     return;
   }
+  const initial = !state.conversationWorkspace;
+  const version = streamVersion;
   state.conversationWorkspaceLoading = true;
   renderConversationWork();
   try {
     const workspace = await request(`/api/conversations/${conversationId}/workspace`);
-    if (state.activeConversationId !== conversationId) return;
+    if (state.activeConversationId !== conversationId || version !== streamVersion) return;
     state.conversationWorkspace = workspace;
-    await loadConversationWorkEvents({ reset: true });
+    if (initial) await loadConversationWorkEvents({ reset: true });
   } catch (error) {
     if (state.activeConversationId === conversationId) toast(error.message);
   } finally {
-    if (state.activeConversationId === conversationId) {
+    if (state.activeConversationId === conversationId && version === streamVersion) {
       state.conversationWorkspaceLoading = false;
       renderConversationWork();
     }
@@ -842,6 +983,7 @@ async function loadConversationWorkspace() {
 }
 
 function resetConversationEventStream() {
+  streamVersion++;
   window.clearTimeout(state.conversationEventTimer);
   state.conversationWorkEvents = [];
   state.conversationEventIds = new Set();
@@ -852,32 +994,45 @@ function resetConversationEventStream() {
 async function loadConversationWorkEvents({ reset = false } = {}) {
   const conversationId = state.activeConversationId;
   if (state.demo || !conversationId) return;
-  if (reset) resetConversationEventStream();
+  const version = streamVersion;
   const query = new URLSearchParams({ limit: "250" });
   if (state.conversationEventCursor) query.set("after", state.conversationEventCursor);
   try {
     const page = await request(`/api/conversations/${conversationId}/work-events?${query}`);
-    if (state.activeConversationId !== conversationId) return;
+    if (state.activeConversationId !== conversationId || version !== streamVersion) return;
     const unseen = (page.events || []).filter((item) => !state.conversationEventIds.has(item.id));
     unseen.forEach((item) => state.conversationEventIds.add(item.id));
     state.conversationWorkEvents.push(...unseen);
     state.conversationEventCursor = page.next_cursor || state.conversationEventCursor;
-    if (!reset && unseen.length) state.conversationPendingUpdates += unseen.length;
+    if (!reset && unseen.length) {
+      if (workPanel.hidden) state.conversationPendingUpdates += unseen.length;
+      if (state.activeView === "work") loadConversations();
+    }
     renderConversationWork();
     document.getElementById("conversation-live-status").textContent = unseen.length ? `${unseen.length} durable work updates received.` : "Thread is current.";
   } catch (error) {
+    if (version !== streamVersion) return;
     document.getElementById("conversation-live-status").textContent = `Work updates paused: ${error.message}`;
   } finally {
-    window.clearTimeout(state.conversationEventTimer);
-    if (state.activeConversationId === conversationId) state.conversationEventTimer = window.setTimeout(() => loadConversationWorkEvents(), 5000);
+    if (version === streamVersion && state.activeConversationId === conversationId) {
+      window.clearTimeout(state.conversationEventTimer);
+      state.conversationEventTimer = window.setTimeout(() => loadConversationWorkEvents(), 5000);
+    }
   }
 }
 
 function renderConversationWork({ revealLatest = false } = {}) {
+  const review = document.getElementById("thread-review");
+  const current = state.conversations.find((item) => item.id === state.activeConversationId);
+  const proposal = state.conversationWorkspace?.proposals?.find((entry) =>
+    current?.status === "ready_for_review" && current.revision === entry.conversation_revision &&
+    entry.status === "proposed" && entry.proposal?.recommended_action === "create_task");
+  review.hidden = !proposal;
+  review.onclick = proposal ? () => openConversationProposal(proposal.id) : null;
   const progress = document.getElementById("conversation-progress");
   const evidence = document.getElementById("conversation-evidence");
   if (!progress || !evidence) return;
-  if (state.conversationWorkspaceLoading) {
+  if (state.conversationWorkspaceLoading && !state.conversationWorkspace) {
     progress.innerHTML = '<div class="conversation-work-empty">Loading canonical work state…</div>';
     evidence.innerHTML = '<div class="conversation-work-empty">Loading evidence…</div>';
     return;
@@ -891,8 +1046,8 @@ function renderConversationWork({ revealLatest = false } = {}) {
     return;
   }
   const items = state.conversationWorkEvents.length ? state.conversationWorkEvents.map((event) => ({
-    kind: event.task_id ? "task" : event.source_type === "proposal" ? "proposal" : "event",
-    entityId: event.task_id || (event.source_type === "proposal" ? event.source_id : null),
+    kind: ["proposal", "artifact"].includes(event.source_type) ? event.source_type : event.task_id ? "task" : "event",
+    entityId: ["proposal", "artifact"].includes(event.source_type) ? event.source_id : event.task_id,
     label: event.label,
     detail: event.detail,
     state: event.state,
@@ -907,8 +1062,9 @@ function renderConversationWork({ revealLatest = false } = {}) {
       <span><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.detail)} · ${formatDate(item.createdAt)}</small></span>
     </button>`).join("") : '<div class="conversation-work-empty">No linked execution yet.</div>';
   const updateButton = document.getElementById("conversation-new-events");
-  updateButton.hidden = state.conversationPendingUpdates === 0;
-  updateButton.textContent = `${state.conversationPendingUpdates} new work update${state.conversationPendingUpdates === 1 ? "" : "s"}`;
+  const latest = items.findLast((item) => item.label !== "Telegram delivery") || items.at(-1);
+  updateButton.hidden = !latest;
+  updateButton.textContent = latest ? `Work · ${latest.label} · ${humanize(latest.state || latest.category || "update")}${state.conversationPendingUpdates ? " · " + state.conversationPendingUpdates + " new" : ""}  ›` : "";
   if (revealLatest) progress.lastElementChild?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   evidence.innerHTML = (workspace.artifacts || []).length ? workspace.artifacts.map((artifact) => `
     <button class="conversation-evidence-item" type="button" data-work-artifact="${escapeHtml(artifact.id)}">
@@ -985,7 +1141,7 @@ function openConversationTask(id) {
 function openConversationProposal(id) {
   const proposal = (state.conversationWorkspace?.proposals || []).find((item) => String(item.id) === String(id));
   if (!proposal) return;
-  const reviewAction = proposal.status === "proposed"
+  const reviewAction = proposal.status === "proposed" && proposal.proposal.recommended_action === "create_task"
     ? '<div class="detail-actions"><button class="command" id="review-thread-proposal">Open proposal review</button></div>'
     : "";
   openInspector("Thread proposal", proposal.proposal.summary, `
@@ -1010,45 +1166,48 @@ function openConversationArtifact(id) {
 
 function createConversation() {
   if (state.demo) return toast("Actions are disabled in demonstration mode.");
-  document.getElementById("new-conversation-form").reset();
-  document.getElementById("conversation-dialog").showModal();
-}
-
-async function submitConversation(event) {
-  if (event.submitter?.value === "cancel") return;
-  event.preventDefault();
-  if (state.demo) return;
-  const form = new FormData(event.currentTarget);
-  const title = String(form.get("title") || "").trim();
-  const message = String(form.get("message") || "").trim();
-  if (!title || !message) return;
-  const result = await mutate("/api/conversations", { title, message }, "Conversation started.");
-  document.getElementById("conversation-dialog").close();
-  state.activeConversationId = result.conversation.id;
-  state.conversationWorkspace = null;
-  await loadConversations();
+  selectThread(null);
 }
 
 async function continueConversation(event) {
   event.preventDefault();
-  if (state.demo || !state.activeConversationId) return;
-  const textarea = document.getElementById("conversation-message");
-  const submit = event.currentTarget.querySelector("button[type=submit]");
-  const message = textarea.value.trim();
-  if (!message) return;
-  submit.disabled = true;
-  submit.textContent = "Sending…";
-  document.getElementById("conversation-live-status").textContent = "Founder turn is being accepted.";
+  const id = state.activeConversationId;
+  const key = draftKey();
+  const campaign = selectedCampaign ? {id: selectedCampaign.id, campaign_digest: selectedCampaign.campaign_digest} : undefined;
+  const message = composer.value.trim();
+  if (!message || state.demo || composer.disabled || sending.has(key)) return;
+  sending.add(key);
+  sendErrors.delete(key);
+  renderSendState(true);
+  const title = Array.from(message.replace(/\s+/g, " ")).slice(0, 80).join("");
   try {
-    await mutate(`/api/conversations/${state.activeConversationId}/turns`, { message }, "Turn added to this thread.");
-    textarea.value = "";
-    await loadConversations();
+    const result = await request(id ? `/api/conversations/${id}/turns` : "/api/conversations", {
+      method: "POST", headers: intentHeaders,
+      body: JSON.stringify(id ? { message } : { message, campaign, title: Array.from(title).length >= 3 ? title : "New thread" }),
+    });
+    listVersion++;
+    const thread = result.conversation;
+    state.conversations = [thread, ...state.conversations.filter((other) => other.id !== thread.id)];
+    drafts.delete(key);
+    if (draftKey() === key) {
+      composer.value = "";
+      resizeComposer();
+      if (!id) {
+        document.getElementById("conversation-filter").value = "";
+        state.conversationSearch = "";
+        document.querySelector('[data-conversation-filter="open"]').click();
+        selectThread(thread.id);
+      }
+      renderConversations();
+      const log = document.getElementById("conversation-messages");
+      log.scrollTop = log.scrollHeight;
+      composer.focus();
+    }
   } catch (error) {
-    document.getElementById("conversation-live-status").textContent = `Turn was not accepted: ${error.message}`;
-    textarea.focus();
+    sendErrors.set(key, `Could not confirm delivery. Check the thread before resending. ${error.message}`);
   } finally {
-    submit.disabled = false;
-    submit.textContent = "Send";
+    sending.delete(key);
+    renderConversations();
   }
 }
 

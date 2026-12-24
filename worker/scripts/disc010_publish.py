@@ -13,13 +13,17 @@ from pathlib import Path
 import httpx
 
 
-def atomic_json(path: Path, document: dict) -> None:
+def atomic_json(path: Path, document: dict, *, handoff: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(
         "w", encoding="utf-8", dir=path.parent, delete=False
     ) as handle:
         temporary = Path(handle.name)
-        os.chmod(temporary, 0o600)
+        os.fchmod(handle.fileno(), 0o600)
+        if handoff and os.geteuid() == 0:
+            # Only the registration ticket belongs to the unprivileged consumer.
+            owner = path.parent.stat()
+            os.fchown(handle.fileno(), owner.st_uid, owner.st_gid)
         json.dump(document, handle, indent=2, sort_keys=True)
         handle.write("\n")
         handle.flush()
@@ -127,6 +131,7 @@ def publish(
                         "run": Path(item["path"]).parent.name,
                         "registration": item["receipt_id"],
                     },
+                    handoff=True,
                 )
             except OSError:
                 failures += 1
@@ -143,7 +148,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", required=True, type=Path)
     parser.add_argument("--state", required=True, type=Path)
-    parser.add_argument("--discovery-queue", type=Path)
+    parser.add_argument(
+        "--discovery-queue", type=Path, default=os.getenv("DISC010_DISCOVERY_QUEUE")
+    )
     parser.add_argument("--api-url-file", required=True, type=Path)
     parser.add_argument("--token-file", required=True, type=Path)
     args = parser.parse_args()

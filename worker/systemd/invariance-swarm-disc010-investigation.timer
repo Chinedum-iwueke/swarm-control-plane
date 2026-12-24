@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for new registered DISC-010 candidates
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -21,3 +21,9 @@
 #research-desk .desk-comparison :first-child:is(th,td) { text-align:left; width:29% }
 #research-desk .desk-comparison th { font-size:11px }
 @media(max-width:680px) { .desk-modes { grid-template-columns:1fr 1fr } .research-actions { gap:5px } }
+#work #find-campaign { width:100%; margin-bottom:16px; border-radius:10px }
+#work #new-conversation { margin-bottom:6px }
+#work #thread-controls { margin-top:12px; text-align:left; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; flex:none; border-radius:10px }
+#desk-results { margin-top:12px; max-height:55dvh; overflow:auto }
+.campaign-result { display:grid; gap:6px; text-align:left; width:100%; padding:12px; border:0; border-top:1px solid var(--line); color:var(--ink); background:var(--surface); overflow-wrap:anywhere }
+.campaign-result:hover, .campaign-result:focus-visible { background:var(--nav-soft) }

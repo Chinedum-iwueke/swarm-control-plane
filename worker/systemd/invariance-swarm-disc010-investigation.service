@@ -1,0 +1,33 @@
+[Unit]
+Description=Bounded evidence-driven DISC-010 investigation
+After=network-online.target invariance-swarm-alpha-capacity-director.service
+ConditionPathExists=!/home/omenka/.local/state/invariance-swarm/alpha-autonomy.paused
+
+[Service]
+Type=oneshot
+User=omenka
+Group=omenka
+WorkingDirectory=/home/omenka/Projects/swarm-control-plane/worker
+EnvironmentFile=/etc/invariance-swarm/alpha004-intelligence.env
+EnvironmentFile=/etc/invariance-swarm/codex-discovery-runtime.env
+EnvironmentFile=/etc/invariance-swarm/method-model.env
+EnvironmentFile=/etc/invariance-swarm/chat-work-planner.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/home/omenka/Projects/swarm-control-plane/worker/.venv/bin/python scripts/disc010_cycle.py
+TimeoutStartSec=630
+Nice=15
+CPUQuota=100%
+MemoryMax=3G
+TasksMax=160
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+ReadWritePaths=/var/lib/invariance-swarm/disc010-investigation /var/lib/invariance-swarm/codex-discovery-runtime

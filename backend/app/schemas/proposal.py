@@ -302,7 +302,7 @@ class ProposedTask(StrictModel):
 
 class FounderProposalDocument(StrictModel):
     schema_version: Literal[1]
-    summary: str = Field(min_length=10, max_length=1000)
+    summary: str = Field(min_length=10, max_length=3600)
     interpretation: str = Field(min_length=10, max_length=4000)
     recommended_action: ProposalAction
     assumptions: list[str] = Field(default_factory=list, max_length=20)
@@ -319,6 +319,8 @@ class FounderProposalDocument(StrictModel):
 
     @model_validator(mode="after")
     def task_matches_action(self) -> FounderProposalDocument:
+        if self.recommended_action != "respond" and len(self.summary) > 1000:
+            raise ValueError("proposal summaries are limited to 1000 characters")
         if self.recommended_action == "create_task" and self.proposed_task is None:
             raise ValueError("create_task requires proposed_task")
         if self.recommended_action != "create_task" and self.proposed_task is not None:

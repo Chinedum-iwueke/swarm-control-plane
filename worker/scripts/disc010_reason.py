@@ -477,7 +477,9 @@ def session(path, binding, assessment, allowed, permit, planner, measure):
         save("ready")
 
 
-def tick(queue, runs, root, pause, drain, bulletproof, python):
+def tick(
+    queue, runs, root, pause, drain, bulletproof, python, *, admission=None, ticket=None
+):
     if not active(pause, drain):
         return "paused"
     with (queue / "reasoning.lock").open("a") as lock:
@@ -485,7 +487,7 @@ def tick(queue, runs, root, pause, drain, bulletproof, python):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return "busy"
-        ticket = next((queue / "reasoning").glob("*.json"), None)
+        ticket = ticket or next((queue / "reasoning").glob("*.json"), None)
         if ticket is None:
             return "idle"
         if ticket.is_symlink() or ticket.stat().st_size > 4096:
@@ -585,7 +587,7 @@ def tick(queue, runs, root, pause, drain, bulletproof, python):
             queue / "sessions" / ticket.name,
             binding,
             report,
-            lambda: active(pause, drain),
+            lambda: active(pause, drain) and (admission is None or admission()),
             permit,
             choose,
             measure,

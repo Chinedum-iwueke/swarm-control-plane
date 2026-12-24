@@ -36,6 +36,7 @@ async def _run_once(settings: PlannerSettings) -> int:
         model=settings.swarm_codex_model,
         timeout_seconds=settings.swarm_planner_timeout_seconds,
         working_directory=settings.swarm_planner_workspace,
+        source_index=settings.swarm_planner_source_index,
     )
     async with SwarmAPIClient(worker_settings) as api:
         outcome = await FounderIntakePlannerService(

@@ -207,36 +207,48 @@
       </section>
 
       <section id="work" class="view">
-        <div class="section-heading">
-          <div><p class="eyebrow">Conversational founder intake</p><h1>Chat &amp; Work</h1><p class="heading-context">Develop one governed job from intent through evidence</p></div>
-          <button class="command" id="new-conversation">＋ New thread</button>
-        </div>
         <div class="conversation-workspace">
-          <aside class="conversation-list-panel" aria-label="Conversation threads">
-            <div class="band-heading"><div><p class="section-kicker">Threads</p><h2>Founder work</h2></div><button class="icon-button" id="refresh-conversations" title="Refresh conversations" aria-label="Refresh conversations">↻</button></div>
+          <aside class="conversation-list-panel" id="thread-panel" aria-label="Conversation threads">
+            <div class="band-heading"><h1>Chat &amp; Work</h1><button class="icon-button" id="refresh-conversations" title="Refresh conversations" aria-label="Refresh conversations">↻</button></div>
+            <button class="command" id="new-conversation">＋ New thread</button>
+            <button class="secondary" id="find-campaign">Find a campaign</button>
             <label class="conversation-search"><span class="visually-hidden">Search threads</span><input id="conversation-filter" type="search" placeholder="Search threads" autocomplete="off"></label>
-            <div class="conversation-list-tabs" role="tablist" aria-label="Thread state"><button type="button" role="tab" aria-selected="true" data-conversation-filter="open">Open</button><button type="button" role="tab" aria-selected="false" data-conversation-filter="archived">Archived</button><button type="button" role="tab" aria-selected="false" data-conversation-filter="all">All</button></div>
+            <div class="conversation-list-tabs" role="tablist" aria-label="Thread state"><button type="button" role="tab" aria-selected="true" data-conversation-filter="open">Recent</button><button type="button" role="tab" aria-selected="false" data-conversation-filter="archived">Archived</button><button type="button" role="tab" aria-selected="false" data-conversation-filter="all">All</button></div>
             <div id="conversation-list" class="conversation-list"></div>
           </aside>
           <section class="conversation-main">
             <p id="conversation-live-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
-            <div id="conversation-empty" class="empty-state">Start a thread to give Hermes a task in plain English.</div>
-            <div id="conversation-detail" hidden>
+
+            <div id="conversation-detail">
               <header class="conversation-header">
-                <div><p class="section-kicker" id="conversation-thread-id">Thread</p><h2 id="conversation-title">Conversation</h2><p id="conversation-state"></p></div>
-                <div class="conversation-actions"><button class="secondary" data-conversation-action="resume" hidden>Resume</button><button class="secondary" data-conversation-action="finish">Finish</button><button class="secondary danger" data-conversation-action="stop">Stop</button></div>
+                <button id="toggle-threads" class="secondary" aria-controls="thread-panel" aria-expanded="true">Threads</button>
+                <div class="thread-heading"><p class="section-kicker" id="conversation-thread-id"></p><h2 id="conversation-title">New thread</h2><p id="conversation-state"></p></div>
+                <div class="conversation-actions" hidden><button class="secondary" id="toggle-work" aria-expanded="false" aria-controls="work-panel">Work</button><button class="secondary" data-conversation-action="resume" hidden>Resume</button><button class="secondary" data-conversation-action="finish">Finish</button><button class="secondary danger" data-conversation-action="stop">Stop</button></div>
               </header>
               <div class="conversation-body">
                 <div class="conversation-dialogue">
-                  <div id="conversation-messages" class="conversation-messages"></div>
+                  <button id="thread-controls" class="secondary" type="button" hidden></button>
+                  <div id="conversation-empty">
+                    <h2>What should we work on?</h2>
+                    <p>Ask about the system or propose a change for review.</p>
+                    <div class="thread-starters">
+                      <button>Which recent tasks need attention?</button>
+                      <button>Trace a founder request from Mission Control to the planner.</button>
+                      <button>What research data can the agents use today?</button>
+                    </div>
+                  </div>
+                  <div id="conversation-messages" class="conversation-messages" role="log" aria-label="Messages" hidden></div>
                   <button id="conversation-new-events" class="conversation-new-events" type="button" hidden>New work updates</button>
+                  <button id="thread-review" type="button" class="secondary" hidden>Review proposed task →</button>
                   <form id="conversation-form" class="conversation-composer">
-                    <label for="conversation-message">Continue this thread</label>
-                    <textarea id="conversation-message" required maxlength="12000" placeholder="Answer a clarification, refine scope, or ask Hermes to choose reasonable defaults..."></textarea>
+                    <label for="conversation-message" class="visually-hidden">Message Hermes</label>
+                    <textarea id="conversation-message" rows="1" required maxlength="12000" placeholder="Ask Hermes or describe a task…" aria-describedby="send-help"></textarea>
+                    <span id="send-help">Enter to send · Shift + Enter for a new line</span>
                     <button class="command" type="submit">Send</button>
                   </form>
+                  <p id="thread-feedback" role="alert" hidden></p>
                 </div>
-                <aside class="conversation-work-rail" aria-label="Thread specification and execution">
+                <aside id="work-panel" class="conversation-work-rail" aria-label="Thread specification and execution" hidden>
                   <section id="conversation-specification" class="conversation-specification"></section>
                   <section class="conversation-progress-panel">
                     <div class="band-heading"><div><p class="section-kicker">Execution</p><h3>Work timeline</h3></div><span id="conversation-progress-count" class="count">0</span></div>
@@ -686,16 +698,6 @@
       <label>Acceptance criteria<textarea name="criteria" placeholder="One verifiable criterion per line"></textarea></label>
       <div class="safety-note"><strong>Structured request</strong><span>This form cannot submit shell commands or bypass worker policy.</span></div>
       <div class="dialog-actions"><button value="cancel" class="secondary">Cancel</button><button type="submit" value="default" class="command">Submit request</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="conversation-dialog" class="modal conversation-dialog">
-    <form id="new-conversation-form" method="dialog">
-      <div class="dialog-heading"><div><p class="section-kicker">Canonical founder thread</p><h2>Start new work</h2></div><button type="button" class="icon-button close" data-close-dialog aria-label="Close" title="Close">×</button></div>
-      <label>Thread name<input name="title" required minlength="3" maxlength="160" placeholder="BTC weekend liquidity research"></label>
-      <label>What should Hermes accomplish?<textarea name="message" required minlength="1" maxlength="12000" placeholder="Describe the outcome in plain English. Hermes will ask only for details it cannot safely infer."></textarea></label>
-      <div class="safety-note"><strong>Governed conversation</strong><span>Discussion does not execute work. Hermes produces a reviewable specification, proposal, approval state, and evidence trail.</span></div>
-      <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>Cancel</button><button type="submit" value="default" class="command">Start thread</button></div>
     </form>
   </dialog>
 
