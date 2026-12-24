@@ -1129,3 +1129,22 @@ async def test_canonical_source_content_client_uses_evidence_access_routes(
         "/v1/research/evidence/objects/object-id",
         "/v1/research/evidence/objects/object-id/lineage",
     ]
+
+
+@pytest.mark.asyncio
+async def test_chat_mandates_fetch_compact_overview_and_keep_review_scope(
+    settings: MissionControlSettings,
+) -> None:
+    pending = {"status": "awaiting_approval", "specification": {"scope": "review"}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/v1/research/alpha-discovery/overview"
+        assert request.url.params["compact"] == "true"
+        return httpx.Response(200, json={"mandates": [pending], "cycles": []})
+
+    client = ControlPlaneClient(settings, transport=httpx.MockTransport(handler))
+    try:
+        assert await client.alpha_mandates() == [pending]
+    finally:
+        await client.close()

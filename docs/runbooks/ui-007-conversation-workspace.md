@@ -96,3 +96,19 @@ Check the pinned Codex executable, protected discovery runtime, model
 environment and source index before starting. Enable the founder planner
 at boot. Monitor planner and capacity executor heartbeats and renew the
 existing scoped identities and credentials before expiry.
+
+## Mandates in Chat & Work
+
+Choose Threads → Research mandates, send `/mandates` in the composer or
+open Review and approve mandates from a hypothesis proposal. The command
+opens a local dialog without sending a planner turn. Select a pending
+mandate or prepare one from a canonical template. Preparation copies the
+scope and budget and starts the seven or thirty day validity period.
+
+Review the exact digest, dates, scope, budget and no-capital boundary.
+Provide a rationale and acknowledge the review before choosing Approve
+and activate. The control plane activates the reviewed mandate in that
+same action. A canonical approval supersedes all other pending and active
+canonical mandates. Thematic mandates retain their own lifecycle.
+Close the manager to return to the original proposal. Materializing a
+task requires a separate decision.

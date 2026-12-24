@@ -407,6 +407,10 @@ def create_app(
     async def scientific_adjudication(request: Request) -> dict:
         return await client.adjudicate_scientific_representation(await request.json())
 
+    @app.get("/api/research/alpha-discovery/mandates")
+    async def alpha_mandates() -> list[dict]:
+        return await client.alpha_mandates()
+
     @app.post(
         "/api/research/alpha-discovery/mandates/{mandate_id}/approve",
         dependencies=[Depends(_mutation_intent)],

@@ -1399,3 +1399,27 @@ def test_chat_campaign_reference_only_on_creation(settings: MissionControlSettin
         }, headers=headers).status_code == 422
         data["campaign"] = {"id": ref["id"], "campaign_digest": "invalid"}
         assert client.post("/api/conversations", json=data, headers=headers).status_code == 422
+
+
+def test_chat_mandates_require_explicit_approval(settings: MissionControlSettings):
+    base = "/api/research/alpha-discovery/mandates"
+    pending = {"id": "pending", "mandate_digest": "a" * 64, "status": "awaiting_approval"}
+    payload = {"expected_mandate_digest": "a" * 64, "reason": "Review bounded study."}
+    approvals = []
+
+    class MandatePlane(FakeControlPlane):
+        async def alpha_mandates(self):
+            return [pending]
+
+        async def approve_alpha_mandate(self, mandate_id, data):
+            approvals.append((mandate_id, data))
+            return {**pending, "status": "active"}
+
+    with TestClient(create_app(settings, control_plane=MandatePlane())) as client:
+        assert client.get(base).json() == [pending]
+        path = base + "/pending/approve"
+        assert client.post(path, json=payload).status_code == 403
+        assert not approvals
+        response = client.post(path, json=payload, headers={"X-Hermes-Intent": "founder-action"})
+        assert response.json()["status"] == "active"
+        assert approvals == [("pending", payload)]

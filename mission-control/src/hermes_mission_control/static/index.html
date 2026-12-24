@@ -212,6 +212,7 @@
             <div class="band-heading"><h1>Chat &amp; Work</h1><button class="icon-button" id="refresh-conversations" title="Refresh conversations" aria-label="Refresh conversations">↻</button></div>
             <button class="command" id="new-conversation">＋ New thread</button>
             <button class="secondary" id="find-campaign">Find a campaign</button>
+            <button class="secondary" id="chat-mandates" aria-haspopup="dialog">Research mandates</button>
             <label class="conversation-search"><span class="visually-hidden">Search threads</span><input id="conversation-filter" type="search" placeholder="Search threads" autocomplete="off"></label>
             <div class="conversation-list-tabs" role="tablist" aria-label="Thread state"><button type="button" role="tab" aria-selected="true" data-conversation-filter="open">Recent</button><button type="button" role="tab" aria-selected="false" data-conversation-filter="archived">Archived</button><button type="button" role="tab" aria-selected="false" data-conversation-filter="all">All</button></div>
             <div id="conversation-list" class="conversation-list"></div>
@@ -724,6 +725,7 @@
       <section id="proposal-mandate-panel" class="proposal-mandate-panel" aria-labelledby="proposal-mandate-title" hidden>
         <div class="mandate-workbench-heading"><div><p class="section-kicker">Materialization authority</p><h3 id="proposal-mandate-title">Bind an active research mandate</h3></div><span id="proposal-mandate-state" class="count" aria-live="polite">Required</span></div>
         <p class="muted">Choose an active mandate or prepare bounded authority here.</p>
+        <button type="button" id="proposal-manage-mandates" class="secondary">Review and approve mandates</button>
         <label>Active mandate<select name="mandate_id"></select></label>
         <div id="proposal-mandate-create" class="proposal-mandate-create" hidden>
           <label>Cadence<select name="mandate_cadence"><option value="weekly">Weekly · 7 days</option><option value="monthly">Monthly · 30 days</option></select></label>
@@ -738,16 +740,31 @@
     </form>
   </dialog>
 
+  <dialog id="chat-mandate-dialog" class="modal decision-modal" aria-labelledby="chat-mandate-title">
+    <form id="chat-mandate-form">
+      <div class="dialog-heading"><div><p class="section-kicker">Chat &amp; Work</p><h2 id="chat-mandate-title">Research mandates</h2></div><button type="button" id="close-chat-mandates" class="icon-button close" aria-label="Close">×</button></div>
+      <div id="chat-mandate-list"></div>
+      <fieldset disabled>
+        <legend>Prepare a new mandate</legend>
+        <p class="muted">Renew a template with its existing scope and budget. Approval is a separate step.</p>
+        <label>Canonical template<select name="source_mandate_id" required></select></label>
+        <label>Duration<select name="cadence"><option value="weekly">Weekly · 7 days</option><option value="monthly">Monthly · 30 days</option></select></label>
+        <label>Research objective<textarea name="objective" required minlength="20" maxlength="4000" rows="4"></textarea></label>
+        <button type="submit" class="command">Prepare for review</button>
+      </fieldset>
+      <div id="chat-mandate-feedback" class="mandate-feedback" role="status"></div>
+    </form>
+  </dialog>
   <dialog id="mandate-dialog" class="modal decision-modal">
     <form id="mandate-approval-form" method="dialog">
-      <div class="dialog-heading"><div><p class="section-kicker">No-capital research authority</p><h2>Activate mandate</h2></div><button value="cancel" class="icon-button close" aria-label="Close" title="Close">×</button></div>
+      <div class="dialog-heading"><div><p class="section-kicker">No-capital research authority</p><h2>Approve and activate</h2></div><button value="cancel" formnovalidate class="icon-button close" aria-label="Close" title="Close">×</button></div>
       <div id="mandate-approval-summary" class="decision-summary"></div>
       <input type="hidden" name="mandate_id">
       <input type="hidden" name="mandate_digest">
       <label>Activation rationale<textarea name="reason" required minlength="10" maxlength="2000" placeholder="Record why this research boundary is appropriate."></textarea></label>
       <label class="decision-acknowledgement"><input type="checkbox" name="digest_acknowledged" value="yes" required> <span>I reviewed the exact digest, duration, scope, and no-capital boundary.</span></label>
       <p id="mandate-approval-error" class="decision-error" role="alert" aria-live="assertive" hidden></p>
-      <div class="dialog-actions"><button value="cancel" class="secondary">Cancel</button><button type="submit" value="default" class="command">Activate mandate</button></div>
+      <div class="dialog-actions"><button value="cancel" formnovalidate class="secondary">Cancel</button><button type="submit" value="default" class="command">Approve and activate</button></div>
     </form>
   </dialog>
 

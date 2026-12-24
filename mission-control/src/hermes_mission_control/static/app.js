@@ -329,7 +329,7 @@ document.getElementById("proposal-form").addEventListener("submit", async (event
   const payload = { reason: form.get("reason") };
   const mandatePanel = document.getElementById("proposal-mandate-panel");
   if (action === "materialize" && !mandatePanel.hidden) {
-    const mandate = alphaMandates().find((item) => item.id === form.get("mandate_id") && item.status === "active");
+    const mandate = alphaMandates().find((item) => item.id === form.get("mandate_id") && item.status === "active" && currentMandate(item));
     if (!mandate) {
       setMandateFeedback("proposal-mandate-feedback", "Select or activate a bounded research mandate before materialization.", "error");
       return;
@@ -406,12 +406,30 @@ document.getElementById("mandate-approval-form").addEventListener("submit", asyn
   button.disabled = true;
   button.textContent = "Activating…";
   try {
-    await mutate(`/api/research/alpha-discovery/mandates/${form.get("mandate_id")}/approve`, {
+    const activated = await mutate(`/api/research/alpha-discovery/mandates/${form.get("mandate_id")}/approve`, {
       expected_mandate_digest: form.get("mandate_digest"),
       reason,
     }, "No-capital research mandate activated.");
     document.getElementById("mandate-dialog").close();
-    await loadDashboard();
+    if (mandateManager.open) {
+      // Approval supersedes other canonical entries. Show the server-confirmed result.
+      mandateRows = mandateRows.filter(item => item.id !== activated.id);
+      if (alphaMandateKind(activated) !== "thematic") {
+        for (const item of mandateRows) {
+          if (alphaMandateKind(item) !== "thematic" && ["active", "awaiting_approval"].includes(item.status)) {
+            item.status = "superseded";
+          }
+        }
+      }
+      mandateRows.unshift(activated);
+      renderChatMandates();
+      setMandateFeedback("chat-mandate-feedback", "Approved and active. Task materialization remains separate.", "success");
+    }
+    if (state.dashboard?.alpha_discovery && alphaMandateKind(activated) !== "thematic") {
+      state.dashboard.alpha_discovery.mandates = [activated, ...alphaMandates().filter(item =>
+        item.id !== activated.id && (alphaMandateKind(item) === "thematic" || !["active", "awaiting_approval"].includes(item.status)))];
+    }
+    void loadDashboard({silent:true});
     if (document.getElementById("proposal-dialog").open && !document.getElementById("proposal-mandate-panel").hidden) {
       renderProposalMandatePanel(form.get("mandate_id"));
     }
@@ -420,7 +438,7 @@ document.getElementById("mandate-approval-form").addEventListener("submit", asyn
     error.hidden = false;
   } finally {
     button.disabled = false;
-    button.textContent = "Activate mandate";
+    button.textContent = "Approve and activate";
   }
 });
 
@@ -1176,6 +1194,11 @@ async function continueConversation(event) {
   const campaign = selectedCampaign ? {id: selectedCampaign.id, campaign_digest: selectedCampaign.campaign_digest} : undefined;
   const message = composer.value.trim();
   if (!message || state.demo || composer.disabled || sending.has(key)) return;
+  if (message.toLowerCase() === "/mandates") {
+    composer.value = "";
+    composer.dispatchEvent(new Event("input"));
+    return openChatMandates();
+  }
   sending.add(key);
   sendErrors.delete(key);
   renderSendState(true);
@@ -2775,6 +2798,81 @@ for (const id of ["backtest-view", "backtest-tier"]) {
 document.getElementById("backtest-previous").addEventListener("click", () => { state.backtestOffset = Math.max(0, state.backtestOffset - 50); loadBacktests(); });
 document.getElementById("backtest-next").addEventListener("click", () => { state.backtestOffset += 50; loadBacktests(); });
 
+const mandateManager = document.getElementById("chat-mandate-dialog");
+const mandateForm = document.getElementById("chat-mandate-form");
+let mandateRows = [];
+let mandateRead = 0;
+
+function currentMandate(item) {
+  return Date.parse(item.valid_from) <= Date.now() && Date.now() < Date.parse(item.valid_until);
+}
+
+function renderChatMandates() {
+  const rows = mandateRows.filter(currentMandate);
+  const active = rows.filter(item => item.status === "active");
+  const pending = rows.filter(item => item.status === "awaiting_approval");
+  const list = document.getElementById("chat-mandate-list");
+  list.innerHTML = (active.length ? "" : "<p>No active mandate.</p>") +
+    [...active, ...pending].map(item => `<article>
+      <strong>${escapeHtml(item.mandate_key)}</strong>
+      <p>${escapeHtml(item.objective)}</p>
+      <p class="muted">${humanize(item.status)} · Until ${formatDate(item.valid_until)} · ${shortHash(item.mandate_digest)}</p>
+      ${item.status === "awaiting_approval" ? '<button type="button" class="secondary">Review for approval</button>' : ""}
+    </article>`).join("");
+  list.querySelectorAll("button").forEach((button, i) => {
+    button.onclick = () => openMandateApproval(pending[i]);
+  });
+  const templates = canonicalMandateTemplates(mandateRows);
+  const source = mandateForm.elements.source_mandate_id;
+  source.innerHTML = templates.map(mandateOption).join("");
+  mandateForm.querySelector("fieldset").disabled = !templates.length;
+  source.onchange = () => {
+    mandateForm.elements.objective.value = templates.find(item => item.id === source.value)?.objective || "";
+  };
+  source.onchange();
+  setMandateFeedback("chat-mandate-feedback", templates.length ? "" : "No canonical template available.");
+}
+
+async function openChatMandates() {
+  if (state.demo) return toast("Mandates are unavailable in demonstration mode.");
+  const read = ++mandateRead;
+  mandateRows = [];
+  mandateForm.reset();
+  mandateForm.querySelector("fieldset").disabled = true;
+  document.getElementById("chat-mandate-list").textContent = "Loading mandates…";
+  setMandateFeedback("chat-mandate-feedback", "");
+  mandateManager.showModal();
+  try {
+    const rows = await request("/api/research/alpha-discovery/mandates", {cache:"no-store"});
+    if (read !== mandateRead || !mandateManager.open) return;
+    mandateRows = rows;
+    renderChatMandates();
+  } catch (error) {
+    if (read === mandateRead) document.getElementById("chat-mandate-list").textContent = error.message;
+  }
+}
+
+document.getElementById("chat-mandates").onclick = openChatMandates;
+document.getElementById("proposal-manage-mandates").onclick = openChatMandates;
+document.getElementById("close-chat-mandates").onclick = () => mandateManager.close();
+mandateForm.onsubmit = async event => {
+  event.preventDefault();
+  if (state.demo || mandateForm.getAttribute("aria-busy") === "true") return;
+  const data = new FormData(mandateForm);
+  mandateForm.setAttribute("aria-busy", "true");
+  mandateForm.querySelector("fieldset").disabled = true;
+  try {
+    await prepareAlphaMandate({
+      sourceId: data.get("source_mandate_id"), cadence: data.get("cadence"),
+      objective: data.get("objective"), feedbackId: "chat-mandate-feedback",
+      rows: mandateRows,
+    });
+  } finally {
+    mandateForm.removeAttribute("aria-busy");
+    mandateForm.querySelector("fieldset").disabled = !canonicalMandateTemplates(mandateRows).length;
+  }
+};
+
 function alphaMandates() {
   return state.dashboard?.alpha_discovery?.mandates || [];
 }
@@ -2783,9 +2881,9 @@ function alphaMandateKind(mandate) {
   return mandate?.specification?.mandate_kind || "canonical_weekly";
 }
 
-function canonicalMandateTemplates() {
+function canonicalMandateTemplates(rows = alphaMandates()) {
   const rank = { active: 0, awaiting_approval: 1, superseded: 2, expired: 3 };
-  return alphaMandates()
+  return rows
     .filter((item) => ["canonical_weekly", "canonical_monthly"].includes(alphaMandateKind(item)))
     .sort((left, right) => (rank[left.status] ?? 9) - (rank[right.status] ?? 9) || new Date(right.created_at) - new Date(left.created_at));
 }
@@ -2804,7 +2902,7 @@ function setMandateFeedback(id, message, tone = "") {
 
 function renderMandateWorkbench() {
   const mandates = alphaMandates();
-  const active = mandates.filter((item) => item.status === "active" && ["canonical_weekly", "canonical_monthly"].includes(alphaMandateKind(item)));
+  const active = mandates.filter((item) => item.status === "active" && currentMandate(item) && ["canonical_weekly", "canonical_monthly"].includes(alphaMandateKind(item)));
   const templates = canonicalMandateTemplates();
   const select = document.querySelector("#alpha-mandate-form [name='source_mandate_id']");
   const objective = document.querySelector("#alpha-mandate-form [name='objective']");
@@ -2819,8 +2917,8 @@ function renderMandateWorkbench() {
     : "Discovery can retain ideas, but materialization and execution pause until an exact bounded mandate is activated.";
 }
 
-async function prepareAlphaMandate({ sourceId, cadence, objective, feedbackId }) {
-  const source = alphaMandates().find((item) => item.id === sourceId);
+async function prepareAlphaMandate({ sourceId, cadence, objective, feedbackId, rows = alphaMandates() }) {
+  const source = rows.find((item) => item.id === sourceId);
   const normalizedObjective = String(objective || "").trim();
   if (!source) {
     setMandateFeedback(feedbackId, "Choose a canonical mandate template first.", "error");
@@ -2838,7 +2936,13 @@ async function prepareAlphaMandate({ sourceId, cadence, objective, feedbackId })
       cadence,
       objective: normalizedObjective,
     }, `${humanize(cadence)} mandate prepared for exact-digest review.`);
-    await loadDashboard();
+    if (feedbackId === "chat-mandate-feedback") {
+      if (!mandateManager.open || rows !== mandateRows) return prepared;
+      mandateRows.unshift(prepared);
+      renderChatMandates();
+    } else {
+      await loadDashboard();
+    }
     setMandateFeedback(feedbackId, `${prepared.mandate_key} is prepared. Review and activate its exact digest before use.`, "success");
     openMandateApproval(prepared);
     return prepared;
@@ -2855,15 +2959,18 @@ function openMandateApproval(mandate) {
   form.elements.mandate_id.value = mandate.id;
   form.elements.mandate_digest.value = mandate.mandate_digest;
   document.getElementById("mandate-approval-error").hidden = true;
-  const cadence = alphaMandateKind(mandate) === "canonical_monthly" ? "Monthly · 30 days" : "Weekly · 7 days";
-  document.getElementById("mandate-approval-summary").innerHTML = `<p><strong>${escapeHtml(mandate.objective)}</strong></p><dl><dt>Cadence</dt><dd>${cadence}</dd><dt>Valid until</dt><dd>${formatDate(mandate.valid_until)}</dd><dt>Authority</dt><dd>No capital, orders, shadow admission, code changes, or self-evaluation</dd><dt>Exact digest</dt><dd class="mono">${escapeHtml(mandate.mandate_digest)}</dd></dl>`;
+  const canonical = alphaMandateKind(mandate) !== "thematic";
+  const cadence = canonical ? humanize(alphaMandateKind(mandate)) : "Thematic";
+  document.getElementById("mandate-approval-summary").innerHTML = `<p><strong>${escapeHtml(mandate.objective)}</strong></p><dl><dt>Mandate</dt><dd>${escapeHtml(mandate.mandate_key)}</dd><dt>Cadence</dt><dd>${escapeHtml(cadence)}</dd><dt>Valid from</dt><dd>${formatDate(mandate.valid_from)}</dd><dt>Valid until</dt><dd>${formatDate(mandate.valid_until)}</dd><dt>Authority</dt><dd>No capital, orders, shadow admission, code changes, or self-evaluation</dd><dt>Exact digest</dt><dd class="mono">${escapeHtml(mandate.mandate_digest)}</dd></dl>
+    ${canonical ? "<p>Approval immediately activates this mandate and supersedes all other active or pending weekly and monthly mandates.</p>" : ""}
+    <details><summary>Review scope and budget</summary><pre>${escapeHtml(JSON.stringify({specification: mandate.specification, budget: mandate.budget}, null, 2))}</pre></details>`;
   document.getElementById("mandate-dialog").showModal();
 }
 
 function renderProposalMandatePanel(preferredMandateId = null) {
   const form = document.getElementById("proposal-form");
-  const active = alphaMandates().filter((item) => item.status === "active" && ["canonical_weekly", "canonical_monthly"].includes(alphaMandateKind(item)));
-  const awaiting = alphaMandates().filter((item) => item.status === "awaiting_approval" && ["canonical_weekly", "canonical_monthly"].includes(alphaMandateKind(item)));
+  const active = alphaMandates().filter((item) => item.status === "active" && currentMandate(item) && ["canonical_weekly", "canonical_monthly"].includes(alphaMandateKind(item)));
+  const awaiting = alphaMandates().filter((item) => item.status === "awaiting_approval" && currentMandate(item) && ["canonical_weekly", "canonical_monthly"].includes(alphaMandateKind(item)));
   const templates = canonicalMandateTemplates();
   const activeSelect = form.elements.mandate_id;
   activeSelect.innerHTML = active.length ? active.map(mandateOption).join("") : '<option value="">No active mandate</option>';

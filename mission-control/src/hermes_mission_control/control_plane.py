@@ -415,6 +415,14 @@ class ControlPlaneClient:
             "POST", "/v1/research/scientific-fidelity/adjudications", json=payload
         )
 
+    async def alpha_mandates(self) -> list[dict[str, Any]]:
+        # Compact overview keeps pending specifications intact and omits
+        # historical payloads that can overwhelm the operator connection.
+        overview = await self._request(
+            "GET", "/v1/research/alpha-discovery/overview?compact=true"
+        )
+        return overview["mandates"]
+
     async def approve_alpha_mandate(
         self, mandate_id: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
