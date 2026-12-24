@@ -239,6 +239,11 @@ Default selection remains filesystem order, not FIFO. For commissioning set
 `SWARM_DISC010_ALLOCATION=decision-v1` in the investigation service only.
 Remove it to revert selection. The unit uses the checkout; let active sessions
 finish before changing source. Pending approved backtests have priority.
+The approved_backtests queue also carries DISC-010 screens. Under decision-v1,
+require a read-only queue check matching the capacity snapshot. Only a peer-only
+backlog of up to three screens can coexist with investigation; reserve six
+additional slots for the next screen. Missing queue access, a mixed queue or
+disagreement blocks admission.
 
 One tick runs at most one native assessment or one session. Compare up to
 four oldest assessed families; finish reservations first. Stop waiting for

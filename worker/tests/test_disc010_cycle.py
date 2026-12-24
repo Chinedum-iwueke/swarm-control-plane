@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -40,6 +41,46 @@ def test_daily_reservations_allow_resume_and_reset(tmp_path):
     assert worker.reserve(tmp_path, "a", 11)
     assert not worker.reserve(tmp_path, "e", 11)
     assert worker.reserve(tmp_path, "e", 86400)
+
+
+def test_pending_screens_never_hide_backtests(tmp_path):
+    path = tmp_path / "queue.sqlite"
+    assert worker.pending_screens(path) is None
+    assert not path.exists()
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE queues(queue_name,status,item_type)")
+    for kind, expected in (
+        ("disc010_signal_screen", 1),
+        ("disc010_signal_screen", 2),
+        ("governed_alpha_assignment", None),
+    ):
+        db.execute(
+            "INSERT INTO queues VALUES ('approved_backtests','PENDING',?)", (kind,)
+        )
+        db.commit()
+        assert worker.pending_screens(path) == expected
+    db.close()
+
+
+def test_peer_admission_needs_agreement_and_capacity_for_next_screen():
+    stamp = "1970-01-01T00:00:00Z"
+    drain = {
+        "synchronized_at": stamp,
+        "new_native_jobs_blocked": False,
+        "new_control_plane_leases_blocked": False,
+    }
+    capacity = {
+        "updated_at": stamp,
+        "memory": {"available_gb": 15},
+        "admission": {"mode": "active", "paused": False},
+        "queue_counts": {"PENDING": 2},
+        "worker_slots": {"target": 16, "running": 6, "external_locked": 0, "paused": 0},
+    }
+    assert worker.admitted(capacity, drain, 1, screens=2)
+    for screens in (None, 0, 1):
+        assert not worker.admitted(capacity, drain, 1, screens=screens)
+    capacity["worker_slots"]["running"] = 10
+    assert not worker.admitted(capacity, drain, 1, screens=2)
 
 
 def test_release_preflight_preserves_pins_before_charge(tmp_path, monkeypatch):

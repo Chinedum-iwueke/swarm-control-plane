@@ -3,9 +3,11 @@
 import fcntl
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from heapq import nsmallest
 from pathlib import Path
@@ -37,7 +39,23 @@ PYTHON = Path("/home/omenka/Projects/bulletproof_bt/.venv/bin/python")
 DATA = PYTHON.parents[2] / "research_data"
 
 
-def admitted(capacity, drain, now):
+def pending_screens(database):
+    """Only a confirmed homogeneous DISC-010 backlog is peer work."""
+    try:
+        with closing(
+            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
+        ) as db:
+            rows = db.execute(
+                "SELECT item_type FROM queues WHERE queue_name='approved_backtests' AND status='PENDING' LIMIT 4"
+            ).fetchall()
+    except sqlite3.Error:
+        return None
+    if len(rows) > 3 or any(kind != "disc010_signal_screen" for (kind,) in rows):
+        return None
+    return len(rows)
+
+
+def admitted(capacity, drain, now, *, screens=0):
     def fresh(stamp):
         return (
             0
@@ -53,9 +71,13 @@ def admitted(capacity, drain, now):
         and drain["new_control_plane_leases_blocked"] is False
         and capacity["admission"]["paused"] is False
         and capacity["admission"]["mode"] == "active"
-        and capacity.get("queue_counts", {}).get("PENDING", 0) == 0
+        and screens is not None
+        and capacity.get("queue_counts", {}).get("PENDING", 0) == screens
         and slots["target"]
-        > slots["running"] + slots["external_locked"] + slots["paused"]
+        > slots["running"]
+        + slots["external_locked"]
+        + slots["paused"]
+        + (6 if screens else 0)
         and capacity["memory"]["available_gb"] >= 11
     )
 
@@ -64,7 +86,12 @@ def available():
     if not active(PAUSE, DRAIN):
         return False
     capacity = json.loads((STATE / "alpha-capacity-state.json").read_text())
-    if not admitted(capacity, json.loads(DRAIN.read_text()), time.time()):
+    screens = 0
+    if os.getenv("SWARM_DISC010_ALLOCATION") == "decision-v1":
+        screens = pending_screens(STATE / "research-capacity.sqlite")
+    if not admitted(
+        capacity, json.loads(DRAIN.read_text()), time.time(), screens=screens
+    ):
         return False
     base = os.environ["SWARM_API_URL"].rstrip("/").removesuffix("/v1")
     r = httpx.get(
