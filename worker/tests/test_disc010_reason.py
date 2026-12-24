@@ -1,3 +1,4 @@
+import io
 import json
 import sys
 from pathlib import Path
@@ -442,3 +443,88 @@ def test_cannot_omit_negative_evidence_from_conclusion(tmp_path):
         return decision(ctx, "stop") | {"basis": []}
 
     assert run(tmp_path / "session", choose) == "invalid_choice"
+
+
+def test_provider_usage_is_allowlisted_and_bound_to_each_replan(tmp_path):
+    event = {
+        "type": "turn.completed",
+        "usage": {
+            "input_tokens": 125,
+            "output_tokens": 20,
+            "cached_input_tokens": 50,
+            "extra": "private",
+        },
+    }
+    usage = agent.usage_receipt(io.BytesIO(b"bad line\n" + json.dumps(event).encode()))
+    assert usage == {
+        "input_tokens": 125,
+        "output_tokens": 20,
+        "cached_input_tokens": 50,
+    }
+    assert agent.usage_receipt(io.BytesIO(b"{}")) is None
+
+    def planner(context, _):
+        objective = context["objective"]
+        assert objective["verification_calls_reserved"] == 1
+        assert objective["measurement_slots_remaining"] == 3 - len(context["history"])
+        assert objective["evidence"] == [row["action"] for row in context["history"]]
+        answer = agent.PlannerAnswer(
+            decision(context, "stop" if context["history"] else "0:reverse_pair")
+        )
+        answer.usage = usage
+        return answer
+
+    path = tmp_path / "state"
+    assert run(path, planner) == "stopped"
+    receipts = json.loads(path.read_text())["receipts"]
+    assert [r["usage"] for r in receipts] == [usage, usage]
+    assert receipts[0]["context_hash"] != receipts[1]["context_hash"]
+
+
+def test_worker_loss_after_measurement_replays_all_evidence(tmp_path, monkeypatch):
+    path = tmp_path / "state"
+    save = agent.atomic_json
+
+    def crash_after_write(path, state):
+        save(path, state)
+        if state["status"] == "ready":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(agent, "atomic_json", crash_after_write)
+    with pytest.raises(KeyboardInterrupt):
+        run(path, lambda ctx, _: decision(ctx, "0:reverse_pair"))
+    monkeypatch.setattr(agent, "atomic_json", save)
+    assert run(path, lambda *_: pytest.fail(), permit=lambda: False) == "await_capacity"
+
+    def resume(ctx, _):
+        assert ctx["history"][0]["evidence"]["method"] == "reverse_pair"
+        return decision(ctx, "stop")
+
+    assert run(path, resume, tool=lambda *_: pytest.fail()) == "stopped"
+    state = json.loads(path.read_text())
+    assert [r["call"] for r in state["receipts"]] == [1, 2]
+    assert state["tools"] == 1
+
+
+def test_quota_and_stale_reservation_do_not_repeat_inference(tmp_path):
+    def quota(*_):
+        raise agent.ChildFailure("capacity")
+
+    path = tmp_path / "state"
+    assert run(path, quota) == "planner_failed"
+    assert run(path, lambda *_: pytest.fail()) == "planner_failed"
+    state = json.loads(path.read_text())
+    assert state["receipts"][0]["status"] == "failed"
+    assert state["receipts"][0]["usage"] is None
+
+
+def test_reserve_last_call_for_verification(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "CALLS", 2)
+
+    def planner(ctx, _):
+        if ctx["history"]:
+            assert set(ctx["actions"]) == set(agent.TERMINAL)
+            return decision(ctx, "stop")
+        return decision(ctx, "0:reverse_pair")
+
+    assert run(tmp_path / "state", planner) == "stopped"

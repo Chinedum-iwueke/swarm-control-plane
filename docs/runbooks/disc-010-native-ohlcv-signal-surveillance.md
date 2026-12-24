@@ -232,3 +232,34 @@ To opt out, stop and disable the timer, remove the publisher drop-in and
 reload systemd. Let an active pass finish or use the autonomy pause control.
 Preserve the queue and daily reservations. This lane cannot approve a
 strategy, alter campaign modes or dispatch a backtest.
+
+### ASD-004: bounded allocation
+
+Default selection remains filesystem order, not FIFO. For commissioning set
+`SWARM_DISC010_ALLOCATION=decision-v1` in the investigation service only.
+Remove it to revert selection. The unit uses the checkout; let active sessions
+finish before changing source. Pending approved backtests have priority.
+
+One tick runs at most one native assessment or one session. Compare up to
+four oldest assessed families; finish reservations first. Stop waiting for
+a full slate after 15 minutes. Prefer review-ready baselines over concentration
+flags over inconsistent forecasts: current tools can challenge a review-ready
+association but cannot supply independent episodes or fix forecast error.
+This is an ordinal heuristic. Give the last daily slot or next slot after
+24h to the oldest assessed ticket. Raw pending order remains native.
+
+Inspect `queue-health.json` for age and counts, `allocation.json` for the
+latest comparison and `allocations/` for 28 rotating selection slots. Check
+timestamps; slots expire on reuse. Do not prune charges or original evidence.
+Reservations bind the objective, context digest and evidence references; one
+call remains for final synthesis, not independent review. Codex turn.completed
+counters are not invoices. Null means unknown; cached input is not additive.
+Paused choices resume without new inference. Interrupted calls or measurements
+are held, not retried or refunded. Investigate the original session before
+any successor; never rewrite bindings to force progress.
+
+The ASD-003 offline replay uses observed session order as a FIFO proxy. At
+equal diagnostic allowance the first pick passed both descriptive checks
+versus zero for FIFO; at two picks both found one. The sample influenced
+policy design. This is not blind validation, matched billing or grounds to
+raise throughput.

@@ -1,16 +1,28 @@
 """One admitted background pass over newly registered DISC-010 survivors."""
 
+import fcntl
 import json
 import os
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from heapq import nsmallest
 from pathlib import Path
 
 import httpx
 from disc010_publish import atomic_json
-from disc010_reason import active, tick
+from disc010_reason import UNCERTAINTIES, active, sha, tick
+
+SLATE = 4
+DAILY = 4
+MAX_WAIT = 86400
+# Decision-changing diagnostics, not estimated profits or calibrated probabilities.
+VALUE = {
+    "needs_independent_review": 3,
+    "needs_independent_episode_replication": 2,
+    "inconsistent_incremental_forecast": 1,
+}
 
 STATE = Path.home() / ".local/state/invariance-swarm"
 QUEUE = Path("/var/lib/invariance-swarm/disc010-investigation")
@@ -38,6 +50,7 @@ def admitted(capacity, drain, now):
         and drain["new_control_plane_leases_blocked"] is False
         and capacity["admission"]["paused"] is False
         and capacity["admission"]["mode"] == "active"
+        and capacity.get("queue_counts", {}).get("PENDING", 0) == 0
         and slots["target"]
         > slots["running"] + slots["external_locked"] + slots["paused"]
         and capacity["memory"]["available_gb"] >= 11
@@ -60,26 +73,149 @@ def available():
     return r.status_code == 200 and r.json().get("paused") is False
 
 
-def reserve(queue, ticket, now):
-    # systemd serializes this service. A crash still consumes the reservation.
+def daily(queue, now):
     day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
     path = queue / "daily" / (day + ".json")
     keys = json.loads(path.read_text()) if path.exists() else []
+    return path, keys
+
+
+def reserve(queue, ticket, now):
+    path, keys = daily(queue, now)
     if ticket in keys:
         return True
-    if len(keys) >= 4:
+    if len(keys) >= DAILY:
         return False
     atomic_json(path, [*keys, ticket])
     return True
 
 
+def rank(rows, used):
+    oldest = min(rows, key=lambda r: (-r["age_seconds"], r["parent"]))
+    if oldest["age_seconds"] >= MAX_WAIT or used == DAILY - 1:
+        return oldest, "age_reserve"
+    return min(
+        rows, key=lambda r: (-r["value"], -r["age_seconds"], r["parent"])
+    ), "decision_value"
+
+
+def allocate(queue, now, pending):
+    _, charged = daily(queue, now)
+    # Never lose an in-flight reservation behind a newly eligible family.
+    tickets = nsmallest(
+        SLATE,
+        (queue / "reasoning").glob("*.json"),
+        key=lambda p: (
+            not (queue / "sessions" / p.name).exists(),
+            p.stem not in charged,
+            p.stat().st_mtime_ns,
+            p.name,
+        ),
+    )
+    rows = []
+    native_only = None
+    for path in tickets:
+        if (queue / "sessions" / path.name).exists() or path.stem in charged:
+            return path, "resume"
+        source = queue / "assessments" / path.name
+        if (
+            path.is_symlink()
+            or path.stat().st_size > 4096
+            or source.is_symlink()
+            or source.stat().st_size > 128000
+        ):
+            raise ValueError("Invalid allocation input")
+        ticket = json.loads(path.read_text())
+        if ticket["parent"] != path.stem or ticket["assessment_hash"] != sha(source):
+            raise ValueError("Allocation binding mismatch")
+        trials = json.loads(source.read_text())["trials"]
+        value = max(
+            (VALUE[t["status"]] for t in trials if t["status"] in UNCERTAINTIES),
+            default=0,
+        )
+        if not value:
+            native_only = native_only or path
+            continue
+        rows.append(
+            {
+                "parent": path.stem,
+                "age_seconds": max(0, int(now - path.stat().st_mtime)),
+                "assessment_hash": ticket["assessment_hash"],
+                "value": value,
+            }
+        )
+    snapshot = {
+        "schema": "disc010-allocation-v1",
+        "at": now,
+        "charged": len(charged),
+        "slate": rows,
+    }
+    if native_only and not any(r["age_seconds"] >= 900 for r in rows):
+        return native_only, "native_only"
+    if len(charged) >= DAILY:
+        reason = "daily_limit"
+    elif (
+        pending and len(rows) < SLATE and not any(r["age_seconds"] >= 900 for r in rows)
+    ):
+        reason = "assess"
+    elif rows:
+        selected, reason = rank(rows, len(charged))
+        snapshot.update(selected=selected["parent"], fifo=rows[0]["parent"])
+    else:
+        reason = "idle"
+    snapshot["reason"] = reason
+    atomic_json(queue / "allocation.json", snapshot)
+    if "selected" not in snapshot:
+        return None, reason
+    path = queue / "reasoning" / (selected["parent"] + ".json")
+    return path, reason
+
+
 def cycle():
+    if not QUEUE.exists():
+        return "idle"
+    with (QUEUE / "cycle.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "busy"
+        return admitted_cycle()
+
+
+def admitted_cycle():
     pending = next((QUEUE / "pending").glob("*.json"), None)
     ticket = next((QUEUE / "reasoning").glob("*.json"), None)
+    now = time.time()
+    policy = os.getenv("SWARM_DISC010_ALLOCATION", "legacy")
+    if policy == "decision-v1":
+        oldest = min(
+            (p.stat().st_mtime for p in (QUEUE / "pending").glob("*.json")),
+            default=None,
+        )
+        atomic_json(
+            QUEUE / "queue-health.json",
+            {
+                "schema": "disc010-queue-v1",
+                "at": now,
+                "oldest_pending_seconds": max(0, int(now - oldest))
+                if oldest is not None
+                else None,
+                "pending": sum(1 for _ in (QUEUE / "pending").glob("*.json")),
+                "reasoning": sum(1 for _ in (QUEUE / "reasoning").glob("*.json")),
+            },
+        )
     if not pending and not ticket:
         return "idle"
     if not available():
         return "await_admission"
+    reason = "legacy"
+    now = time.time()
+    if policy == "decision-v1":
+        ticket, reason = allocate(QUEUE, now, pending)
+        if not ticket and reason != "assess":
+            return reason
+    elif policy != "legacy":
+        raise ValueError("Unknown allocation policy")
     if not ticket:
         # No credentials, no user packages and one numerical thread in the native child.
         result = subprocess.run(
@@ -112,14 +248,36 @@ def cycle():
         return "blocked" if b"blocked:" in result.stdout else "assessment_checked"
     failure = QUEUE / "provider-failure.json"
     if (
-        failure.exists()
+        reason != "native_only"
+        and failure.exists()
         and time.time() < json.loads(failure.read_text())["retry_after"]
     ):
         return "provider_cooldown"
-    if not reserve(QUEUE, ticket.stem, time.time()):
+    if (
+        reason != "native_only"
+        and not (QUEUE / "sessions" / ticket.name).exists()
+        and not reserve(QUEUE, ticket.stem, now)
+    ):
         return "daily_limit"
+    if reason in {"age_reserve", "decision_value"}:
+        # Keep one week of four daily selection traces; never prune evidence or charges.
+        _, keys = daily(QUEUE, now)
+        slot = int(now // 86400) % 7 * DAILY + keys.index(ticket.stem)
+        atomic_json(
+            QUEUE / "allocations" / f"{slot}.json",
+            json.loads((QUEUE / "allocation.json").read_text()),
+        )
     status = tick(
-        QUEUE, RUNS, DATA, PAUSE, DRAIN, BT, PYTHON, admission=available, ticket=ticket
+        QUEUE,
+        RUNS,
+        DATA,
+        PAUSE,
+        DRAIN,
+        BT,
+        PYTHON,
+        admission=available,
+        ticket=ticket,
+        native_only=reason == "native_only",
     )
     if status == "planner_failed":
         atomic_json(
