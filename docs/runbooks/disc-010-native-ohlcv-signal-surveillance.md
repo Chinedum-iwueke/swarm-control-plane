@@ -285,14 +285,53 @@ Never rewrite an existing ticket to follow a new diagnostic. The source
 worktree is not the live installation. Keep the same four calls, three
 observations (including lookups), verification reserve and daily ceiling.
 
-For a single-family evidence replay set `SWARM_DISC010_CATALOG_SHA256` to
-the approved export's digest. The only accepted location is
-`catalogs/<parent>.json` under the investigation queue. A trusted operator
-must approve the export and its permission-filtered scope before use; an
-agent cannot grant permission through text. Do not configure one family's
-digest globally across unrelated families. No catalog means no external
-evidence, not an absence of contrary findings. This is a bounded local
-lookup, not internet access or automatic Research Intelligence export.
+#### ASD-005A: evidence delivery and terminal diagnostics
+
+A trusted publisher may atomically install approved per-family exports at
+`/etc/invariance-swarm/disc010-evidence.d/<parent>.json`. The two directories
+and file must be root-owned, not symlinks and not writable by group or other.
+Restrict read access to the worker (e.g. a dedicated reader group, directory
+0750, file 0640). No agent credential, role change or global digest rotation
+is needed. An explicit `SWARM_DISC010_CATALOG_SHA256` overrides this path
+for single-family replay using `catalogs/<parent>.json` under the queue.
+Do not set it across unrelated families. The worker only consumes exports;
+it never receives the publisher credential or browses the web.
+
+VM1 publisher rollout (ASD-005A): install worker/scripts/disc010_evidence.py
+as root-owned 0644 /opt/invariance/disc010-evidence/publish.py under a
+root-owned directory. Create /etc/invariance-swarm/disc010-evidence.d as
+root:omenka 0750. Install worker/systemd/invariance-swarm-disc010-evidence.service
+in /etc/systemd/system, reload systemd and run the publisher alone. Verify
+trial bindings and preview counts through disc010_science.approved_catalog
+and delivery. Install worker/systemd/disc010-investigation-evidence.conf as
+invariance-swarm-disc010-investigation.service.d/60-evidence.conf and reload.
+Check both units' journals in order on the existing timer. On failure hold
+investigation and investigate publication; do not reset the daily ledger.
+
+The isolated publisher uses systemd credentials to check canonical DISC-010
+registrations and a fresh RI projection. Policy disc010-ri-context-v1 covers
+log_return trials only. Two fixed hybrid queries select at most two distinct
+public/internal systematic-research paragraphs for the entire slate. These
+are shared literature context, not independent confirmations, primary event
+reports or evidence of an asset-specific effect. Unsupported contracts,
+registration mismatch or stale RI stop publication. An abstaining retrieval
+can produce an empty catalog, which does not demonstrate delivery.
+
+2026-12-26 UTC commissioning slate (before inference): 03d5924b (3 trials),
+0b47c8fc (2), 48738311 (2), e827a2cc (1). No prior session or matching trial
+digest at enrollment. Use the actual daily ledger for selection and the
+session binding for the catalog digest. Check delivered hashes against that
+catalog, terminal basis against action history, rejection codes, resource
+usage and authority flags. Report missing or substituted families explicitly.
+Do not count staging, admission waits or capacity holds as completed trials.
+
+The worker binds the catalog digest and assessment, filters by permission,
+trial and route, and supplies up to four whole contrary-first excerpts within
+the packet budget. Inspect `receipts[].delivered` for their source hashes.
+The model sees remaining counts; empty routes are unavailable, not negative
+evidence. Invalid or changed exports hold the original ticket in
+`blocked/catalog_invalid` or `blocked/catalog_changed`. Preserve the
+checkpoint and resolve authorization before any separately governed replay.
 
 Export fields: schema `disc010-evidence-v1`, parent, assessment_hash and
 records (at most 64, file at most 64,000 bytes). Each record carries trial
@@ -303,6 +342,13 @@ questions select approved_claim, public_primary, archive_coverage and
 runtime_receipt respectively. Lookup returns four contrary-first records
 and reports remaining count. A missing record or a restricted source cannot
 verify a claim. Never include secrets or restricted excerpts.
+
+The last planner schema permits only stop/request_method, null plan and
+all observed action IDs exactly once. Terminal-only synthesis allows 2,000
+characters; earlier calls keep 500. Inspect `receipts[].rejection.codes`
+for validation failures and `failure_category` for provider/transport
+failures. No raw rejected text or additional planner call is required.
+Older invalid_choice sessions have no retroactive field diagnosis.
 
 Each measured action saves the trial contract, comparison, both predeclared
 predictions and source identities before the native call. A verdict compares
