@@ -235,6 +235,47 @@ def release(ticket):
     return native, digest == science.NATIVE_SHA
 
 
+def expire_waiting(now):
+    """Closing a timed-out checkpoint needs no compute admission or new charge."""
+    with (QUEUE / "reasoning.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        for ticket in (QUEUE / "reasoning").glob("*.json"):
+            checkpoint = QUEUE / "sessions" / ticket.name
+            if not checkpoint.exists() or checkpoint.is_symlink():
+                continue
+            state = json.loads(checkpoint.read_bytes())
+            if (
+                state.get("clock") != "active-v1"
+                or state["status"]
+                not in {"ready", "paused", "chosen", "await_capacity"}
+                or now < state["deadline"]
+            ):
+                continue
+            if ticket.is_symlink() or ticket.stat().st_size > 4096:
+                raise ValueError("Unsafe expiry ticket")
+            binding = json.loads(ticket.read_bytes())
+            if binding["parent"] != ticket.stem or any(
+                state["binding"].get(key) != binding[key]
+                for key in ("parent", "assessment_hash", "diagnostic_hash")
+            ):
+                raise ValueError("Expiry binding mismatch")
+            state.update(
+                status="expired",
+                expiry_reason="wall_limit",
+                last_wall=now,
+                wait_seconds=max(
+                    0, state["deadline"] - state["started_at"] - state["active_seconds"]
+                ),
+            )
+            atomic_json(checkpoint, state)
+            ticket.unlink()
+            return True
+    return False
+
+
 def admitted_cycle():
     pending = next((QUEUE / "pending").glob("*.json"), None)
     ticket = next((QUEUE / "reasoning").glob("*.json"), None)
@@ -259,6 +300,8 @@ def admitted_cycle():
         )
     if not pending and not ticket:
         return "idle"
+    if ticket and expire_waiting(now):
+        return "expired"
     if not available():
         return "await_admission"
     reason = "legacy"

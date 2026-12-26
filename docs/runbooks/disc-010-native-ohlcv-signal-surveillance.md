@@ -362,6 +362,33 @@ for validation failures and `failure_category` for provider/transport
 failures. No raw rejected text or additional planner call is required.
 Older invalid_choice sessions have no retroactive field diagnosis.
 
+#### ASD-005B: capacity-aware continuity
+
+For new sessions only, set `SWARM_DISC010_CLOCK=active-v1` in the
+investigation service after approval of the longer elapsed window. Deploy
+the matching cycle and reason scripts between sessions (source hashes
+are pinned). No setting means the original 600-second wall policy. Remove
+the setting for rollback; never migrate, restart or extend old checkpoints.
+
+The new policy permits 600 seconds of admitted work within 2,400 seconds
+of elapsed time. It does not extend external authority or grant admission.
+Checks, model and tool time count; gaps between checkpoints consume wall
+time. Inspect active_seconds, wait_seconds, deadline, expiry_reason, calls,
+tools and receipts. At most four families per UTC day, four calls and
+three tools per family. Once evidence exists and at most 270 seconds
+remain, only synthesis is offered on a new call. Tool timeouts leave 90
+seconds for synthesis. A pending choice without enough time is retained
+as insufficient_synthesis_reserve, not a conclusion. The scheduler can
+close overdue waiting checkpoints without admitting compute. An interrupted
+reservation is not permission to repeat a call.
+
+Offline: scripted pauses at calls/tools 3/3, 3/2, 2/1 and 1/1 followed
+by 720 seconds off-worker all resumed through complete synthesis. These
+are timing regressions, not scientific replays. Live proof requires a fresh
+eligible cohort, observed pause/resume with no duplicate charges, verified
+terminal references to every measurement and no authority violations.
+Report non-completions; never reset the daily ledger or old expiries.
+
 Each measured action saves the trial contract, comparison, both predeclared
 predictions and source identities before the native call. A verdict compares
 observations to that contract, not to an invented threshold. Read the frozen

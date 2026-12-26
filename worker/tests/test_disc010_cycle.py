@@ -213,6 +213,35 @@ def test_cycle_reentry_and_resume_no_double_reservation(tmp_path, monkeypatch):
     assert json.loads(trace.read_text())["selected"] == "a"
 
 
+def test_expired_without_admission_preserves_paid_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "QUEUE", tmp_path)
+    monkeypatch.setattr(worker, "available", lambda: False)
+    ticket = enqueue(tmp_path, "b" * 64, "needs_independent_review", 1)
+    binding = json.loads(ticket.read_text()) | {"diagnostic_hash": "d" * 64}
+    worker.atomic_json(ticket, binding)
+    path = tmp_path / "sessions" / ticket.name
+    state = {
+        "clock": "active-v1",
+        "binding": binding,
+        "started_at": 1,
+        "deadline": 2401,
+        "active_seconds": 51,
+        "calls": 1,
+        "status": "chosen",
+        "choice": {"action": "0:reverse_pair"},
+    }
+    worker.atomic_json(path, state)
+    monkeypatch.setattr(worker.time, "time", lambda: 2400)
+    assert worker.cycle() == "await_admission"
+    monkeypatch.setattr(worker.time, "time", lambda: 2500)
+    assert worker.cycle() == "expired"
+    saved = json.loads(path.read_text())
+    assert saved["choice"] == state["choice"] and saved["calls"] == 1
+    assert saved["wait_seconds"] == 2349 and saved["expiry_reason"] == "wall_limit"
+    assert worker.cycle() == "idle"
+    assert not (tmp_path / "daily").exists()
+
+
 def test_asd003_common_diagnostic_replay():
     # Bible ASD-003-20261224: both volatility groups and 1/3/7-day deletion
     # in bp. Never expose outcomes to rank(). Acquisition order proxies FIFO.

@@ -572,6 +572,112 @@ def test_reserve_last_call_for_verification(tmp_path, monkeypatch):
     assert run(tmp_path / "state", planner) == "stopped"
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setenv("SWARM_DISC010_CLOCK", "active-v1")
+    monkeypatch.setattr(agent.time, "time", lambda: now[0])
+    monkeypatch.setattr(agent.time, "monotonic", lambda: now[0])
+    return now
+
+
+def test_capacity_wait_preserves_chosen_and_final_call(tmp_path, clock):
+    path = tmp_path / "session"
+    calls = []
+
+    def plan(ctx, timeout):
+        calls.append(len(ctx["history"]))
+        clock[0] += 20
+        return decision(
+            ctx, next((k for k in ctx["actions"] if k not in agent.TERMINAL), "stop")
+        )
+
+    for i in range(3):
+        assert run(path, plan, active=lambda i=i: len(calls) == i) == "chosen"
+        clock[0] += 440
+    assert run(path, plan) == "stopped"
+    state = json.loads(path.read_text())
+    assert calls == [0, 1, 2, 3]
+    assert state["active_seconds"] == 80
+    assert state["wait_seconds"] == 1320
+    assert len(state["conclusion"]["basis"]) == 3
+
+
+@pytest.mark.parametrize("calls,tools", [(3, 3), (3, 2), (2, 1), (1, 1)])
+def test_dec26_interruption_patterns(tmp_path, clock, calls, tools):
+    path = tmp_path / "session"
+    requests, measurements = [], []
+
+    def plan(ctx, timeout):
+        assert len(ctx["history"]) == len(requests)
+        clock[0] += 12
+        key = next((a for a in ctx["actions"] if a not in agent.TERMINAL), "stop")
+        requests.append(key)
+        return decision(ctx, key)
+
+    def measure(request, timeout):
+        measurements.append(request["method"])
+        clock[0] += 5
+        return observation(request)
+
+    def available():
+        return (len(requests), len(measurements)) != (calls, tools)
+
+    assert run(path, plan, active=available, tool=measure) == (
+        "paused" if calls == tools else "chosen"
+    )
+    clock[0] += 720
+    assert run(path, plan, tool=measure) == "stopped"
+    state = json.loads(path.read_text())
+    assert len(requests) == 4 and len(set(measurements)) == 3
+    assert state["conclusion"]["basis"] == requests[:-1]
+    assert state["wait_seconds"] == 720 and state["active_seconds"] == 63
+
+
+def test_no_budget_reset_or_deadline_extension(tmp_path, clock):
+    path = tmp_path / "session"
+    assert run(path, pytest.fail, active=lambda: False) == "paused"
+    state = json.loads(path.read_text())
+    path.write_text(json.dumps(state | {"deadline": state["deadline"] + 1}))
+    with pytest.raises(ValueError, match="clock"):
+        run(path, pytest.fail)
+    path.write_text(json.dumps(state | {"active_seconds": 600}))
+    assert run(path, pytest.fail) == "expired"
+    assert json.loads(path.read_text())["expiry_reason"] == "active_limit"
+
+
+def test_active_budget_reserves_time_before_another_measurement(tmp_path, clock):
+    def plan(ctx, timeout):
+        clock[0] += 88
+        if len(ctx["history"]) == 2:
+            assert set(ctx["actions"]) == set(agent.TERMINAL)
+            return decision(ctx, "stop")
+        return decision(ctx, next(k for k in ctx["actions"] if k not in agent.TERMINAL))
+
+    def tool(request, timeout):
+        clock[0] += 88
+        return observation(request)
+
+    assert run(tmp_path / "state", plan, tool=tool) == "stopped"
+
+
+def test_capacity_wait_has_absolute_deadline(tmp_path, clock):
+    path = tmp_path / "session"
+    assert run(path, pytest.fail, active=lambda: False) == "paused"
+    clock[0] += 2401
+    assert run(path, pytest.fail) == "expired"
+    assert json.loads(path.read_text())["expiry_reason"] == "wall_limit"
+
+
+def test_legacy_deadline_cannot_be_extended(tmp_path, clock, monkeypatch):
+    path = tmp_path / "session"
+    monkeypatch.delenv("SWARM_DISC010_CLOCK")
+    assert run(path, pytest.fail, active=lambda: False) == "paused"
+    monkeypatch.setenv("SWARM_DISC010_CLOCK", "active-v1")
+    clock[0] += 601
+    assert run(path, pytest.fail) == "expired"
+
+
 def test_terminal_schema_and_complete_synthesis(tmp_path):
     def planner(ctx, _):
         if len(ctx["history"]) < 3:

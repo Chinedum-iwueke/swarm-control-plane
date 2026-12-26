@@ -26,6 +26,8 @@ METHODS = {
     "volatility_split": "Compare high (top quintile) vs other trailing 12-bar target volatility states.",
 }
 CALLS, TOOLS, SECONDS = 4, 3, 600
+WALL_SECONDS = 2400
+CHILD_SECONDS = 90
 UNCERTAINTIES = {
     "needs_independent_review": "Does the association survive direct challenges to specificity and concentration?",
     "needs_independent_episode_replication": "Is concentration sensitive to event boundaries? Replication needs distinct episodes.",
@@ -505,12 +507,44 @@ def session(
             "promotion_authority": False,
         }
 
-        state["deadline"] = state["started_at"] + SECONDS
+        policy = os.getenv("SWARM_DISC010_CLOCK", "wall-v1")
+        if policy not in ("active-v1", "wall-v1"):
+            raise ValueError("Unknown investigation clock")
+        if policy == "active-v1":
+            state.update(clock=policy, active_seconds=0, wait_seconds=0)
+        state["deadline"] = state["started_at"] + (
+            WALL_SECONDS if policy == "active-v1" else SECONDS
+        )
 
-    now = time.time()
-    elapsed_limit = time.monotonic() + min(SECONDS, state["deadline"] - now)
+    # Charge the whole admitted slice, including admission checks and tool I/O.
+    # Only gaps between durable slices can be excluded from the work budget.
+    bounded = state.get("clock") == "active-v1"
+    now, start = time.time(), time.monotonic()
+    charged = state.get("active_seconds", 0)
+    if bounded and (
+        not isinstance(charged, (int, float))
+        or not math.isfinite(charged)
+        or charged < 0
+        or "active_seconds" not in state
+        or state["deadline"] > state["started_at"] + WALL_SECONDS
+    ):
+        raise ValueError("Invalid investigation clock")
+
+    def elapsed():
+        return max(0, time.monotonic() - start, time.time() - now)
 
     def save(status):
+        if bounded:
+            state["active_seconds"] = charged + elapsed()
+            state["wait_seconds"] = max(
+                0, time.time() - state["started_at"] - state["active_seconds"]
+            )
+            if status == "expired":
+                state["expiry_reason"] = (
+                    "active_limit"
+                    if state["active_seconds"] >= SECONDS
+                    else "wall_limit"
+                )
         state["status"] = status
         state["last_wall"] = max(
             time.time(), state.get("last_wall", state["started_at"])
@@ -520,12 +554,11 @@ def session(
 
     def remaining():
         wall = time.time()
-        if (
-            wall < state.get("last_wall", state["started_at"])
-            or state["deadline"] > state["started_at"] + SECONDS
+        if wall < state.get("last_wall", state["started_at"]) or (
+            not bounded and state["deadline"] > state["started_at"] + SECONDS
         ):
             return 0
-        return int(min(state["deadline"] - wall, elapsed_limit - time.monotonic()))
+        return int(min(state["deadline"] - now, SECONDS - charged) - elapsed())
 
     if state["status"] in ("calling", "measuring"):
         return save("interrupted_reservation")
@@ -574,7 +607,14 @@ def session(
                 or v["method"] not in science.ROUTES
                 or coverage[v["trial"]][v["method"]]["available"]
             }
-        if CALLS - len(state["history"]) <= 1:
+        # Do not invalidate a choice already paid for under an earlier action set.
+        time_for_final_only = (
+            bounded
+            and state["history"]
+            and "choice" not in state
+            and remaining() <= 3 * CHILD_SECONDS
+        )
+        if CALLS - len(state["history"]) <= 1 or time_for_final_only:
             actions = {k: v for k, v in actions.items() if k in TERMINAL}
         if "choice" not in state:
             if state["calls"] >= CALLS:
@@ -655,7 +695,7 @@ def session(
             try:
                 if remaining() < 1:
                     return save("expired")
-                answer = planner(context, min(90, remaining()))
+                answer = planner(context, min(CHILD_SECONDS, remaining()))
                 receipt.update(status="returned", usage=getattr(answer, "usage", None))
             except ChildFailure as exc:
                 receipt["status"] = "failed"
@@ -697,6 +737,11 @@ def session(
             state["conclusion"] = answer
             state["summary"] = answer["summary"]
             return save(TERMINAL[key])
+        if bounded and remaining() <= CHILD_SECONDS:
+            # A long admission wait may have consumed the absolute window.
+            # Never discard a paid choice or execute its tool past the reserve.
+            state["choice"] = answer
+            return save("insufficient_synthesis_reserve")
         request = actions[key]
         trial = trials[int(key.split(":")[0])]
         if scientific:
@@ -721,7 +766,12 @@ def session(
             if request["method"] in science.ROUTES:
                 result = science.lookup(records, request)
             else:
-                result = measure(request.copy(), min(90, remaining()))
+                timeout = min(
+                    CHILD_SECONDS, remaining() - (CHILD_SECONDS if bounded else 0)
+                )
+                if timeout < 1:
+                    return save("expired")
+                result = measure(request.copy(), timeout)
                 if not valid_observation(
                     result, request, trial["contract"], assessment["frame"]
                 ):
