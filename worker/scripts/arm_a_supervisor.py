@@ -100,6 +100,21 @@ def exposed(state):
     return bool(D(state.get("quantity", "0")) or D(state.get("remaining", "0")))
 
 
+def feed_required(status, state):
+    """Quote monitoring is independent of the model budget and survives open risk."""
+    return exposed(state) or bool(
+        status["active"]
+        and status["action"] == "start"
+        and status["storage"]
+        and not state.get("halt")
+        and not STOP.exists()
+    )
+
+
+def wake_available(status, limit):
+    return 0 <= status.get("calls", limit) < limit
+
+
 def remember(frame):
     ref = frame["receipt"]["receipt_digest"]
     path = ARCHIVE / (ref + ".json")
@@ -163,7 +178,7 @@ def watch(book):
             book.tick(
                 now(),
                 frame,
-                connected=bool(h.get("connected")),
+                connected=bool(recent("quote.json", 5000)),
                 quota_ok=h.get("quota_ok"),
                 journal_ok=h.get("journal_ok"),
                 manual_stop=bool(STOP.exists() or pause_cancel),
@@ -414,7 +429,7 @@ class Runner:
             time.sleep(0.2)
             if (
                 self.permitted()
-                and self.status["calls"] < self.book.terms["max_calls"]
+                and wake_available(self.status, self.book.terms["max_calls"])
                 and now() >= next_at
                 and not self.pending
             ):
@@ -454,6 +469,12 @@ class Runner:
                     and sum(f.stat().st_size for f in ARCHIVE.iterdir()) < 512 * 1024**2
                 )
                 halted = state["halt"] or ("manual_stop" if STOP.exists() else "")
+                if (
+                    not wake_available(s, self.book.terms["max_calls"])
+                    and s
+                    and self.decision == "idle"
+                ):
+                    self.decision = "exhausted"
                 status = self.post(
                     "heartbeat",
                     {
@@ -479,18 +500,7 @@ class Runner:
                 status.update(at=now(), storage=space and status["storage"])
                 if status["action"] == "stop":
                     STOP.touch(exist_ok=True)
-                feed = bool(
-                    exposed(state)
-                    or (
-                        status["active"]
-                        and status["action"] == "start"
-                        and status["calls"] < self.book.terms["max_calls"]
-                        and status["storage"]
-                        and not halted
-                        and not STOP.exists()
-                    )
-                    or self.decision == "calling"
-                )
+                feed = feed_required(status, state)
                 write(
                     "health.json",
                     {

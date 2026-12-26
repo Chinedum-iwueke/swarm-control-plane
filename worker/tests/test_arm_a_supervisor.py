@@ -82,3 +82,22 @@ def test_no_account_topup():
         "remaining_daily_loss_cents": 400,
         "remaining_total_loss_cents": 400,
     }
+
+
+def test_exhaustion_observes_quotes_without_new_decisions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    s = {"active": True, "action": "start", "storage": True, "calls": 6}
+    assert ops.feed_required(s, {})
+    assert not ops.wake_available(s, 6)
+    assert not ops.wake_available({}, 6)
+    assert ops.wake_available(s | {"calls": 5}, 6)
+    for changes in (
+        {"active": False},
+        {"action": "pause"},
+        {"action": "stop"},
+        {"storage": False},
+    ):
+        assert not ops.feed_required(s | changes, {})
+        assert ops.feed_required(s | changes, {"quantity": "-0.001"})
+    ops.STOP.touch()
+    assert not ops.feed_required(s, {})
