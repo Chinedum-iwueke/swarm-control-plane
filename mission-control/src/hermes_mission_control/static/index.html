@@ -112,6 +112,22 @@
         </section>
         <div class="command-grid">
           <div class="command-canvas">
+            <section class="operational-band" id="paper-pilot" aria-label="Arm A controls">
+              <div class="band-heading">
+                <div><p class="section-kicker">Arm A · Paper only</p><h2 id="paper-name">Agent health</h2></div>
+                <button class="text-button" type="button" id="paper-refresh">Refresh health</button>
+              </div>
+              <p id="paper-state" role="status">Connecting to VM2…</p>
+              <div class="metric-row" id="paper-health"></div>
+              <p id="paper-account"></p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="command" type="button" data-pilot="start" disabled>Start</button>
+                <button class="secondary" type="button" data-pilot="pause" disabled>Pause</button>
+                <button class="secondary danger" type="button" data-pilot="stop" disabled>Emergency Stop</button>
+              </div>
+              <p class="heading-context">Pause blocks new decisions. Protection stays active. Emergency Stop locks this mandate and requests a protective exit on fresh depth.</p>
+              <p id="paper-message" role="alert"></p>
+            </section>
             <section class="operational-band">
               <div class="band-heading">
                 <div><p class="section-kicker">Execution</p><h2>Mission pulse</h2></div>
@@ -804,5 +820,6 @@
   <dialog class="modal" id="research-desk" aria-labelledby="desk-title"></dialog>
   <script src="/static/live-inspection.js" defer></script>
   <script src="/static/research-desk.js" defer></script>
+  <script src="/static/arm-a-pilot.js" defer></script>
 </body>
 </html>

@@ -190,6 +190,9 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
     challenge_ms = 0
     calls = log.state["calls"]
     if experiment:
+        if head.digest == os.getenv("ARM_A_PILOT_DIGEST"):
+            from app.api.routes.arm_a_pilot import running
+            running(db, mandate)
         arm_a.admission(mandate)
         proof = body.model_dump(
             mode="json",

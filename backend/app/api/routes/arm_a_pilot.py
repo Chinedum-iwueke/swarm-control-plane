@@ -1,0 +1,317 @@
+"""Mandate-scoped paper supervisor. Commands are separate from execution evidence."""
+
+import hmac
+import json
+import os
+import shutil
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import Field
+from sqlalchemy import select
+
+from app.api.routes import arm_a
+from app.core.config import read_secret
+from app.core.security import require_orchestrator
+from app.models.arm_a import Approval, AttentionLog, DecisionEvent
+from app.models.provider_capacity import ProviderCapacityCircuit
+from app.schemas.arm_a import Contract, Digest, Mandate
+from app.schemas.arm_a_coverage import Watch
+from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
+from app.services.arm_a_attention import current
+from app.services.quantitative_receipt import (
+    QuantitativeReceiptConflict,
+    register_receipt,
+)
+
+router = APIRouter(prefix="/v1/arm-a/pilot", tags=["arm-a"])
+DB = arm_a.Database
+
+
+def check_secret(role, value):
+    secret = read_secret(os.getenv("ARM_A_" + role + "_FILE"))
+    if (
+        not secret
+        or len(secret) < 32
+        or not hmac.compare_digest(value.encode(), secret.encode())
+    ):
+        raise HTTPException(403, "Pilot credential required")
+
+
+def operator(x_pilot_control: str = Header(default="")):
+    check_secret("CONTROL", x_pilot_control)
+
+
+def worker(authorization: str = Header(default="")):
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(403, "Worker authentication required")
+    check_secret("SUPERVISOR", authorization[7:])
+
+
+controls = [Depends(require_orchestrator), Depends(operator)]
+workers = [Depends(worker)]
+
+
+def millis():
+    return time.time_ns() // 1000000
+
+
+@contextmanager
+def store():
+    path = os.environ["ARM_A_PILOT_STORE"]
+    with closing(sqlite3.connect(path, timeout=3)) as con, con:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, mandate TEXT, action TEXT, stamp INTEGER)"
+        )
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS heartbeats (mandate TEXT PRIMARY KEY, stamp INTEGER, payload TEXT)"
+        )
+        con.execute("BEGIN IMMEDIATE")
+        yield con
+
+
+class Command(Contract):
+    mandate: Digest
+    revision: int = Field(strict=True, ge=0)
+    action: Literal["start", "pause", "stop"]
+
+
+class Health(Contract):
+    mandate: Digest
+    revision: int = Field(strict=True, ge=0)
+    stamp: int
+    quote_ms: int = Field(ge=0)
+    watchdog: bool = Field(strict=True)
+    journal: bool = Field(strict=True)
+    capacity: bool = Field(strict=True)
+    pending: int = Field(ge=0)
+    decision: Literal[
+        "idle",
+        "waiting",
+        "preflight",
+        "calling",
+        "journaled",
+        "expired",
+        "invalid",
+        "failed",
+        "capacity",
+        "timeout",
+        "interrupted",
+        "exhausted",
+        "blocked",
+        "syncing",
+    ]
+    fault: str = Field(max_length=96, pattern="^[a-zA-Z0-9 _.-]*$")
+    halt: str = Field(max_length=48, pattern="^[a-z_]*$")
+    quantity: str = Field(pattern=r"^-?\d+(\.\d+)?$", max_length=48)
+    net: str = Field(pattern=r"^-?\d+(\.\d+)?$", max_length=64)
+
+
+def configured(db):
+    record = db.get(Approval, os.environ["ARM_A_PILOT_DIGEST"])
+    if not record:
+        raise HTTPException(409, "Configured approval unavailable")
+    m = Mandate.model_validate(record.contract)
+    if (
+        not m.terms.experiment
+        or m.digest() != record.digest
+        or m.agent_id != record.agent_id
+    ):
+        raise HTTPException(409, "Mandate mismatch")
+    return m
+
+
+def state(con, digest):
+    rev, action, changed = con.execute(
+        "SELECT id,action,stamp FROM commands WHERE mandate=? ORDER BY id DESC LIMIT 1",
+        (digest,),
+    ).fetchone() or (0, "pause", 0)
+    seen, raw = con.execute(
+        "SELECT stamp,payload FROM heartbeats WHERE mandate=?", (digest,)
+    ).fetchone() or (0, "{}")
+    health = json.loads(raw)
+    return {
+        "revision": rev,
+        "action": action,
+        "changed_ms": changed,
+        "seen_ms": seen,
+        "online": 0 <= millis() - seen <= 4000,
+        "health": health,
+    }
+
+
+def transition(con, cmd, active):
+    s = state(con, cmd.mandate)
+    if s["action"] == "stop" and cmd.action != "stop":
+        raise HTTPException(409, "Emergency stop is latched for this mandate")
+    if cmd.action == "start" and (
+        not active
+        or not s["online"]
+        or s["health"].get("halt")
+        or not s["health"].get("watchdog")
+        or not s["health"].get("journal")
+    ):
+        raise HTTPException(409, "Require active mandate and healthy VM1 supervision")
+    if cmd.action != "stop" and cmd.revision != s["revision"]:
+        raise HTTPException(409, "Control changed. Refresh health.")
+    if s["action"] != cmd.action:
+        con.execute(
+            "INSERT INTO commands(mandate,action,stamp) VALUES(?,?,?)",
+            (cmd.mandate, cmd.action, millis()),
+        )
+
+
+def valid(db, m):
+    head = current(db, m.agent_id)
+    return bool(
+        head
+        and head.digest == m.digest()
+        and m.terms.start <= arm_a.now_utc() < m.terms.end
+    )
+
+
+def calls(db, m):
+    log = db.scalar(
+        select(AttentionLog)
+        .where(AttentionLog.agent_id == m.agent_id, AttentionLog.mandate == m.digest())
+        .order_by(AttentionLog.revision.desc())
+        .limit(1)
+    )
+    return log.state["calls"] if log else 0
+
+
+def snapshot(db, m):
+    with store() as con:
+        s = state(con, m.digest())
+    last = db.scalar(
+        select(DecisionEvent)
+        .where(
+            DecisionEvent.agent_id == m.agent_id,
+            DecisionEvent.kind == "finish",
+            DecisionEvent.record["mandate"].as_string() == m.digest(),
+        )
+        .order_by(DecisionEvent.sequence.desc())
+        .limit(1)
+    )
+    return s | {
+        "mandate": m.digest(),
+        "identity": m.registration.identity,
+        "model": m.terms.model_version,
+        "end": m.terms.end,
+        "active": valid(db, m),
+        "mode": "paper_only",
+        "symbol": m.terms.bybit_linear_perpetual[0],
+        "calls": calls(db, m),
+        "limit": m.terms.max_calls,
+        "now_ms": millis(),
+        "outcome": last.record["status"] if last else None,
+    }
+
+
+@router.get("/status", dependencies=controls)
+def status(db: DB):
+    return snapshot(db, configured(db))
+
+
+@router.post("/command", dependencies=controls)
+def command(cmd: Command, db: DB):
+    m = configured(db)
+    if cmd.mandate != m.digest():
+        raise HTTPException(409, "Refresh the mandate")
+    active = False
+    if cmd.action == "start":
+        arm_a.admission(m)
+        active = valid(db, m) and calls(db, m) < m.terms.max_calls
+    with store() as con:
+        transition(con, cmd, active)
+    return snapshot(db, m)
+
+
+def capacity(db):
+    circuit = db.scalar(
+        select(ProviderCapacityCircuit).where(
+            ProviderCapacityCircuit.provider == "codex"
+        )
+    )
+    return not circuit or circuit.state == "closed"
+
+
+@router.post("/heartbeat", dependencies=workers)
+def heartbeat(body: Health, db: DB):
+    m = configured(db)
+    if body.mandate != m.digest() or abs(body.stamp - millis()) > 4000:
+        raise HTTPException(409, "Invalid heartbeat")
+    with store() as con:
+        con.execute(
+            "INSERT INTO heartbeats VALUES (?,?,?) ON CONFLICT(mandate) DO UPDATE SET stamp=excluded.stamp,payload=excluded.payload WHERE excluded.stamp>heartbeats.stamp",
+            (body.mandate, body.stamp, body.model_dump_json()),
+        )
+        s = state(con, body.mandate)
+    return {
+        "action": s["action"],
+        "revision": s["revision"],
+        "active": valid(db, m),
+        "capacity": capacity(db),
+        "calls": calls(db, m),
+        "storage": shutil.disk_usage("/").free >= 20 * 1024**3,
+    }
+
+
+def running(db, m):
+    with store() as con:
+        s = state(con, m.digest())
+    h = s["health"]
+    if not (
+        valid(db, m)
+        and s["online"]
+        and s["action"] == "start"
+        and h.get("revision") == s["revision"]
+        and h.get("watchdog")
+        and h.get("journal")
+        and not h.get("halt")
+        and 0 <= millis() - h.get("quote_ms", 0) <= m.terms.max_quote_age_ms
+    ):
+        raise HTTPException(409, "Pilot is not ready")
+
+
+@router.get("/permit", dependencies=workers)
+def permit(db: DB):
+    running(db, configured(db))
+    return {"allowed": capacity(db)}
+
+
+@router.post("/wake", dependencies=workers)
+def wake(body: Watch, db: DB):
+    m = configured(db)
+    running(db, m)
+    if body.follow or body.mandate != m.digest() or not capacity(db):
+        raise HTTPException(409, "Wake not permitted")
+    return arm_a.attention(m.agent_id, body, db)
+
+
+@router.get("/grant/{decision}", dependencies=workers)
+def grant(decision: UUID, db: DB):
+    m = configured(db)
+    running(db, m)
+    return arm_a.paper_input(m.agent_id, db, decision)
+
+
+@router.post("/evidence", dependencies=workers)
+def evidence(payload: QuantitativeReceiptCreate, db: DB):
+    doc = payload.receipt
+    if doc.milestone not in ("ARM-A-002", "ARM-A-003") or (
+        doc.milestone == "ARM-A-003"
+        and doc.result.get("mandate") != os.environ["ARM_A_PILOT_DIGEST"]
+    ):
+        raise HTTPException(403, "Only signed pilot evidence accepted")
+    try:
+        r = register_receipt(db, payload)
+        digest = r.receipt_digest
+        db.commit()
+        return {"digest": digest}
+    except QuantitativeReceiptConflict as exc:
+        raise HTTPException(409, "Conflicting evidence") from exc

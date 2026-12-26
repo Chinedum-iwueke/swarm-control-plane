@@ -394,6 +394,9 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
         raise HTTPException(
             409, "VPS1 coverage degraded. Require a fresh complete observation."
         )
+    if approval.digest == os.getenv("ARM_A_PILOT_DIGEST"):
+        from app.api.routes.arm_a_pilot import running
+        running(db, contract)
     binding = {}
     if contract.terms.model == "codex":
         try:

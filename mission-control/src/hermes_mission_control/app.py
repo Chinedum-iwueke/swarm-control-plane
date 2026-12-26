@@ -723,6 +723,17 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown proposal action.")
         return await client.decide_proposal(proposal_id, action, payload)
 
+    @app.get("/api/arm-a/status")
+    async def paper_status():
+        return await client.paper_pilot()
+
+    @app.post("/api/arm-a/command", dependencies=[Depends(_mutation_intent)])
+    async def paper_command(payload: dict):
+        if (set(payload) != {"action", "revision", "mandate"}
+            or payload["action"] not in ("start", "pause", "stop")):
+            raise HTTPException(status_code=422, detail="Invalid paper command")
+        return await client.paper_pilot(payload)
+
     @app.post("/api/control/{action}", dependencies=[Depends(_mutation_intent)])
     async def control(
         action: str,

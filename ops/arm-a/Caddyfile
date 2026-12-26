@@ -1,0 +1,21 @@
+{
+    admin off
+    auto_https off
+    persist_config off
+}
+https://{$PILOT_IP}:8796 {
+    bind {$PILOT_IP}
+    tls {$PILOT_CERT} {$PILOT_KEY}
+    @permit path /v1/agent/provider-capacity/codex/permit
+    handle @permit {
+        rewrite * /v1/arm-a/pilot/permit
+        reverse_proxy {$PILOT_IP}:8787
+    }
+    @paper path /v1/arm-a/pilot/heartbeat /v1/arm-a/pilot/wake /v1/arm-a/pilot/evidence /v1/arm-a/pilot/grant/* /v1/arm-a/*/session/*
+    handle @paper {
+        reverse_proxy {$PILOT_IP}:8787
+    }
+    handle {
+        respond 404
+    }
+}

@@ -1,0 +1,84 @@
+"""Offline guard checks. Set PYTHONPATH to both worker and Bulletproof modules."""
+
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("bt.institutional.arm_a_execution")
+import arm_a_supervisor as ops
+
+
+def test_safety_gates_and_restart(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ops, "now", lambda: 3000)
+    monkeypatch.setenv("ARM_A_DECISION_SPOOL", str(tmp_path))
+    ops.write("confirmation.json", {"roster": {"session_id": "test"}})
+    runner = ops.Runner(None, None)
+    runner.status = {
+        "action": "start",
+        "at": 2900,
+        "active": True,
+        "capacity": True,
+        "storage": True,
+    }
+    runner.journal_at = 2999
+    assert not runner.permitted()
+    ops.write("watch.json", {"stamp": 3000})
+    assert runner.permitted()
+    for flag in ("active", "capacity", "storage"):
+        runner.status[flag] = False
+        assert not runner.permitted()
+        runner.status[flag] = True
+    for action in ("pause", "stop"):
+        runner.status["action"] = action
+        assert not runner.permitted()
+    runner.status["action"] = "start"
+    ops.STOP.touch()
+    assert not runner.permitted()
+    assert not ops.Runner(None, None).permitted()
+
+
+def test_pause_and_loss_of_controller_do_not_disable_protection(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        ops,
+        "head",
+        lambda b: {"quantity": "0.001", "remaining": "0.001", "protecting": False},
+    )
+
+    class End(Exception):
+        pass
+
+    def tick(stamp, frame, **kw):
+        calls.append(kw)
+        raise End()
+
+    with pytest.raises(End):
+        ops.watch(SimpleNamespace(tick=tick))
+    assert not calls[-1]["journal_ok"]
+    ops.write(
+        "health.json",
+        {"stamp": ops.now(), "action": "pause", "quota_ok": True, "journal_ok": True},
+    )
+    with pytest.raises(End):
+        ops.watch(SimpleNamespace(tick=tick))
+    assert calls[-1]["manual_stop"]
+
+
+def test_no_account_topup():
+    b = SimpleNamespace(
+        endowment=ops.D("1000"),
+        terms={
+            "max_exposure_usdt_cents": 7500,
+            "daily_drawdown_usdt_cents": 1000,
+            "total_drawdown_usdt_cents": 1000,
+        },
+    )
+    proof = {"equity_cents": 99500, "positions": {"BTCUSDT": -5000}}
+    a = ops.account_fields(b, proof, {"peak": "1"})
+    assert a == {
+        "remaining_exposure_cents": 2500,
+        "remaining_daily_loss_cents": 400,
+        "remaining_total_loss_cents": 400,
+    }

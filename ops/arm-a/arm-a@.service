@@ -1,0 +1,21 @@
+[Unit]
+Description=Arm A paper pilot %i
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/.local/share/arm-a/exp-01
+EnvironmentFile=%h/.local/share/arm-a/exp-01/book.env
+EnvironmentFile=%h/.local/share/arm-a/exp-01/decision.env
+EnvironmentFile=%h/.local/share/arm-a/exp-01/runtime.env
+UnsetEnvironment=OPENAI_API_KEY CODEX_API_KEY OPENAI_BASE_URL SWARM_OPENAI_API_KEY_FILE SWARM_OPENAI_API_CODEX_HOME INVARIANCE_OPENAI_API_KEY
+ExecStart=%h/Projects/bulletproof_bt/.venv/bin/python -u -B %h/.local/share/arm-a/ops/arm_a_supervisor.py %i
+Restart=always
+RestartSec=2
+TimeoutStopSec=12
+KillMode=control-group
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
