@@ -1,0 +1,257 @@
+"""Bounded paper attention only. No model invocation or trading permission."""
+
+from copy import deepcopy
+from time import time_ns
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, aliased
+
+from app.models.arm_a import Approval, AttentionLog, MarketFrame, Standby
+from app.schemas.arm_a import Mandate
+from app.schemas.arm_a_coverage import Decision, Frame, Watch
+from app.services.quantitative_receipt import _digest
+
+BATCH = 8
+QUEUE_AGE_MS = 5000
+
+
+def fresh(row, terms, now):
+    return bool(
+        row
+        and row.state == "fresh"
+        and row.quote
+        and 0 <= now - row.quote.exchange_time <= min(15000, terms.max_quote_age_ms)
+    )
+
+
+def project(row, view):
+    fields = {"bid", "ask", "spread", "lastPrice"}
+    if view in ("all", "depth"):
+        fields.update(("bid_size", "ask_size"))
+    if view in ("all", "funding"):
+        fields.update(("fundingRate", "indexPrice", "markPrice"))
+    quote = row.quote
+    return {
+        "listing": row.listing_id,
+        "revision": row.revision,
+        "exchange_time": quote.exchange_time,
+        "view": {k: v for k, v in quote.view.items() if k in fields},
+        "sampled_mid_bars": row.bars if view in ("bars", "all") else [],
+    }
+
+
+def advance(
+    mandate: Mandate,
+    frame: Frame,
+    frame_id: str,
+    request: Watch | Decision,
+    previous: dict,
+    now: int,
+):
+    terms = mandate.terms
+    allowed = set(terms.listings)
+    rows = {row.listing_id: row for row in frame.rows if row.listing_id in allowed}
+    state = (
+        deepcopy(previous)
+        if previous
+        else {"calls": 0, "cursor": 0, "last_scan": None, "active": None, "seen": {}}
+    )
+    event = {
+        "order_rights": False,
+        "model_enabled": False,
+        "at_ms": now,
+        "receipt": frame_id,
+    }
+    if (
+        not int(terms.start.timestamp() * 1000)
+        <= now
+        < int(terms.end.timestamp() * 1000)
+        or "snapshot" not in terms.tools
+    ):
+        raise ValueError("No in-window snapshot permission")
+    if frame.as_of > now:
+        raise ValueError("Future market frame")
+    active = state["active"]
+    if active and not all(
+        fresh(rows.get(k), terms, now) and rows[k].revision == v
+        for k, v in active["revisions"].items()
+    ):
+        # Recovery cannot make an interrupted observation valid retroactively.
+        active["invalidated"] = True
+        event["invalidated_wake"] = active["wake"]
+    if isinstance(request, Decision):
+        if not active or request.wake != active["wake"]:
+            raise ValueError("Unknown or completed wake")
+        state["active"] = None
+        valid = now < active["deadline"] and not active.get("invalidated")
+        return state, event | {
+            "status": "reviewed" if valid else "expired",
+            "wake": request.wake,
+            "latency_ms": now - active["origin"],
+            "forecast_horizon_ms": active["horizon_ms"],
+        }
+
+    requested = set(request.positions + request.priorities + request.nominations)
+    if request.mandate != mandate.digest() or not requested <= allowed:
+        raise ValueError("Outside current mandate")
+    if request.horizon_ms > terms.max_hold_seconds * 1000:
+        raise ValueError("Forecast exceeds mandate")
+    state["follow"] = request.model_dump(mode="json") if request.follow else None
+    if active and now < active["deadline"]:
+        return state, event | {
+            "status": "busy",
+            "skipped": dict.fromkeys(sorted(allowed), "in_flight"),
+        }
+    if active:
+        event["expired_wake"] = active["wake"]
+        state["active"] = None
+    scan = (
+        state["last_scan"] is None
+        or now - state["last_scan"] >= terms.review_seconds * 1000
+    )
+    skipped = {}
+    candidates = {}
+    for key in sorted(allowed):
+        row = rows.get(key)
+        if not fresh(row, terms, now):
+            skipped[key] = (
+                "absent"
+                if not row
+                else ("quote_expired" if row.state == "fresh" else row.reason)
+            )
+            continue
+        if now - row.quote.exchange_time >= min(QUEUE_AGE_MS, request.horizon_ms):
+            skipped[key] = "too_late"
+            continue
+        token = _digest([row.revision, row.quote.exchange_time, row.quote.sequence])
+        if state["seen"].get(key) == token:
+            skipped[key] = "duplicate"
+        elif scan or key in requested or row.event:
+            candidates[key] = token
+        else:
+            skipped[key] = "quiet"
+    blocked = sorted(
+        set(request.positions)
+        - set(candidates)
+        - {k for k, v in skipped.items() if v == "duplicate"}
+    )
+    if blocked:
+        event["monitor_required"] = blocked
+        for key in set(candidates) - set(request.positions):
+            skipped[key] = "unobserved_position"
+            del candidates[key]
+    if state["calls"] >= terms.max_calls:
+        state["follow"] = None
+        skipped.update(dict.fromkeys(candidates, "call_budget"))
+        candidates.clear()
+    priority = list(dict.fromkeys(k for k in request.positions if k in candidates))
+    shortlist = list(
+        dict.fromkeys(
+            k
+            for k in request.priorities + request.nominations
+            if k in candidates and k not in priority
+        )
+    )
+    others = sorted(set(candidates) - set(priority) - set(shortlist))
+    if scan and others:
+        index = state["cursor"] % len(others)
+        others = others[index:] + others[:index]
+        if len(priority) < BATCH:
+            priority.append(others.pop(0))
+            state["cursor"] += 1
+    selected = (priority + shortlist + others)[:BATCH]
+    if scan:
+        state["last_scan"] = now
+    skipped.update(
+        dict.fromkeys(sorted(set(candidates) - set(selected)), "batch_limit")
+    )
+    event.update(skipped=skipped, scan=scan, watch=request.model_dump(mode="json"))
+    if not selected:
+        return state, event | {"status": "idle"}
+    origin = min(rows[k].quote.exchange_time for k in selected)
+    deadline = min(
+        origin + request.horizon_ms,
+        origin + terms.max_quote_age_ms + 1,
+        origin + 15001,
+        origin + QUEUE_AGE_MS,
+        int(terms.end.timestamp() * 1000),
+    )
+    state["calls"] += 1
+    state["seen"].update({k: candidates[k] for k in selected})
+    wake = _digest([request.mandate, frame_id, state["calls"], selected])
+    state["active"] = {
+        "wake": wake,
+        "origin": origin,
+        "deadline": deadline,
+        "horizon_ms": request.horizon_ms,
+        "revisions": {k: rows[k].revision for k in selected},
+    }
+    return state, event | {
+        "status": "review",
+        "wake": wake,
+        "deadline": deadline,
+        "seen": [project(rows[k], request.view) for k in selected],
+    }
+
+
+def current(db: Session, agent_id: UUID) -> Approval | None:
+    child = aliased(Approval)
+    return db.scalars(
+        select(Approval)
+        .outerjoin(
+            child,
+            (child.agent_id == Approval.agent_id) & (child.parent == Approval.digest),
+        )
+        .where(Approval.agent_id == agent_id, child.digest.is_(None))
+    ).one_or_none()
+
+
+def on_frame(db: Session, frame: Frame, digest: str):
+    """Follow an explicitly requested watch in the receipt transaction, without dispatch."""
+    # At most five identities. Lock in slot order and ignore historical backfills.
+    agents = db.scalars(select(Standby).order_by(Standby.slot).with_for_update()).all()
+    latest = db.scalar(
+        select(MarketFrame.digest).order_by(MarketFrame.as_of.desc()).limit(1)
+    )
+    if latest != digest:
+        return
+    for agent in agents:
+        last = db.scalar(
+            select(AttentionLog)
+            .where(AttentionLog.agent_id == agent.id)
+            .order_by(AttentionLog.revision.desc())
+            .limit(1)
+        )
+        if not last or not last.state.get("follow"):
+            continue
+        head = current(db, agent.id)
+        now = time_ns() // 1000000
+        if (
+            not head
+            or head.digest != last.mandate
+            or now < last.at_ms
+            or frame.as_of > now
+        ):
+            continue
+        mandate = Mandate.model_validate(head.contract)
+        if (
+            mandate.digest() != head.digest
+            or mandate.agent_id != agent.id
+            or now >= mandate.terms.end.timestamp() * 1000
+        ):
+            continue
+        watch = Watch.model_validate(last.state["follow"])
+        state, event = advance(mandate, frame, digest, watch, last.state, now)
+        db.add(
+            AttentionLog(
+                agent_id=agent.id,
+                revision=last.revision + 1,
+                mandate=head.digest,
+                frame=digest,
+                at_ms=now,
+                state=state,
+                event=event,
+            )
+        )
+    db.flush()

@@ -9,6 +9,7 @@ _COMMIT = r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
 _KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
 
 QuantitativeMilestone = Literal[
+    "ARM-A-002",
     "ALPHA-001",
     "ALPHA-009",
     "DATA-001",
@@ -76,6 +77,7 @@ class BulletproofProducerReceipt(StrictModel):
 
 
 class QuantitativeReceiptCreate(StrictModel):
+    signature: str | None = Field(default=None,pattern=_DIGEST)
     receipt: BulletproofProducerReceipt
     registered_by: str = Field(pattern=_KEY, max_length=150)
 

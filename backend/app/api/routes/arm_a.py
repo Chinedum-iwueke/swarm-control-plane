@@ -4,16 +4,21 @@ from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session
 
 from app.core.security import require_founder_channel
 from app.db.session import get_db
-from app.models.arm_a import Approval, Standby
+from app.models.arm_a import Approval, AttentionLog, MarketFrame, Standby
+from app.models.quantitative_receipt import QuantitativeProducerReceipt
 from app.schemas.arm_a import Confirmation, Mandate, Objective, Registration
+from app.schemas.arm_a_coverage import Decision, Watch, verify_frame
+from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
+from app.services.arm_a_attention import advance, current
+from app.services.quantitative_receipt import _digest
 
 Database = Annotated[Session, Depends(get_db)]
 router = APIRouter(
@@ -35,7 +40,7 @@ def mandate_state(
     return "expired" if open_risk is False else "expired_monitor_until_reconciled"
 
 
-def save(db: Session, row: Approval | Standby) -> None:
+def save(db: Session, row: Approval | Standby | AttentionLog) -> None:
     db.add(row)
     try:
         db.commit()
@@ -44,18 +49,6 @@ def save(db: Session, row: Approval | Standby) -> None:
         raise HTTPException(
             409, "Slot, identity or mandate revision already occupied"
         ) from exc
-
-
-def current(db: Session, agent_id: UUID) -> Approval | None:
-    child = aliased(Approval)
-    return db.scalars(
-        select(Approval)
-        .outerjoin(
-            child,
-            (child.agent_id == Approval.agent_id) & (child.parent == Approval.digest),
-        )
-        .where(Approval.agent_id == agent_id, child.digest.is_(None))
-    ).one_or_none()
 
 
 def snapshot(db: Session, row: Standby) -> dict:
@@ -123,6 +116,7 @@ def preview(agent_id: UUID, body: Objective, db: Database) -> Confirmation:
 
 @router.post("/{agent_id}/confirm", status_code=201)
 def confirm(agent_id: UUID, body: Confirmation, db: Database):
+    db.scalar(select(Standby).where(Standby.id == agent_id).with_for_update())
     expected = preview(agent_id, body.proposal.terms, db)
     if body != expected:
         raise HTTPException(409, "Changed proposal or stale digest. Preview again.")
@@ -140,3 +134,129 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
         ),
     )
     return {"digest": body.digest, "approved_at": approved_at, "status": "standby"}
+
+
+def latest_frame(db: Session, receipt: str | None = None):
+    entry = (
+        db.get(MarketFrame, receipt)
+        if receipt
+        else db.scalar(select(MarketFrame).order_by(MarketFrame.as_of.desc()).limit(1))
+    )
+    if not entry:
+        raise HTTPException(404, "No signed inventory")
+    record = db.scalar(
+        select(QuantitativeProducerReceipt).where(
+            QuantitativeProducerReceipt.receipt_digest == entry.digest
+        )
+    )
+    if not record:
+        raise HTTPException(409, "Missing market receipt")
+    document = dict(record.receipt)
+    if (
+        document.pop("receipt_digest", None) != entry.digest
+        or _digest(document) != entry.digest
+        or document["milestone"] != "ARM-A-002"
+        or document["result"]["as_of"] != entry.as_of
+    ):
+        raise HTTPException(409, "Market receipt integrity failure")
+    try:
+        frame = verify_frame(
+            QuantitativeReceiptCreate(
+                receipt=record.receipt,
+                signature=entry.signature,
+                registered_by=record.registered_by,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(409, "Market receipt unavailable") from exc
+    return entry, frame
+
+
+@router.get("/coverage")
+def coverage(db: Database):
+    entry, frame = latest_frame(db)
+    now = int(now_utc().timestamp() * 1000)
+    return {
+        "receipt": entry.digest,
+        "as_of": frame.as_of,
+        "age_ms": now - frame.as_of,
+        "snapshot_expired": not 0 <= now - frame.as_of <= 15000,
+        "inventory": frame.inventory,
+        "counts_at_observation": frame.groups,
+        "order_rights": False,
+    }
+
+
+@router.post("/{agent_id}/attention")
+def attention(agent_id: UUID, body: Watch | Decision, db: Database):
+    # Serialize against other wake requests and mandate amendments.
+    db.scalar(select(Standby).where(Standby.id == agent_id).with_for_update())
+    head = current(db, agent_id)
+    if not head:
+        raise HTTPException(409, "Approval required")
+    mandate = Mandate.model_validate(head.contract)
+    if mandate.digest() != head.digest or mandate.agent_id != agent_id:
+        raise HTTPException(409, "Mandate integrity failure")
+    entry, frame = latest_frame(db)
+    last = db.scalar(
+        select(AttentionLog)
+        .where(AttentionLog.agent_id == agent_id)
+        .order_by(AttentionLog.revision.desc())
+        .limit(1)
+    )
+    now = int(now_utc().timestamp() * 1000)
+    if last and now < last.at_ms:
+        raise HTTPException(409, "Clock regression")
+    prior = last.state if last and last.mandate == head.digest else {}
+    try:
+        state, event = advance(mandate, frame, entry.digest, body, prior, now)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    revision = last.revision + 1 if last else 1
+    save(
+        db,
+        AttentionLog(
+            agent_id=agent_id,
+            revision=revision,
+            at_ms=now,
+            mandate=head.digest,
+            frame=entry.digest,
+            state=state,
+            event=event,
+        ),
+    )
+    return event | {"revision": revision}
+
+
+@router.get("/{agent_id}/attention")
+def history(agent_id: UUID, db: Database, after: int = 0):
+    events = db.scalars(
+        select(AttentionLog)
+        .where(AttentionLog.agent_id == agent_id, AttentionLog.revision > after)
+        .order_by(AttentionLog.revision)
+        .limit(50)
+    )
+    return [
+        row.event | {"revision": row.revision, "mandate": row.mandate} for row in events
+    ]
+
+
+@router.get("/coverage/listings")
+def listings(
+    db: Database,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    product: str | None = None,
+    receipt: str | None = None,
+):
+    entry, frame = latest_frame(db, receipt)
+    rows = [row for row in frame.rows if not product or row.product == product]
+    return {
+        "receipt": entry.digest,
+        "as_of": frame.as_of,
+        "total": len(rows),
+        "listings": [
+            row.model_dump(exclude={"quote", "bars"})
+            for row in rows[offset : offset + limit]
+        ],
+    }

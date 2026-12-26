@@ -8,7 +8,14 @@ from typing import Annotated, Literal, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_serializer,
+    model_validator,
+)
 
 
 class Contract(BaseModel):
@@ -32,7 +39,9 @@ class Objective(Contract):
     start: AwareDatetime
     end: AwareDatetime
     reporting_timezone: Label
-    bybit_spot: tuple[Symbol, ...] = Field(min_length=1, max_length=100)
+    bybit_linear_perpetual: tuple[Symbol, ...] = Field(default=(), max_length=100)
+    bybit_spot: tuple[Symbol, ...] = Field(default=(), max_length=100)
+
     max_hold_seconds: int = Field(strict=True, gt=0, le=31_536_000)
     tools: tuple[Literal["snapshot", "own_journal", "own_account"], ...] = Field(
         min_length=1, max_length=3
@@ -47,6 +56,19 @@ class Objective(Contract):
     daily_drawdown_usdt_cents: Amount
     total_drawdown_usdt_cents: Amount
     expiry: Literal["block_entries_monitor_until_reconciled"]
+
+    @model_serializer(mode="wrap")
+    def preserve_original_spot_digest(self, handler):
+        result = handler(self)
+        if not self.bybit_linear_perpetual:
+            result.pop("bybit_linear_perpetual", None)
+        return result
+
+    @property
+    def listings(self) -> tuple[str, ...]:
+        if self.bybit_linear_perpetual:
+            return tuple("bybit:linear:" + s for s in self.bybit_linear_perpetual)
+        return tuple("bybit:spot:" + s for s in self.bybit_spot)
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
@@ -72,7 +94,9 @@ class Objective(Contract):
             raise ValueError("Review and quote age must fit the holding horizon")
         if self.daily_drawdown_usdt_cents > self.total_drawdown_usdt_cents:
             raise ValueError("Daily stop exceeds total stop")
-        for items in (self.tools, self.bybit_spot):
+        if bool(self.bybit_linear_perpetual) == bool(self.bybit_spot):
+            raise ValueError("Choose exactly one product class")
+        for items in (self.tools, self.bybit_spot, self.bybit_linear_perpetual):
             if len(set(items)) != len(items):
                 raise ValueError("Duplicate permission or symbol")
         if self.model_version.lower() in {"latest", "current", "auto"}:
@@ -81,7 +105,7 @@ class Objective(Contract):
         # require clarification even if they contain no obvious unsafe words.
         goal = re.fullmatch(
             r"(?:for (\d{1,3}) days?,? )?(?:explore|study|evaluate) "
-            r"(?:short[- ]term )?(?:paper )?(?:spot )?(?:trades|trading)"
+            r"(?:short[- ]term )?(?:paper )?(?:(spot|derivatives?|(?:linear )?perpetuals?) )?(?:trades|trading)"
             r"(?: and (?:aim for|target) positive daily net (?:p&l|profit))?\.?",
             " ".join(self.objective.split()),
             re.IGNORECASE,
@@ -91,6 +115,8 @@ class Objective(Contract):
                 "Clarify the objective, for example 'Explore short-term paper trades "
                 "and aim for positive daily net P&L'. Supply limits separately."
             )
+        if goal[2] and (goal[2].lower() == "spot") != bool(self.bybit_spot):
+            raise ValueError("Objective contradicts product class")
         if goal[1] and duration != timedelta(days=int(goal[1])):
             raise ValueError("Clarify the objective duration")
         return self
@@ -112,8 +138,10 @@ class Mandate(Contract):
             if "positive" in terms.objective.lower()
             else ""
         )
+        market = "USDT linear perpetuals" if terms.bybit_linear_perpetual else "spot"
+        symbols = terms.bybit_linear_perpetual or terms.bybit_spot
         return (
-            f"Explore {', '.join(terms.bybit_spot)} on Bybit spot without leverage "
+            f"Explore {', '.join(symbols)} on Bybit {market} without leverage "
             f"for at most {terms.max_hold_seconds} seconds per position. "
             f"Report daily net P&L in {terms.reporting_timezone}, including flat days. "
             f"{goal}No trade quota or loss chasing."

@@ -92,6 +92,7 @@ def lake_inventory_summary(
 
 
 PRODUCERS = {
+    "ARM-A-002": "bt.institutional.arm_a.coverage_receipt",
     "ALPHA-001": "bt.institutional.alpha.real_data_admission_receipt",
     "ALPHA-009": (
         "bt.institutional.adaptive_representation."
@@ -655,6 +656,13 @@ def register_receipt(
         raise QuantitativeReceiptConflict("Result digest does not match content.")
     if _digest(receipt) != receipt_digest:
         raise QuantitativeReceiptConflict("Producer receipt digest does not match.")
+    if receipt["milestone"] == "ARM-A-002":
+        from app.schemas.arm_a_coverage import verify_frame
+
+        try:
+            market_frame = verify_frame(payload)
+        except ValueError as exc:
+            raise QuantitativeReceiptConflict("Invalid signed market coverage.") from exc
     if receipt["milestone"] == "ALPHA-001":
         _validate_alpha_admission(receipt)
     if receipt["milestone"] == "DISC-010":
@@ -954,6 +962,19 @@ def register_receipt(
     db.add(record)
     try:
         db.flush()
+        if receipt["milestone"] == "ARM-A-002":
+            from app.models.arm_a import MarketFrame
+            from app.services.arm_a_attention import on_frame
+
+            db.add(
+                MarketFrame(
+                    digest=receipt_digest,
+                    as_of=market_frame.as_of,
+                    signature=payload.signature,
+                )
+            )
+            db.flush()
+            on_frame(db, market_frame, receipt_digest)
     except IntegrityError as exc:
         raise QuantitativeReceiptConflict("Receipt digest already exists.") from exc
     return record

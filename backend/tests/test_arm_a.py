@@ -180,26 +180,20 @@ def test_digest_lineage_and_expiry(client, engine, monkeypatch):
     assert arm_a.mandate_state(terms, START - timedelta(seconds=1)) == "scheduled"
 
 
-def test_simultaneous_confirmations(client, engine, monkeypatch):
+def test_simultaneous_confirmations(client, engine):
     path = "/v1/arm-a/" + register(client).json()["agent_id"]
     proposals = [
         client.post(path + "/preview", json=TERMS | {"max_calls": n}).json()
         for n in (1, 2)
     ]
     barrier = Barrier(2, timeout=10)
-    save = arm_a.save
 
-    def simultaneous(db, row):
+    def simultaneous(proposal):
         barrier.wait()
-        save(db, row)
+        return client.post(path + "/confirm", json=proposal).status_code
 
-    monkeypatch.setattr(arm_a, "save", simultaneous)
     with ThreadPoolExecutor(2) as pool:
-        results = list(
-            pool.map(
-                lambda p: client.post(path + "/confirm", json=p).status_code, proposals
-            )
-        )
+        results = list(pool.map(simultaneous, proposals))
     assert sorted(results) == [201, 409]
     with Session(engine) as db:
         assert db.scalars(select(Approval)).one().digest in {
@@ -219,3 +213,257 @@ def test_interpretation_is_bound_to_confirmation(client):
         path + "/preview", json=TERMS | {"objective": "Study paper spot trading."}
     ).json()
     assert "aspirational" not in plain["proposal"]["interpretation"]
+
+
+def test_product_scoping_and_compatibility(client):
+    path = "/v1/arm-a/" + register(client).json()["agent_id"]
+    spot = client.post(path + "/preview", json=TERMS).json()
+    assert "bybit_linear_perpetual" not in spot["proposal"]["terms"]
+    assert client.post(path + "/confirm", json=spot).status_code == 201
+    combined = TERMS | {"bybit_linear_perpetual": ["BTCUSDT"]}
+    assert client.post(path + "/preview", json=combined).status_code == 422
+    combined.pop("bybit_spot")
+    assert (
+        client.post(
+            path + "/preview", json=combined | {"objective": "Study spot trades"}
+        ).status_code
+        == 422
+    )
+    perp = client.post(
+        path + "/preview", json=combined | {"objective": "Study perpetual trades"}
+    ).json()
+    assert perp["proposal"]["previous"] == spot["digest"]
+    assert "USDT linear perpetuals" in perp["proposal"]["interpretation"]
+    assert client.post(path + "/confirm", json=perp).status_code == 201
+
+
+@pytest.fixture
+def coverage_db(engine):
+    from app.models.quantitative_receipt import QuantitativeProducerReceipt
+
+    assert engine.dialect.name == "postgresql"
+    spec = importlib.util.spec_from_file_location(
+        "coverage_migration",
+        Path(__file__).parents[1] / "alembic/versions/ae002ace0002_coverage.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        QuantitativeProducerReceipt.__table__.create(conn)
+        module.upgrade()
+    try:
+        yield engine
+    finally:
+        with (
+            engine.begin() as conn,
+            Operations.context(MigrationContext.configure(conn)),
+        ):
+            module.downgrade()
+            assert not inspect(conn).has_table("arm_a_attention")
+            QuantitativeProducerReceipt.__table__.drop(conn)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ARM_A_REPLAY"), reason="Requires native Bulletproof replay"
+)
+def test_signed_cross_repo_replay(coverage_db, client, monkeypatch, tmp_path):
+    import json
+
+    engine = coverage_db
+    from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
+    from app.services.quantitative_receipt import (
+        QuantitativeReceiptConflict,
+        register_receipt,
+    )
+
+    bundle = json.loads(Path(os.environ["ARM_A_REPLAY"]).read_text())
+    first = bundle[0]
+    key = tmp_path / "key"
+    key.write_text("b" * 32)
+    monkeypatch.setenv("ARM_A_SIGNING_KEY_FILE", str(key))
+    monkeypatch.setenv("ARM_A_BULLETPROOF_COMMIT", first["receipt"]["source_commit"])
+    payload = QuantitativeReceiptCreate(**first, registered_by="replay")
+    with Session(engine) as db:
+        with pytest.raises(QuantitativeReceiptConflict):
+            register_receipt(db, payload.model_copy(update={"signature": "0" * 64}))
+        record = register_receipt(db, payload)
+        assert record.id == register_receipt(db, payload).id
+        db.commit()
+    assert (
+        client.get("/v1/arm-a/coverage").json()["receipt"]
+        == first["receipt"]["receipt_digest"]
+    )
+    path = "/v1/arm-a/" + register(client).json()["agent_id"]
+    terms = TERMS.copy()
+    terms["bybit_linear_perpetual"] = terms.pop("bybit_spot")
+    proposal = client.post(path + "/preview", json=terms).json()
+    assert client.post(path + "/confirm", json=proposal).status_code == 201
+    request = {
+        "mandate": proposal["digest"],
+        "positions": [],
+        "follow": True,
+        "horizon_ms": 900,
+        "view": "all",
+    }
+    url = path + "/attention"
+    with ThreadPoolExecutor(2) as pool:
+        events = list(
+            pool.map(lambda _: client.post(url, json=request).json(), range(2))
+        )
+    assert sorted(e["status"] for e in events) == ["busy", "review"]
+    review = next(e for e in events if e["status"] == "review")
+    assert review["seen"][0]["view"]["fundingRate"] == "0.0001"
+    assert not review["order_rights"]
+    monkeypatch.setattr(
+        "app.services.arm_a_attention.time_ns",
+        lambda: int(START.timestamp()) * 10**9 + 100000000,
+    )
+    with Session(engine) as db:
+        register_receipt(
+            db, QuantitativeReceiptCreate(**bundle[1], registered_by="replay")
+        )
+        db.commit()
+    monkeypatch.setattr(arm_a, "now_utc", lambda: START + timedelta(milliseconds=200))
+    outcome = client.post(url, json={"wake": review["wake"]}).json()
+    assert outcome["status"] == "expired" and outcome["latency_ms"] == 200
+    assert client.post(url, json={"wake": review["wake"]}).status_code == 409
+    audit = client.get(url).json()
+    assert len(audit) == 4 and audit[2]["invalidated_wake"] == review["wake"]
+    assert client.post(url, json=request).json()["status"] == "idle"
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ARM_A_REPLAY"), reason="Requires native Bulletproof replay"
+)
+def test_burst_quiet_rotation_latency_and_budget():
+    import json
+
+    from app.schemas.arm_a import Mandate, Registration
+    from app.schemas.arm_a_coverage import Decision, Frame, Watch
+    from app.services.arm_a_attention import advance
+
+    frame = Frame.model_validate(
+        json.loads(Path(os.environ["ARM_A_REPLAY"]).read_text())[0]["receipt"]["result"]
+    )
+    terms = TERMS.copy()
+    terms.pop("bybit_spot")
+    obj = Objective(
+        **(
+            terms
+            | {"bybit_linear_perpetual": [r.symbol for r in frame.rows], "max_calls": 2}
+        )
+    )
+    mandate = Mandate(
+        agent_id=uuid4(),
+        registration=Registration(slot=1, identity="pilot", virtual_usdt_cents=10000),
+        terms=obj,
+        interpretation=Mandate.interpret(obj),
+        previous=None,
+    )
+    ids = obj.listings
+    req = Watch(
+        mandate=mandate.digest(),
+        positions=[ids[-1]],
+        priorities=ids[:8],
+        horizon_ms=700,
+    )
+    now = frame.as_of
+    state, review = advance(mandate, frame, "a" * 64, req, {}, now)
+    assert len(review["seen"]) == 8 and review["seen"][0]["listing"] == ids[-1]
+    assert len(review["skipped"]) == 4 and set(review["skipped"].values()) == {
+        "batch_limit"
+    }
+    assert review["seen"][1]["listing"] == ids[8]
+    state, done = advance(
+        mandate, frame, "a" * 64, Decision(wake=review["wake"]), state, now + 150
+    )
+    assert done["status"] == "reviewed" and done["latency_ms"] == 150
+    quiet = frame.model_copy(
+        update={"rows": [row.model_copy(update={"event": None}) for row in frame.rows]}
+    )
+    _, idle = advance(
+        mandate,
+        quiet,
+        "a" * 64,
+        req.model_copy(update={"priorities": ()}),
+        state,
+        now + 200,
+    )
+    assert idle["status"] == "idle" and set(idle["skipped"].values()) == {
+        "quiet",
+        "duplicate",
+    }
+    _, stale = advance(mandate, frame, "b" * 64, req, state, now + 1100)
+    assert stale["monitor_required"] == [ids[-1]] and stale["status"] == "idle"
+    with pytest.raises(ValueError, match="Outside"):
+        advance(
+            mandate,
+            frame,
+            "a" * 64,
+            req.model_copy(update={"nominations": ("bybit:spot:BTCUSDT",)}),
+            state,
+            now,
+        )
+    later = now + 60000
+    shifted = quiet.model_dump(by_alias=True)
+    shifted["as_of"] = later
+    for row in shifted["rows"]:
+        row["quote"].update(exchange_time=later, source_time=later, receive_time=later)
+    next_frame = Frame.model_validate(shifted)
+    state, next_review = advance(mandate, next_frame, "c" * 64, req, state, later)
+    assert next_review["seen"][1]["listing"] == ids[9]
+    state, expired = advance(
+        mandate,
+        next_frame,
+        "c" * 64,
+        Decision(wake=next_review["wake"]),
+        state,
+        later + 700,
+    )
+    assert expired["status"] == "expired"
+    _, idle = advance(
+        mandate,
+        next_frame,
+        "c" * 64,
+        req.model_copy(update={"priorities": ids, "horizon_ms": 900}),
+        state,
+        later + 701,
+    )
+    assert idle["status"] == "idle"
+    assert "call_budget" in idle["skipped"].values()
+    assert state["calls"] == 2
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ARM_A_OBSERVATION"), reason="Optional VPS1 observation replay"
+)
+def test_live_observation_publisher(coverage_db, client, monkeypatch):
+    import json
+
+    from app.api.routes.quantitative_receipts import router
+    from app.core.security import require_orchestrator
+
+    root = Path(os.environ["ARM_A_OBSERVATION"])
+    monkeypatch.setenv("ARM_A_SIGNING_KEY_FILE", str(root / "test-key"))
+    monkeypatch.setenv(
+        "ARM_A_BULLETPROOF_COMMIT", (root / "commit").read_text().strip()
+    )
+    client.app.include_router(router)
+    client.app.dependency_overrides[require_orchestrator] = lambda: None
+    spec = importlib.util.spec_from_file_location(
+        "publisher", Path(__file__).parents[2] / "worker/scripts/arm_a_publish.py"
+    )
+    publisher = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(publisher)
+    frame = json.loads((root / "frame.json").read_text())
+    digest = publisher.publish(client, frame)
+    assert digest == publisher.publish(client, frame)
+    summary = client.get("/v1/arm-a/coverage").json()
+    page = client.get(
+        "/v1/arm-a/coverage/listings",
+        params={"receipt": digest, "limit": 2, "product": "linear_usdt_perpetual"},
+    ).json()
+    assert len(page["listings"]) == 2 and "quote" not in page["listings"][0]
+    assert summary["receipt"] == digest
+    assert summary["counts_at_observation"]["linear_usdt_perpetual"]["subscribed"] > 0
+    assert summary["snapshot_expired"]  # fixture clock is 2030

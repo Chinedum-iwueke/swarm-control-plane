@@ -42,12 +42,13 @@ def create_receipt(
 
 @router.get("", response_model=list[QuantitativeReceiptResponse])
 def list_receipts(db: Annotated[Session, Depends(get_db)]):
+    # High-volume public frames have a dedicated paginated reader. Exact IDs remain readable.
     return [
         QuantitativeReceiptResponse.model_validate(item)
         for item in db.scalars(
-            select(QuantitativeProducerReceipt).order_by(
-                QuantitativeProducerReceipt.registered_at.desc()
-            )
+            select(QuantitativeProducerReceipt)
+            .where(QuantitativeProducerReceipt.milestone != "ARM-A-002")
+            .order_by(QuantitativeProducerReceipt.registered_at.desc())
         ).all()
     ]
 

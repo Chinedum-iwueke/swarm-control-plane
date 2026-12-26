@@ -43,3 +43,27 @@ class Approval(Base):
     parent: Mapped[str] = mapped_column(String(64))
     contract: Mapped[dict] = mapped_column(JSON)
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MarketFrame(Base):
+    __tablename__ = "arm_a_market_frames"
+
+    digest: Mapped[str] = mapped_column(
+        ForeignKey("quantitative_producer_receipts.receipt_digest"), primary_key=True
+    )
+    as_of: Mapped[int] = mapped_column(BigInteger, unique=True)
+    signature: Mapped[str] = mapped_column(String(64))
+
+
+class AttentionLog(Base):
+    __tablename__ = "arm_a_attention"
+
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("arm_a_standby.id"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    mandate: Mapped[str] = mapped_column(ForeignKey("arm_a_approvals.digest"))
+    frame: Mapped[str] = mapped_column(ForeignKey("arm_a_market_frames.digest"))
+    at_ms: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[dict] = mapped_column(JSON)
+    event: Mapped[dict] = mapped_column(JSON)
