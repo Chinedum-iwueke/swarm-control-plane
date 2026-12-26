@@ -56,7 +56,38 @@ class PaperRisk(Contract):
     max_orders: int = Field(strict=True, ge=1, le=100)
 
 
+class Challenge(Contract):
+    sample_bps: int = Field(strict=True, ge=1, le=10000)
+    timeout_ms: Amount
+    extra_cost_cents: Amount
+
+
+class ReviewedPolicy(Contract):
+    architect: Label
+    reviewer: Label
+    assumptions: str = Field(min_length=20, max_length=1000)
+    evidence: Digest
+    fractional_vs_volatility: Digest
+    independent_calculation: Digest
+    allocation_bps: Bps
+    stressed_loss_bps: Bps
+    architect_signature: str = Field(pattern=r"^[a-f0-9]{128}$")
+    reviewer_signature: str = Field(pattern=r"^[a-f0-9]{128}$")
+
+
+class Experiment(Contract):
+    version: Literal["arm-a-experiment/v1"]
+    cohort: Literal["generalist", "architect", "self_managed"]
+    source_commit: str = Field(pattern=r"^[a-f0-9]{40}$")
+    latency_ms: Amount
+    impact_bps: int = Field(strict=True, ge=0, lt=10000)
+    protection: Literal["reduce_at_touch"]
+    policy: ReviewedPolicy | None = None
+    challenge: Challenge | None = None
+
+
 class Objective(Contract):
+    experiment: Experiment | None = None
     paper_risk: PaperRisk | None = None
     objective: str = Field(min_length=1, max_length=1000)
     start: AwareDatetime
@@ -83,6 +114,8 @@ class Objective(Contract):
     @model_serializer(mode="wrap")
     def preserve_original_spot_digest(self, handler):
         result = handler(self)
+        if self.experiment is None:
+            result.pop("experiment", None)
         if self.paper_risk is None:
             result.pop("paper_risk", None)
         if not self.bybit_linear_perpetual:
@@ -136,6 +169,32 @@ class Objective(Contract):
                 raise ValueError("Duplicate permission or symbol")
         if self.model_version.lower() in {"latest", "current", "auto"}:
             raise ValueError("Pin the model version")
+        exp = self.experiment
+        if exp:
+            if (
+                not risk
+                or self.model != "codex"
+                or risk.max_orders != 1
+                or set(self.tools) != {"snapshot", "own_account", "own_journal"}
+                or exp.latency_ms >= self.max_quote_age_ms
+                or exp.impact_bps > risk.slippage_bps
+                or (exp.cohort == "architect") != bool(exp.policy)
+                or (
+                    exp.challenge
+                    and (
+                        exp.cohort == "self_managed"
+                        or self.max_calls < 3
+                        or exp.challenge.timeout_ms >= self.max_quote_age_ms
+                        or exp.challenge.extra_cost_cents >= self.max_cost_usd_cents
+                    )
+                )
+            ):
+                raise ValueError("Invalid experimental paper configuration")
+            if exp.cohort == "self_managed" and duration != timedelta(
+                seconds=self.max_hold_seconds
+            ):
+                raise ValueError("Self-managed horizon must cover the entire window")
+            return self
         # Only compile objectives we can explain completely. Unknown clauses
         # require clarification even if they contain no obvious unsafe words.
         goal = re.fullmatch(
@@ -191,6 +250,37 @@ class Mandate(Contract):
             > self.registration.virtual_usdt_cents
         ):
             raise ValueError("Exposure and drawdown must fit the virtual balance")
+        exp = self.terms.experiment
+        if exp:
+            risk = self.terms.paper_risk
+            assert risk
+            if (self.registration.slot == 5) != (exp.cohort == "self_managed"):
+                raise ValueError("Slot five is reserved for the self-managed control")
+            if exp.cohort == "self_managed" and {
+                risk.gross_cents,
+                risk.net_cents,
+                risk.cluster_cents,
+                risk.loss_cents,
+                self.terms.max_exposure_usdt_cents,
+                self.terms.total_drawdown_usdt_cents,
+                self.terms.daily_drawdown_usdt_cents,
+            } != {self.registration.virtual_usdt_cents}:
+                raise ValueError("Self-managed limits must equal the virtual endowment")
+            if (
+                exp.policy
+                and len(
+                    {
+                        v.casefold()
+                        for v in (
+                            exp.policy.architect,
+                            exp.policy.reviewer,
+                            self.registration.identity,
+                        )
+                    }
+                )
+                != 3
+            ):
+                raise ValueError("Independent policy author and reviewer required")
         return self
 
     def digest(self) -> str:

@@ -4,7 +4,7 @@ import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_serializer
 
 from app.schemas.arm_a import Amount, Contract, Digest
 
@@ -41,6 +41,13 @@ class Venue(Contract):
 
 
 class Reserve(Contract):
+    qualification: Digest | None = None
+    qualified_until: Millis | None = None
+
+    @model_serializer(mode="wrap")
+    def legacy(self, handler):
+        return {k: v for k, v in handler(self).items() if v is not None}
+
     mandate: Digest
     wake: Digest
     session_id: UUID
@@ -85,7 +92,14 @@ class Answer(Contract):
     @field_validator("*")
     @classmethod
     def public_only(cls, value, info):
-        if cls.__annotations__.get(info.field_name) is not Note:
+        if Answer.__annotations__.get(
+            info.field_name
+        ) is not Note and info.field_name not in {
+            "explanation",
+            "response",
+            "allocation_case",
+            "risk_plan",
+        }:
             return value
         if len(set(re.findall("[a-z]+", value.lower()))) < 4 or re.search(
             r"(?i)chain.of.thought|private reasoning|system prompt|api.key|password|bearer |https?://|sk-|[\x00-\x1f]",
@@ -117,3 +131,32 @@ class Protection(Contract):
     threshold: Signed
     units: Literal["usdt_cents", "ms", "flag", "bps"]
     evidence: Digest
+
+
+class Objection(Contract):
+    finding: Literal["objection", "none_supported"]
+    field: Metric
+    value: str = Field(min_length=1, max_length=64)
+    explanation: Note
+
+    @field_validator("explanation")
+    @classmethod
+    def public_note(cls, value, info):
+        return Answer.public_only(value, info)
+
+
+class ExperimentalAnswer(Answer):
+    allocation_case: Note
+    risk_plan: Note
+    downside_usdt_cents: Natural
+
+
+class Reconsidered(ExperimentalAnswer):
+    disposition: Literal["maintain", "revise"]
+    response: Note
+
+
+class Debate(Contract):
+    original: ExperimentalAnswer
+    review: Objection
+    final: Reconsidered

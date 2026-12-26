@@ -15,6 +15,8 @@ The table describes implementation destinations. Deployment is unverified.
 | VM2 | Hermes founder mandates, risk input binding, signed receipt registry, append-only risk history, transactional outbox and hosted read-only summary. | Verify VM2 migrations, credentials, dispatcher and the canonical decision parent from 004. |
 | Founder Mac | Display the hosted projection. No exchange or model connection. | The 001 founder API exists. The Mac objective editor and Mac-offline replay demonstration remain open. |
 
+For direct Arm A prospective experiments follow [experimental admission](arm-a-experiment.md). The procedure below covers the research-first path.
+
 ## Procedure after review
 
 1. Keep ARM-A-001 and 002 approvals immutable. To opt in, preview and confirm

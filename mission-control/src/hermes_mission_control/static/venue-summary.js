@@ -48,9 +48,15 @@ function renderPaperDecision(decision) {
     ["Opportunity", d.opportunity_case], ["Invalidation", d.invalidation],
     ["Uncertainty", d.uncertainty], ["Review", d.review_trigger]
   ] : [];
+  if (detail.length && d.cohort) {
+    detail.push(["Virtual sizing", d.allocation_case], ["Risk plan", d.risk_plan],
+      ["Estimated downside", d.downside_usdt_cents + " USDT cents"]);
+  }
   const title = detail.length ? [d.action, d.listing].join(" · ") : d.status || "No confirmed decision";
   panel.innerHTML = `<article class="entity-row"><div class="entity-primary">
     <strong>Last paper decision · ${escapeHtml(title)}</strong>
+    ${d.cohort ? `<p>Experimental paper · ${escapeHtml(d.cohort)} · challenge ${escapeHtml(d.review)}</p>` : ""}
+    ${d.original_action ? `<p>Initial action ${escapeHtml(d.original_action)} · ${escapeHtml(d.review_finding || "review missing")} · ${escapeHtml(d.disposition || "no final response")}</p>` : ""}
     ${d.committed_at ? `<time>${escapeHtml(d.committed_at)}</time>` : ""}
     ${detail.map(([name, value]) => `<p><b>${name}</b> ${escapeHtml(value)}</p>`).join("")}
     </div></article>`;

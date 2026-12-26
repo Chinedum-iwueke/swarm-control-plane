@@ -28,6 +28,7 @@ from app.schemas.arm_a import Confirmation, Mandate, Objective, Registration
 from app.schemas.arm_a_coverage import Decision, Watch, verify_frame
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import advance, current, fresh
+from app.services.arm_a_experiment import authorize, compile_experiment
 from app.services.arm_a_risk import decision_parent, signature
 from app.services.quantitative_receipt import _digest
 
@@ -127,11 +128,46 @@ def preview(agent_id: UUID, body: Objective, db: Database) -> Confirmation:
 
 @router.post("/{agent_id}/confirm", status_code=201)
 def confirm(agent_id: UUID, body: Confirmation, db: Database):
-    db.scalar(select(Standby).where(Standby.id == agent_id).with_for_update())
+    # Lock all five slots in a fixed order. Two different agents cannot
+    # concurrently acquire the experimental pilot window.
+    list(db.scalars(select(Standby).order_by(Standby.slot).with_for_update()))
     expected = preview(agent_id, body.proposal.terms, db)
     if body != expected:
         raise HTTPException(409, "Changed proposal or stale digest. Preview again.")
+    terms = expected.proposal.terms
     approved_at = now_utc()
+    if terms.experiment:
+        admission(expected.proposal)
+    for old in db.scalars(select(Approval)):
+        previous = Mandate.model_validate(old.contract)
+        prior = previous.terms
+        if not (terms.experiment or prior.experiment):
+            continue
+        if (
+            prior.paper_risk
+            and terms.paper_risk
+            and prior.paper_risk.portfolio == terms.paper_risk.portfolio
+        ):
+            raise HTTPException(409, "Virtual book already bound")
+        if (
+            prior.experiment
+            and prior.experiment.cohort == "self_managed"
+            and old.agent_id == agent_id
+        ):
+            raise HTTPException(409, "Self-managed endowment cannot be reset")
+        if (
+            prior.experiment
+            and prior.end > approved_at
+            and (
+                old.agent_id == agent_id
+                or (
+                    terms.experiment
+                    and terms.start < prior.end
+                    and prior.start < terms.end
+                )
+            )
+        ):
+            raise HTTPException(409, "Experimental pilot already reserved")
     if approved_at >= body.proposal.terms.end:
         raise HTTPException(409, "Expired during confirmation")
     save(
@@ -145,6 +181,60 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
         ),
     )
     return {"digest": body.digest, "approved_at": approved_at, "status": "standby"}
+
+
+def admission(contract):
+    try:
+        return authorize(contract)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            409, "Paper admission or independent policy verification failed"
+        ) from exc
+
+
+@router.post("/{agent_id}/experiment/compile")
+def compile_policy(agent_id: UUID, body: Objective, db: Database):
+    if not body.experiment:
+        raise HTTPException(422, "Expected experimental paper terms")
+    proposal = preview(agent_id, body, db).proposal
+    policy, data = compile_experiment(body)
+    return {
+        "policy": policy,
+        "candidate": _digest(policy),
+        "signing_scopes": {
+            role: _digest(
+                [
+                    body.experiment.version,
+                    role,
+                    str(agent_id),
+                    proposal.registration.model_dump(),
+                    data,
+                ]
+            )
+            for role in ("architect", "reviewer")
+        },
+    }
+
+
+@router.get("/{agent_id}/experiment")
+def experiment(agent_id: UUID, db: Database):
+    head = current(db, agent_id)
+    if not head:
+        raise HTTPException(409, "Founder approval required")
+    contract = Mandate.model_validate(head.contract)
+    if (
+        contract.agent_id != agent_id
+        or contract.digest() != head.digest
+        or now_utc() >= contract.terms.end
+    ):
+        raise HTTPException(409, "Invalid experimental approval")
+    token = admission(contract)
+    return {
+        "contract": head.contract,
+        "policy": compile_experiment(contract.terms)[0],
+        "admission": token,
+        "dossier": None,
+    }
 
 
 def latest_frame(db: Session, receipt: str | None = None):
@@ -335,6 +425,7 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
     except ValueError as exc:
         raise HTTPException(503, "Paper signing unavailable") from exc
     return {
+        **({"admission": admission(contract)} if contract.terms.experiment else {}),
         "proposal": approval.contract,
         "signature": mac,
         **binding,
@@ -422,9 +513,15 @@ def projection(
     )
     if decision:
         rec = decision.record
+        debate = rec.get("debate") or {}
         result["decision"] = {
             "event_id": decision.id,
             "committed_at": decision.committed_at,
+            "cohort": rec.get("cohort"),
+            "review": rec.get("review_status"),
+            "original_action": debate.get("original", {}).get("action"),
+            "review_finding": debate.get("review", {}).get("finding"),
+            "disposition": debate.get("final", {}).get("disposition"),
             "status": rec["status"],
             "cutoff_ms": rec["cutoff_ms"],
             **{
@@ -432,6 +529,9 @@ def projection(
                 for k, v in (rec["answer"] or {}).items()
                 if k
                 in {
+                    "allocation_case",
+                    "risk_plan",
+                    "downside_usdt_cents",
                     "forecast",
                     "horizon_ms",
                     "evidence_field",

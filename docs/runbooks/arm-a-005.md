@@ -13,6 +13,8 @@ until the independent reviews and supervised feed checks below pass.
 - VM1 runs one prospective paper book per isolated portfolio, with one
   working intent at a time. Use one clean pinned Bulletproof checkout.
   Record its full revision in ARM_A_BULLETPROOF_COMMIT on both hosts.
+- For direct Arm A follow [experimental admission](arm-a-experiment.md) in place of the research nomination below. Retain the same simulator, watchdog and replay procedure.
+- Research-first admission follows the existing nomination process.
 - Build the policy with bt.institutional.arm_a_execution.candidate using
   the reviewed objective, model version, environment, commit, simulated
   latency, impact and protection rule. Nominate its digest through PORT-001.

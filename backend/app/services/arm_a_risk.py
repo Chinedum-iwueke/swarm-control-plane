@@ -53,6 +53,7 @@ class PaperDecision(Contract):
     leverage: Literal[1]
     status: Literal["reserved", "veto"]
     reasons: list[Label] = Field(max_length=64)
+    experiment: Digest | None = None
     metrics: Metrics
     order_rights: Literal[False]
 
@@ -117,7 +118,8 @@ def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecisio
         )
     )
     if (
-        not source
+        result.experiment != (result.mandate if mandate.terms.experiment else None)
+        or not source
         or source.dataset_digest != doc.dataset_digest
         or source.source_commit != doc.source_commit
         or mandate.digest() != result.mandate

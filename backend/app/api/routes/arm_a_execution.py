@@ -61,6 +61,8 @@ class Execution(Contract):
             "stale",
             "rules_expired",
             "loss",
+            "liquidation",
+            "margin",
         ]
         | None
     )

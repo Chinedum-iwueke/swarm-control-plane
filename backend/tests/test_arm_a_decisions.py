@@ -8,15 +8,15 @@ from uuid import UUID, uuid4
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import Session
-
 from app.api.routes import arm_a, arm_a_decisions, arm_a_execution
 from app.core.security import require_orchestrator
 from app.models.arm_a import Standby
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.quantitative_receipt import register_receipt
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
 from tests import test_arm_a
 from tests.test_arm_a import START
 
@@ -106,6 +106,22 @@ def test_evidence_and_actions():
 @pytest.mark.parametrize(
     "case",
     [
+        pytest.param(
+            "experimental",
+            marks=pytest.mark.skipif(
+                not os.getenv("ARM_A_EXPERIMENT_REPLAY"),
+                reason="Requires experimental replay",
+            ),
+        ),
+        pytest.param(
+            "self_managed",
+            marks=pytest.mark.skipif(
+                not os.getenv("ARM_A_SELF_REPLAY"),
+                reason="Requires isolated control replay",
+            ),
+        ),
+        "challenge",
+        "challenge_missing",
         "accepted",
         "enter",
         "late",
@@ -150,18 +166,28 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         client.app.include_router(arm_a_decisions.router)
         client.app.include_router(arm_a.projection_router)
         client.app.dependency_overrides[require_orchestrator] = lambda: None
-        execution = case == "execution"
+        control = case == "self_managed"
+        experiment = case == "experimental" or control
+        challenged = case.startswith("challenge")
+        execution = case == "execution" or experiment
         if execution:
             case = "enter"
             client.app.include_router(arm_a_execution.router)
         bundle = json.loads(
             Path(
                 os.environ[
-                    "ARM_A_EXECUTION_REPLAY" if execution else "ARM_A_RISK_REPLAY"
+                    "ARM_A_SELF_REPLAY"
+                    if control
+                    else "ARM_A_EXPERIMENT_REPLAY"
+                    if experiment
+                    else "ARM_A_EXECUTION_REPLAY"
+                    if execution
+                    else "ARM_A_RISK_REPLAY"
                 ]
             ).read_text()
         )
         for name, value in (
+            ("ARM_A_EXPERIMENT_KEY_FILE", "experiment" * 5),
             ("ARM_A_SIGNING_KEY_FILE", "feed" * 12),
             ("ARM_A_RISK_KEY_FILE", "risk" * 12),
             ("ARM_A_EXECUTION_KEY_FILE", "execution" * 6),
@@ -204,10 +230,47 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "tools": ["snapshot", "own_journal", "own_account"],
             "model": "codex",
         }
+        if challenged:
+            terms["max_cost_usd_cents"] = 30
+            terms["paper_risk"]["max_orders"] = 1
+            terms["experiment"] = {
+                "version": "arm-a-experiment/v1",
+                "cohort": "generalist",
+                "source_commit": bundle["frame"]["receipt"]["source_commit"],
+                "latency_ms": 50,
+                "impact_bps": 1,
+                "protection": "reduce_at_touch",
+                "challenge": {
+                    "sample_bps": 10000,
+                    "timeout_ms": 300,
+                    "extra_cost_cents": 20,
+                },
+            }
+            compiled = client.post(base + "/experiment/compile", json=terms).json()
+            terms["paper_risk"]["candidate"] = compiled["candidate"]
         proposal = client.post(base + "/preview", json=terms).json()
         assert client.post(base + "/confirm", json=proposal).status_code == 201, (
             proposal
         )
+        if experiment:
+            assert (
+                client.get(base + "/experiment").json()["admission"]
+                == bundle["grant"]["admission"]
+            )
+            second = client.post(
+                "/v1/arm-a/roster",
+                json={"identity": "second", "slot": 2, "virtual_usdt_cents": 30000},
+            ).json()
+            other = "/v1/arm-a/" + second["agent_id"]
+            other_terms = terms | {
+                "paper_risk": terms["paper_risk"] | {"portfolio": str(uuid4())}
+            }
+            if control:
+                other_terms["experiment"] = terms["experiment"] | {
+                    "cohort": "generalist"
+                }
+            draft = client.post(other + "/preview", json=other_terms).json()
+            assert client.post(other + "/confirm", json=draft).status_code == 409
         review = client.post(
             base + "/attention",
             json={
@@ -242,6 +305,39 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "remaining_daily_loss_cents": 2000,
             "remaining_total_loss_cents": 3000,
         }
+        if experiment or challenged:
+            assert (
+                client.post(
+                    base + "/session/reserve",
+                    **worker.envelope(ident, "reserve", account, KEY),
+                ).status_code
+                == 409
+            )
+            if experiment:
+                account.update(bundle["preflight"])
+            else:
+                account["qualified_until"] = NOW + 1000
+                proof = {
+                    k: account[k]
+                    for k in (
+                        "rules",
+                        "as_of_ms",
+                        "equity_cents",
+                        "positions",
+                        "orders",
+                        "qualified_until",
+                    )
+                }
+                scope = worker.digest(
+                    [
+                        proposal["digest"],
+                        bundle["frame"]["receipt"]["receipt_digest"],
+                        proof,
+                    ]
+                )
+                account["qualification"] = arm_a.signature(
+                    "ARM_A_RISK_KEY_FILE", "paper-exam/v1:" + scope
+                )
         for key, changes, code in [
             (b"other", {}, 403),
             (KEY, {"as_of_ms": NOW + 1}, 409),
@@ -288,11 +384,40 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             )
             monkeypatch.setattr(arm_a_decisions, "uuid4", lambda: next(ids))
 
+        if experiment or challenged:
+            expected = expected | {
+                "allocation_case": "Retain most virtual equity while depth is thin",
+                "risk_plan": "Reassess if the current offer disappears",
+                "downside_usdt_cents": 100 if experiment else 0,
+            }
+
         async def permit():
             return case != "circuit"
 
         def fake(context, timeout, schema, prompt):
+            if control:
+                assert "policy" not in context and "paper_risk" not in context["terms"]
+                assert "remaining_daily_loss_cents" not in context["account"]
+                assert context["endowment_cents"] == 30000
+            assert "qualification" not in context["account"]
             assert context["remaining_cost_cents"] == 0 and context["prior"] == []
+            if "finding" in schema["required"]:
+                calls.append(timeout)
+                assert context["original"] == expected and timeout <= 0.3
+                if case == "challenge_missing":
+                    return {}
+                return {
+                    "finding": "objection",
+                    "field": "ask_size",
+                    "value": "4",
+                    "explanation": "Thin depth at ask_size 4 weakens the forecast",
+                }
+            if "disposition" in schema["required"]:
+                calls.append(timeout)
+                return expected | {
+                    "disposition": "maintain",
+                    "response": "Thin depth reinforces waiting for confirmation",
+                }
             assert "strongest_objection" in schema["required"] and "untrusted" in prompt
             calls.append(timeout)
             if case == "accepted":
@@ -334,10 +459,19 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         assert record == run()
         with pytest.raises(ValueError, match="already delivered"):
             worker.run(client, tmp_path / "replacement", ident, account, KEY)
-        assert len(calls) == int(case != "circuit")
+        assert len(calls) == {"challenge": 3, "challenge_missing": 2}.get(
+            case, int(case != "circuit")
+        )
+        if challenged:
+            assert record["debate"]["original"] == expected
+            assert record["review_status"] == (
+                "completed" if case == "challenge" else "incomplete"
+            )
         assert (
             record["status"]
             == {
+                "challenge": "journaled",
+                "challenge_missing": "invalid",
                 "accepted": "journaled",
                 "enter": "journaled",
                 "late": "expired",
@@ -346,7 +480,9 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 "interrupted": "interrupted",
             }[case]
         )
-        assert record["answer"] == (expected if case in {"accepted", "enter"} else None)
+        assert record["answer"] == (
+            expected if case in {"accepted", "enter", "challenge"} else None
+        )
         grant = client.get(
             base + "/paper-risk/input", params={"decision_id": record["event_id"]}
         )
