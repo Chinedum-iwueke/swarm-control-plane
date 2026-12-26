@@ -20,6 +20,8 @@ from app.models.alpha_discovery import (
     AlphaFounderResearchIdea,
     AlphaResearchMandate,
 )
+from app.models.arm_a import Approval as ArmAApproval
+from app.models.arm_a import Standby as ArmAStandby
 from app.models.authority import (
     AuthorityDecisionRecord,
     AuthorityDelegation,
@@ -240,6 +242,8 @@ from app.models.workload_identity import (
 
 __all__ = [
     "MissionControlOutbox",
+    "ArmAApproval",
+    "ArmAStandby",
     "AdapterCertificationSchemaRegistry",
     "Agent",
     "AgentCapabilityGrant",

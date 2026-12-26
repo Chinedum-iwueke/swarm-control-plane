@@ -1,0 +1,45 @@
+"""Standby identities have no agent credentials or scheduler registration."""
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.session import Base
+
+
+class Standby(Base):
+    __tablename__ = "arm_a_standby"
+    __table_args__ = (
+        CheckConstraint("slot BETWEEN 1 AND 5"),
+        CheckConstraint("virtual_usdt_cents > 0"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    slot: Mapped[int] = mapped_column(unique=True)
+    identity: Mapped[str] = mapped_column(String(40), unique=True)
+    virtual_usdt_cents: Mapped[int] = mapped_column(BigInteger)
+    session_id: Mapped[UUID] = mapped_column(unique=True, default=uuid4)
+    context_id: Mapped[UUID] = mapped_column(unique=True, default=uuid4)
+    journal_id: Mapped[UUID] = mapped_column(unique=True, default=uuid4)
+
+
+class Approval(Base):
+    __tablename__ = "arm_a_approvals"
+    # A non-null root sentinel makes concurrent first approvals conflict too.
+    __table_args__ = (UniqueConstraint("agent_id", "parent"),)
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("arm_a_standby.id"))
+    parent: Mapped[str] = mapped_column(String(64))
+    contract: Mapped[dict] = mapped_column(JSON)
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

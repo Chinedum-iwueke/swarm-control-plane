@@ -15,6 +15,7 @@ from app.api.routes import (
     agents_router,
     alpha_campaign_router,
     alpha_discovery_router,
+    arm_a_router,
     authority_router,
     autonomous_research_router,
     calibrations_router,
@@ -121,6 +122,7 @@ app.include_router(agent_provider_capacity_router)
 app.include_router(adapter_certification_schemas_router)
 app.include_router(alpha_campaign_router)
 app.include_router(alpha_discovery_router)
+app.include_router(arm_a_router)
 app.include_router(authority_router)
 app.include_router(causal_pipelines_router)
 app.include_router(calibrations_router)
