@@ -401,6 +401,17 @@ active_seconds, wait_seconds, receipts, history and conclusion.basis;
 validate each delivered reference against the bound export. A successful
 systemd exit or the passage of midnight is not proof of synthesis.
 
+2026-12-26 commissioning amendment: operator requested one immediate
+allowance reset for the four named parents above. VM1 runtime drop-in
+80-commission.conf sets SWARM_DISC010_EXTRA_DAY (UTC) and
+SWARM_DISC010_EXTRA_PARENTS (four comma-separated full parent digests).
+Only after the first four charges may those parents use four extra slots;
+resumption remains idempotent. The ledger retains every original charge.
+Extra allocation traces have a commissioning- prefix. The exception expires
+at UTC rollover and does not change admission, clocks, tools or model caps.
+No earlier session is reopened. Remove the runtime drop-in and reload
+systemd to revoke unspent extra slots.
+
 Each measured action saves the trial contract, comparison, both predeclared
 predictions and source identities before the native call. A verdict compares
 observations to that contract, not to an invented threshold. Read the frozen

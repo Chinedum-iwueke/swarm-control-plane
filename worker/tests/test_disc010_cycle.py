@@ -43,6 +43,26 @@ def test_daily_reservations_allow_resume_and_reset(tmp_path):
     assert worker.reserve(tmp_path, "e", 86400)
 
 
+def test_date_bound_commissioning_only_charges_named_slate(tmp_path, monkeypatch):
+    parents = [k * 64 for k in "abcd"]
+    original = list("1234")
+    for k in original:
+        assert worker.reserve(tmp_path, k, 100)
+    enqueue(tmp_path, "e" * 64, "needs_independent_review", 1)
+    target = enqueue(tmp_path, parents[0], "inconsistent_incremental_forecast", 2)
+    assert worker.allocate(tmp_path, 100, None)[1] == "daily_limit"
+    monkeypatch.setenv("SWARM_DISC010_EXTRA_DAY", "1970-01-01")
+    monkeypatch.setenv("SWARM_DISC010_EXTRA_PARENTS", ",".join(parents))
+    assert worker.allocate(tmp_path, 100, None)[0] == target
+    assert not worker.reserve(tmp_path, "e" * 64, 100)
+    for k in parents:
+        assert worker.reserve(tmp_path, k, 100)
+        assert worker.reserve(tmp_path, k, 100)
+    assert worker.daily(tmp_path, 100)[1] == original + parents
+    assert not worker.commissioning(86400)
+    assert not worker.reserve(tmp_path, "f" * 64, 100)
+
+
 def test_pending_screens_never_hide_backtests(tmp_path):
     path = tmp_path / "queue.sqlite"
     assert worker.pending_screens(path) is None
