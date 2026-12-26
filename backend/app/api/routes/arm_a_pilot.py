@@ -1,16 +1,19 @@
 """Mandate-scoped paper supervisor. Commands are separate from execution evidence."""
 
+import gzip
 import hmac
+import io
 import json
 import os
 import shutil
 import sqlite3
 import time
+import zlib
 from contextlib import closing, contextmanager
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException
 from pydantic import Field
 from sqlalchemy import select
 
@@ -20,7 +23,7 @@ from app.core.security import require_orchestrator
 from app.models.arm_a import Approval, AttentionLog, DecisionEvent
 from app.models.provider_capacity import ProviderCapacityCircuit
 from app.schemas.arm_a import Contract, Digest, Mandate
-from app.schemas.arm_a_coverage import Watch
+from app.schemas.arm_a_coverage import Frame, Watch
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import current
 from app.services.quantitative_receipt import (
@@ -284,13 +287,52 @@ def permit(db: DB):
     return {"allowed": capacity(db)}
 
 
+class ObservedWake(Contract):
+    watch: Watch
+    observation: QuantitativeReceiptCreate
+
+
+def unpack(data):
+    try:
+        if len(data) > 4 * 1024**2:
+            raise ValueError("Compressed frame too large")
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as f:
+            raw = f.read(16 * 1024**2 + 1)
+        if len(raw) > 16 * 1024**2:
+            raise ValueError("Frame too large")
+        return ObservedWake.model_validate_json(raw)
+    except (ValueError, EOFError, OSError, zlib.error) as exc:
+        raise HTTPException(422, "Invalid observation") from exc
+
+
 @router.post("/wake", dependencies=workers)
-def wake(body: Watch, db: DB):
+def wake(db: DB, data: bytes = Body(media_type="application/octet-stream")):
     m = configured(db)
     running(db, m)
-    if body.follow or body.mandate != m.digest() or not capacity(db):
+    bundle = unpack(data)
+    body = bundle.watch
+    obs = bundle.observation
+    if (
+        body.follow
+        or body.mandate != m.digest()
+        or not capacity(db)
+        or obs.receipt.milestone != "ARM-A-002"
+        or obs.registered_by != "arm-a-coverage"
+    ):
         raise HTTPException(409, "Wake not permitted")
-    return arm_a.attention(m.agent_id, body, db)
+    # Register and schedule in a single transaction. Only reuse the verified
+    # inventory inside this request, and only while it is still the latest.
+    try:
+        record = register_receipt(db, obs)
+    except QuantitativeReceiptConflict as exc:
+        raise HTTPException(409, "Observation rejected") from exc
+    ref = record.receipt_digest
+    db.info["pilot_observation"] = (ref, Frame.model_validate(obs.receipt.result))
+    try:
+        event = arm_a.attention(m.agent_id, body, db)
+    finally:
+        db.info.pop("pilot_observation", None)
+    return event | {"digest": ref}
 
 
 @router.get("/grant/{decision}", dependencies=workers)

@@ -207,11 +207,13 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "SWARM_OPENAI_BILLING_LANE": "subscription",
         }.items():
             monkeypatch.setenv(name, value)
-        with Session(coverage_db) as db:
-            register_receipt(
-                db, QuantitativeReceiptCreate(**bundle["frame"], registered_by="test")
-            )
-            db.commit()
+        if not experiment:
+            with Session(coverage_db) as db:
+                register_receipt(
+                    db,
+                    QuantitativeReceiptCreate(**bundle["frame"], registered_by="test"),
+                )
+                db.commit()
         if execution:
             contract = bundle["contract"]
             with Session(coverage_db) as db:
@@ -271,15 +273,64 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 }
             draft = client.post(other + "/preview", json=other_terms).json()
             assert client.post(other + "/confirm", json=draft).status_code == 409
-        review = client.post(
-            base + "/attention",
-            json={
-                "positions": [],
-                "mandate": proposal["digest"],
-                "horizon_ms": 900,
-                "view": "all",
-            },
-        ).json()
+        watch = {
+            "positions": [],
+            "mandate": proposal["digest"],
+            "horizon_ms": 900,
+            "view": "all",
+        }
+        if experiment:
+            import gzip
+
+            from app.api.routes import arm_a_pilot as pilot
+
+            client.app.include_router(pilot.router)
+            monkeypatch.setenv("ARM_A_PILOT_DIGEST", proposal["digest"])
+            monkeypatch.setenv("ARM_A_PILOT_STORE", str(tmp_path / "pilot.db"))
+            monkeypatch.setenv(
+                "ARM_A_SUPERVISOR_FILE", str(tmp_path / "ARM_A_DECISION_KEY_FILE")
+            )
+            monkeypatch.setattr(pilot, "capacity", lambda db: True)
+            monkeypatch.setattr(pilot, "millis", lambda: NOW)
+            with pilot.store() as con:
+                health = json.dumps(
+                    {"watchdog": True, "journal": True, "revision": 1, "quote_ms": NOW}
+                )
+                con.execute(
+                    "INSERT INTO heartbeats VALUES(?,?,?)",
+                    (proposal["digest"], NOW, health),
+                )
+                pilot.transition(
+                    con,
+                    pilot.Command(
+                        mandate=proposal["digest"], revision=0, action="start"
+                    ),
+                    True,
+                )
+            raw = json.dumps(
+                {
+                    "watch": watch,
+                    "observation": bundle["frame"]
+                    | {"registered_by": "arm-a-coverage"},
+                }
+            ).encode()
+            resp = client.post(
+                "/v1/arm-a/pilot/wake",
+                content=gzip.compress(raw),
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Authorization": "Bearer " + KEY.decode(),
+                },
+            )
+            assert resp.status_code == 200, resp.text[:300]
+            review = resp.json()
+            assert (
+                review["digest"]
+                == review["receipt"]
+                == bundle["frame"]["receipt"]["receipt_digest"]
+            )
+        else:
+            review = client.post(base + "/attention", json=watch).json()
         risk = terms["paper_risk"]
         account = {
             "mandate": proposal["digest"],

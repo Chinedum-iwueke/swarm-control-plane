@@ -245,6 +245,11 @@ def latest_frame(db: Session, receipt: str | None = None):
     )
     if not entry:
         raise HTTPException(404, "No signed inventory")
+    verified = db.info.get("pilot_observation")
+    if verified and receipt is None:
+        if entry.digest != verified[0] or entry.as_of != verified[1].as_of:
+            raise HTTPException(409,"Observation superseded")
+        return entry, verified[1]
     record = db.scalar(
         select(QuantitativeProducerReceipt).where(
             QuantitativeProducerReceipt.receipt_digest == entry.digest

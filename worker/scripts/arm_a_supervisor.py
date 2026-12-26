@@ -4,6 +4,7 @@ Each role is a separate supervised process. No private exchange adapter.
 """
 
 import fcntl
+import gzip
 import json
 import os
 import shutil
@@ -318,19 +319,33 @@ class Runner:
         proof = b.preflight(frame, read("exam.json"), now())
         if proof["qualified_until"] - now() < 3600:
             return
-        remember(frame)
-        self.publish(frame)
-        if not self.permitted() or proof["qualified_until"] - now() < 1500:
-            return
-        event = self.post(
-            "wake",
-            {
+        ref = remember(frame)
+        body = {
+            "observation": frame | {"registered_by": "arm-a-coverage"},
+            "watch": {
                 "mandate": b.mandate,
                 "positions": list(proof["positions"]),
                 "horizon_ms": b.terms["review_seconds"] * 1000,
                 "view": "all",
             },
+        }
+        payload = gzip.compress(
+            json.dumps(body, separators=(",", ":")).encode(), compresslevel=1
         )
+        if not self.permitted() or proof["qualified_until"] - now() < 3000:
+            return
+        event = (
+            self.c.post(
+                BASE + "wake",
+                content=payload,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            .raise_for_status()
+            .json()
+        )
+        if event["digest"] != ref or event["receipt"] != ref:
+            raise ValueError("Unrelated frame")
+        self.acked.add(ref)
         if event["status"] != "review":
             self.decision = "waiting"
             return
@@ -359,6 +374,11 @@ class Runner:
             )
             write(self.spool / b.agent / (record["parent_event_id"] + ".ack"), record)
         self.decision = record["status"]
+        print(
+            "capture to cutoff ms",
+            record["cutoff_ms"] - frame["receipt"]["result"]["as_of"],
+            flush=True,
+        )
         self.fault = ""
         print("decision", self.decision, record["event_id"], flush=True)
         if (record.get("answer") or {}).get("action") not in (
@@ -398,7 +418,7 @@ class Runner:
                 and now() >= next_at
                 and not self.pending
             ):
-                if not recent("quote.json", 1300):
+                if not recent("quote.json", 850):
                     continue
                 state = head(self.book)
                 if D(state["remaining"]) or state["halt"]:

@@ -97,3 +97,15 @@ def test_credentials_separated(tmp_path, monkeypatch):
         pilot.operator("SUPERVISOR" * 6)
     with pytest.raises(HTTPException):
         pilot.worker("Bearer " + "CONTROL" * 6)
+
+
+def test_compressed_wake_rejects_malformed_and_oversized():
+    import gzip
+
+    for data in (
+        b"bad",
+        gzip.compress(b"{}"),
+        gzip.compress(b"0" * (16 * 1024**2 + 1)),
+    ):
+        with pytest.raises(HTTPException, match="Invalid observation"):
+            pilot.unpack(data)
