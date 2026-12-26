@@ -322,6 +322,29 @@ class Runner:
             and not STOP.exists()
         )
 
+    def refresh(self, record, previous, timing, revision):
+        finished = record["finished_ms"]
+        until = min(finished + timing["execution_ms"], record["answer"]["expires_ms"])
+        while (
+            now() < until and self.permitted() and self.status["revision"] == revision
+        ):
+            frame = read(FRAME)
+            stamp, _ = self.book._quote(frame, now())
+            if stamp <= finished:
+                time.sleep(0.05)
+                continue
+            state = self.book.reconcile()
+            if any(
+                state.get(k) != previous.get(k)
+                for k in ("quantity", "remaining", "entry", "net", "episode")
+            ):
+                raise ValueError("Account changed during decision")
+            proof = self.book.preflight(frame, read("exam.json"), now())
+            remember(frame)
+            self.publish(frame)
+            return state, frame, proof
+        raise TimeoutError("Post-decision quote unavailable")
+
     def decide(self):
         from arm_a_decide import run
 
@@ -329,6 +352,8 @@ class Runner:
         state = b.reconcile()
         if state["halt"]:
             return
+        timing = b.terms["experiment"].get("timing")
+        revision = self.status["revision"]
         self.decision = "preflight"
         frame = read(FRAME)
         proof = b.preflight(frame, read("exam.json"), now())
@@ -340,7 +365,10 @@ class Runner:
             "watch": {
                 "mandate": b.mandate,
                 "positions": list(proof["positions"]),
-                "horizon_ms": b.terms["review_seconds"] * 1000,
+                "horizon_ms": (
+                    timing["horizon_seconds"] if timing else b.terms["review_seconds"]
+                )
+                * 1000,
                 "view": "all",
             },
         }
@@ -402,6 +430,9 @@ class Runner:
             "exit",
         ) or not self.permitted():
             return
+        if timing:
+            self.decision = "revalidating"
+            state, frame, proof = self.refresh(record, state, timing, revision)
         grant = (
             self.c.get(BASE + "grant/" + record["event_id"]).raise_for_status().json()
         )
@@ -412,7 +443,11 @@ class Runner:
             raise ValueError("Grant mismatch")
         ctx = risk_context(b, state, frame, proof, grant)
         intent = decision_intent(grant, ctx)
-        if not self.permitted():
+        if (
+            not self.permitted()
+            or self.status["revision"] != revision
+            or now() >= proof["qualified_until"]
+        ):
             return
         write(
             ARCHIVE / (intent.intent_id + ".input"), {"approval": grant, "context": ctx}
@@ -422,6 +457,7 @@ class Runner:
         )
         remember(risk)
         b.submit(intent, risk, now())
+        self.decision = "journaled"
 
     def loop(self):
         next_at = 0

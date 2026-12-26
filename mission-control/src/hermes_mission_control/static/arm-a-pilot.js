@@ -8,18 +8,23 @@
     current = s;
     const h = s.health, fresh = s.online, age = s.now_ms - h.quote_ms;
     const stopped = s.action === "stop" || !!h.halt;
-    const label = !fresh ? "VM1 offline" : h.revision !== s.revision ? "Awaiting VM1" :
+    const expired = s.now_ms >= Date.parse(s.end);
+    const status = value => ({ timeout:"Decision timed out", capacity:"Subscription unavailable",
+      exhausted:"Call budget exhausted", mandate_expired:"Mandate expired",
+      expired:"Decision window elapsed", observation_invalidated:"Observation invalidated" }[value] || value);
+    const exhausted = s.calls >= s.limit && !["calling","revalidating"].includes(h.decision);
+    const label = expired ? "Mandate expired" : !fresh ? "VM1 offline" : h.revision !== s.revision ? "Awaiting VM1" :
       stopped ? "Stopped" : !s.active ? "Outside window" :
       s.action === "pause" ? "Paused" : h.fault ? "Degraded" :
-      s.calls >= s.limit && h.decision !== "calling" ? "Call limit reached" :
+      exhausted ? "Call budget exhausted" :
       age >= 0 && age <= 5000 && h.watchdog && h.journal ? "Running" : "Waiting for health";
     el("name").textContent = s.identity + " · " + s.symbol;
     el("state").textContent = [label, "Requested " + s.action, h.halt || h.fault,
-      "Expires " + new Date(s.end).toISOString().slice(11,16) + " UTC"].filter(Boolean).join(" · ");
+      expired && exhausted ? "Call budget exhausted" : "", expired ? "Expired " + new Date(s.end).toISOString().slice(11,16) + " UTC" : "Expires " + new Date(s.end).toISOString().slice(11,16) + " UTC"].filter(Boolean).join(" · ");
     el("health").replaceChildren(...[
       ["VPS1 quote", age >= 0 && age <= 5000 ? age + " ms" : "Stale"],
       ["Watchdog", h.watchdog ? "Active" : "Missing"],
-      ["Codex", h.capacity ? h.decision : "Capacity blocked"],
+      ["Codex", expired ? "Mandate expired" : !h.capacity ? "Subscription unavailable" : exhausted ? "Call budget exhausted" : status(h.decision)],
       ["VM2 journal", h.journal ? "Synced" : h.pending + " pending"]
     ].map(([key, value]) => {
       const cell = document.createElement("div"), text = document.createElement("strong");
@@ -29,7 +34,7 @@
       return cell;
     }));
     el("account").textContent = s.model + " · " + s.calls + "/" + s.limit +
-      " wakes · Last decision " + (s.outcome || "none") +
+      " wakes · Last decision " + (status(s.outcome) || "none") +
       (fresh ? " · Position " + h.quantity + " · Realized net " + h.net + " USDT" : "");
     button("start").disabled = busy || stopped || !fresh || !s.active || !h.watchdog ||
       !h.journal || s.action === "start" || s.calls >= s.limit;

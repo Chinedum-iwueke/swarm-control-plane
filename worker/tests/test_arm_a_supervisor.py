@@ -101,3 +101,43 @@ def test_exhaustion_observes_quotes_without_new_decisions(tmp_path, monkeypatch)
         assert ops.feed_required(s | changes, {"quantity": "-0.001"})
     ops.STOP.touch()
     assert not ops.feed_required(s, {})
+
+
+def test_post_decision_refresh(monkeypatch):
+    frames = iter([1000, 1100])
+    monkeypatch.setattr(ops, "now", lambda: 1200)
+    monkeypatch.setattr(
+        ops, "read", lambda path: next(frames) if path == ops.FRAME else {}
+    )
+    monkeypatch.setattr(ops, "remember", lambda f: None)
+    state = {"quantity": "0", "remaining": "0", "entry": "0", "net": "0"}
+    published = []
+    runner = SimpleNamespace(
+        status={"revision": 1},
+        permitted=lambda: True,
+        publish=published.append,
+        book=SimpleNamespace(
+            reconcile=lambda: state,
+            _quote=lambda f, t: (f, {}),
+            preflight=lambda f, e, t: {"stamp": f},
+        ),
+    )
+
+    def run():
+        return ops.Runner.refresh(
+            runner,
+            {"finished_ms": 1000, "answer": {"expires_ms": 4000}},
+            state,
+            {"execution_ms": 2000},
+            1,
+        )
+
+    assert run() == (state, 1100, {"stamp": 1100})
+    frames = iter([1150])
+    runner.book.reconcile = lambda: state | {"quantity": "1"}
+    with pytest.raises(ValueError, match="Account changed"):
+        run()
+    runner.status["revision"] = 2
+    with pytest.raises(TimeoutError):
+        run()
+    assert published == [1100]

@@ -2,6 +2,7 @@
 
 import hmac
 import os
+from decimal import Decimal
 from typing import Literal, Self
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -78,7 +79,9 @@ def signature(setting, value):
     return hmac.digest(secret.encode(), value.encode(), "sha256").hex()
 
 
-def decision_parent(db, agent_id, parent, mandate, frame, observed_ms):
+def decision_parent(
+    db, agent_id, parent, mandate, frame, observed_ms, *, observation=None
+):
     event = db.get(DecisionEvent, parent) if parent else None
     if not event or event.agent_id != agent_id or event.kind != "finish":
         raise ValueError("Committed decision required")
@@ -86,12 +89,60 @@ def decision_parent(db, agent_id, parent, mandate, frame, observed_ms):
     if (
         record["mandate"] != mandate
         or record["status"] != "journaled"
-        or record["evidence"][0] != frame
         or record["answer"]["action"] not in {"enter", "resize", "exit"}
         or not record["observed_ms"] <= observed_ms < record["answer"]["expires_ms"]
     ):
         raise ValueError("Decision does not cover this evaluation")
-    return record
+    terms = Mandate.model_validate(db.get(Approval, mandate).contract).terms
+    timing = terms.experiment and terms.experiment.timing
+    if not timing:
+        if record["evidence"][0] != frame:
+            raise ValueError("Original evidence required")
+        return record
+    if observation is None:
+        from app.api.routes.arm_a import latest_frame
+
+        _, observation = latest_frame(db, frame)
+    context = db.get(DecisionEvent, UUID(record["parent_event_id"])).record["context"]
+    deadline = validate_execution(record, context, observation, terms, observed_ms)
+    return record | {"execution_deadline_ms": deadline}
+
+
+def validate_execution(record, context, observation, terms, now):
+    from app.services.arm_a_attention import fresh
+
+    timing = terms.experiment.timing
+    answer = record["answer"]
+    listing = answer["listing"]
+    row = next((r for r in observation.rows if r.listing_id == listing), None)
+    original = next((m for m in context["market"] if m["listing"] == listing), None)
+    finished = record["finished_ms"]
+    deadline = min(
+        answer["expires_ms"],
+        finished + timing.execution_ms,
+        context["intent_deadline_ms"],
+    )
+    if not (
+        original
+        and row
+        and row.stream == "subscribed"
+        and set(observation.inventory.values()) == {"ok"}
+        and row.revision == original["revision"]
+        and fresh(row, terms, now)
+        and finished < row.quote.exchange_time <= observation.as_of <= now < deadline
+    ):
+        raise ValueError("Fresh post-decision observation required")
+    before = context["account"]["positions"].get(listing, 0)
+    if abs(answer["target_signed_cents"]) > abs(before):
+        for key in ("bid", "ask", "markPrice"):
+            old = Decimal(original["view"].get(key) or "0")
+            new = Decimal(row.quote.view.get(key) or "0")
+            if (
+                min(old, new) <= 0
+                or abs(new - old) * 10000 > old * timing.max_drift_bps
+            ):
+                raise ValueError("Market moved outside decision tolerance")
+    return deadline
 
 
 def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecision:
@@ -142,7 +193,8 @@ def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecisio
             parent["intent_id"] != str(result.intent_id)
             or parent["episode_id"] != str(result.episode)
             or parent["answer"]["listing"] != result.listing_id
-            or result.expires_ms > parent["answer"]["expires_ms"]
+            or result.expires_ms
+            > parent.get("execution_deadline_ms", parent["answer"]["expires_ms"])
         ):
             raise ValueError("Risk receipt outside decision")
     if result.status == "reserved" and not (

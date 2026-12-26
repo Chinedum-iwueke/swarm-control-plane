@@ -73,6 +73,9 @@ def store():
         con.execute(
             "CREATE TABLE IF NOT EXISTS heartbeats (mandate TEXT PRIMARY KEY, stamp INTEGER, payload TEXT)"
         )
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS grants (decision TEXT PRIMARY KEY, frame TEXT NOT NULL)"
+        )
         con.execute("BEGIN IMMEDIATE")
         yield con
 
@@ -96,6 +99,7 @@ class Health(Contract):
         "idle",
         "waiting",
         "preflight",
+        "revalidating",
         "calling",
         "journaled",
         "expired",
@@ -211,7 +215,7 @@ def snapshot(db, m):
         "calls": calls(db, m),
         "limit": m.terms.max_calls,
         "now_ms": millis(),
-        "outcome": last.record["status"] if last else None,
+        "outcome": arm_a.decision_reason(db, last) if last else None,
     }
 
 

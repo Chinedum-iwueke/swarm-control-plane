@@ -52,7 +52,9 @@ function renderPaperDecision(decision) {
     detail.push(["Virtual sizing", d.allocation_case], ["Risk plan", d.risk_plan],
       ["Estimated downside", d.downside_usdt_cents + " USDT cents"]);
   }
-  const title = detail.length ? [d.action, d.listing].join(" · ") : d.status || "No confirmed decision";
+  const title = detail.length ? [d.action, d.listing].join(" · ") :
+    ({timeout:"Decision timed out", capacity:"Subscription unavailable", mandate_expired:"Mandate expired",
+      expired:"Decision window elapsed", observation_invalidated:"Observation invalidated"}[d.reason || d.status] || d.status || "No confirmed decision");
   panel.innerHTML = `<article class="entity-row"><div class="entity-primary">
     <strong>Last paper decision · ${escapeHtml(title)}</strong>
     ${d.cohort ? `<p>Experimental paper · ${escapeHtml(d.cohort)} · challenge ${escapeHtml(d.review)}</p>` : ""}

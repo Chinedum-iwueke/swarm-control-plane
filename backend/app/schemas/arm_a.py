@@ -75,7 +75,23 @@ class ReviewedPolicy(Contract):
     reviewer_signature: str = Field(pattern=r"^[a-f0-9]{128}$")
 
 
+class DecisionTiming(Contract):
+    reasoning_seconds: int = Field(strict=True, ge=1, le=300)
+    horizon_seconds: int = Field(strict=True, ge=2, le=3600)
+    execution_ms: int = Field(strict=True, gt=0, le=5000)
+    max_drift_bps: int = Field(strict=True, gt=0, le=100)
+
+
 class Experiment(Contract):
+    timing: DecisionTiming | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.timing is None:
+            data.pop("timing", None)  # Preserve pre-timing mandate signatures.
+        return data
+
     version: Literal["arm-a-experiment/v1"]
     cohort: Literal["generalist", "architect", "self_managed"]
     source_commit: str = Field(pattern=r"^[a-f0-9]{40}$")
@@ -171,6 +187,16 @@ class Objective(Contract):
             raise ValueError("Pin the model version")
         exp = self.experiment
         if exp:
+            t = exp.timing
+            if t and not (
+                exp.latency_ms < t.execution_ms <= self.max_quote_age_ms
+                and t.reasoning_seconds * 1000 + t.execution_ms
+                <= t.horizon_seconds * 1000
+                <= self.max_hold_seconds * 1000
+            ):
+                raise ValueError(
+                    "Execution and reasoning must fit the approved horizon"
+                )
             if (
                 not risk
                 or self.model != "codex"
@@ -234,11 +260,21 @@ class Mandate(Contract):
         )
         market = "USDT linear perpetuals" if terms.bybit_linear_perpetual else "spot"
         symbols = terms.bybit_linear_perpetual or terms.bybit_spot
+        t = terms.experiment and terms.experiment.timing
+        timing = (
+            (
+                f" Allow {t.reasoning_seconds}s reasoning over a {t.horizon_seconds}s forecast. "
+                f"Require a new quote and independent risk review within {t.execution_ms}ms. "
+                f"Limit price drift to {t.max_drift_bps} bps for new exposure."
+            )
+            if t
+            else ""
+        )
         return (
             f"Explore {', '.join(symbols)} on Bybit {market} without leverage "
             f"for at most {terms.max_hold_seconds} seconds per position. "
             f"Report daily net P&L in {terms.reporting_timezone}, including flat days. "
-            f"{goal}No trade quota or loss chasing."
+            f"{goal}No trade quota or loss chasing.{timing}"
         )
 
     @model_validator(mode="after")

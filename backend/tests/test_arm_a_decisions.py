@@ -120,6 +120,7 @@ def test_evidence_and_actions():
                 reason="Requires isolated control replay",
             ),
         ),
+        "timed",
         "challenge",
         "challenge_missing",
         "accepted",
@@ -232,7 +233,8 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "tools": ["snapshot", "own_journal", "own_account"],
             "model": "codex",
         }
-        if challenged:
+        timed = case == "timed"
+        if timed or challenged:
             terms["max_cost_usd_cents"] = 30
             terms["paper_risk"]["max_orders"] = 1
             terms["experiment"] = {
@@ -248,6 +250,17 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                     "extra_cost_cents": 20,
                 },
             }
+            if timed:
+                terms["max_cost_usd_cents"] = 10
+                terms["experiment"].update(
+                    challenge=None,
+                    timing={
+                        "reasoning_seconds": 60,
+                        "horizon_seconds": 120,
+                        "execution_ms": 900,
+                        "max_drift_bps": 10,
+                    },
+                )
             compiled = client.post(base + "/experiment/compile", json=terms).json()
             terms["paper_risk"]["candidate"] = compiled["candidate"]
         proposal = client.post(base + "/preview", json=terms).json()
@@ -276,7 +289,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         watch = {
             "positions": [],
             "mandate": proposal["digest"],
-            "horizon_ms": 900,
+            "horizon_ms": 120000 if timed else 900,
             "view": "all",
         }
         if experiment:
@@ -356,7 +369,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "remaining_daily_loss_cents": 2000,
             "remaining_total_loss_cents": 3000,
         }
-        if experiment or challenged:
+        if experiment or challenged or timed:
             assert (
                 client.post(
                     base + "/session/reserve",
@@ -407,7 +420,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         calls = []
         expected = (
             ANSWER
-            if case != "enter"
+            if case not in ("enter", "timed")
             else ANSWER
             | {
                 "action": "enter",
@@ -435,11 +448,13 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             )
             monkeypatch.setattr(arm_a_decisions, "uuid4", lambda: next(ids))
 
-        if experiment or challenged:
+        if timed:
+            expected.update(horizon_ms=120000, expires_ms=NOW + 110000)
+        if experiment or challenged or timed:
             expected = expected | {
                 "allocation_case": "Retain most virtual equity while depth is thin",
                 "risk_plan": "Reassess if the current offer disappears",
-                "downside_usdt_cents": 100 if experiment else 0,
+                "downside_usdt_cents": 100 if experiment or timed else 0,
             }
 
         async def permit():
@@ -480,6 +495,12 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                     )
             if case == "interrupted":
                 raise KeyboardInterrupt()
+            if timed:
+                assert timeout == 60 and context["intent_deadline_ms"] == NOW + 120000
+                monkeypatch.setattr(
+                    arm_a, "now_utc", lambda: START + timedelta(seconds=35)
+                )
+                monkeypatch.setattr(worker, "now_ms", lambda: NOW + 35000)
             if case == "late":
                 monkeypatch.setattr(
                     arm_a, "now_utc", lambda: START + timedelta(seconds=1)
@@ -508,6 +529,58 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 )
         record = run()
         assert record == run()
+        if timed:
+            assert record["status"] == "journaled" and record["answer"] == expected
+
+            def grant_at(ms):
+                monkeypatch.setattr(
+                    arm_a, "now_utc", lambda: START + timedelta(milliseconds=ms)
+                )
+                return client.get(
+                    base + "/paper-risk/input",
+                    params={"decision_id": record["event_id"]},
+                )
+
+            assert grant_at(35000).status_code == 409
+
+            def publish(ms, bid=None):
+                doc = json.loads(json.dumps(bundle["frame"]["receipt"]))
+                del doc["receipt_digest"]
+                result = doc["result"]
+                result["as_of"] = NOW + ms
+                for row in result["rows"]:
+                    if row["quote"]:
+                        row["quote"].update(
+                            exchange_time=NOW + ms, receive_time=NOW + ms
+                        )
+                        if row["listing_id"] == LISTING and bid:
+                            row["quote"]["view"]["bid"] = bid
+                doc["result_digest"] = worker.digest(result)
+                ref = worker.digest(doc)
+                doc["receipt_digest"] = ref
+                with Session(coverage_db) as db:
+                    register_receipt(
+                        db,
+                        QuantitativeReceiptCreate(
+                            receipt=doc,
+                            registered_by="test",
+                            signature=arm_a.signature("ARM_A_SIGNING_KEY_FILE", ref),
+                        ),
+                    )
+                    db.commit()
+                return ref
+
+            publish(35000)
+            assert grant_at(35001).status_code == 409
+            publish(35100, "1")
+            assert grant_at(35150).status_code == 409
+            ref = publish(35200)
+            grant = grant_at(35250).json()
+            assert grant["frame"] == ref and grant["deadline_ms"] == NOW + 35900
+            assert grant_at(35900).status_code == 409
+            return
+        if case == "late":
+            assert record["reason"] == "timeout"
         with pytest.raises(ValueError, match="already delivered"):
             worker.run(client, tmp_path / "replacement", ident, account, KEY)
         assert len(calls) == {"challenge": 3, "challenge_missing": 2}.get(

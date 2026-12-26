@@ -42,6 +42,30 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def decision_reason(db, event):
+    record = event.record
+    if record.get("reason") or record["status"] != "expired":
+        return record.get("reason", record["status"])
+    # Older finishes lost the outcome on expiry. Only recover an exact
+    # authenticated request match. Never infer a timeout from age alone.
+    reservation = db.get(DecisionEvent, UUID(record["parent_event_id"]))
+    if reservation:
+        for outcome in ("timeout", "capacity"):
+            body = {
+                "reservation": record["parent_event_id"],
+                "context_digest": reservation.record["context_digest"],
+                "observed_ms": record["observed_ms"],
+                "answer": None,
+                "outcome": outcome,
+            }
+            if (
+                _digest([record["schema"], record["agent_id"], "finish", body])
+                == event.request_digest
+            ):
+                return outcome
+    return "expired"
+
+
 def mandate_state(
     terms: Objective, now: datetime, *, open_risk: bool | None = None
 ) -> str:
@@ -248,7 +272,7 @@ def latest_frame(db: Session, receipt: str | None = None):
     verified = db.info.get("pilot_observation")
     if verified and receipt is None:
         if entry.digest != verified[0] or entry.as_of != verified[1].as_of:
-            raise HTTPException(409,"Observation superseded")
+            raise HTTPException(409, "Observation superseded")
         return entry, verified[1]
     record = db.scalar(
         select(QuantitativeProducerReceipt).where(
@@ -401,6 +425,7 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
         )
     if approval.digest == os.getenv("ARM_A_PILOT_DIGEST"):
         from app.api.routes.arm_a_pilot import running
+
         running(db, contract)
     binding = {}
     if contract.terms.model == "codex":
@@ -412,6 +437,7 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
                 approval.digest,
                 entry.digest,
                 int(now.timestamp() * 1000),
+                observation=frame,
             )
         except ValueError as exc:
             raise HTTPException(
@@ -421,10 +447,34 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
             "parent": parent["event_id"],
             "intent_id": parent["intent_id"],
             "episode": parent["episode_id"],
-            "deadline_ms": parent["answer"]["expires_ms"],
+            "deadline_ms": parent.get(
+                "execution_deadline_ms", parent["answer"]["expires_ms"]
+            ),
             "target_signed_cents": parent["answer"]["target_signed_cents"],
             "action": parent["answer"]["action"],
         }
+        if (
+            contract.terms.experiment
+            and contract.terms.experiment.timing
+            and approval.digest == os.getenv("ARM_A_PILOT_DIGEST")
+        ):
+            from app.api.routes.arm_a_pilot import state, store
+
+            with store() as con:
+                s = state(con, approval.digest)
+                if s["action"] != "start" or s["changed_ms"] > parent["cutoff_ms"]:
+                    raise HTTPException(409, "Control changed during decision")
+                con.execute(
+                    "INSERT OR IGNORE INTO grants VALUES (?,?)",
+                    (str(decision_id), entry.digest),
+                )
+                if (
+                    con.execute(
+                        "SELECT frame FROM grants WHERE decision=?", (str(decision_id),)
+                    ).fetchone()[0]
+                    != entry.digest
+                ):
+                    raise HTTPException(409, "Decision already bound")
     try:
         scope = approval.digest + entry.digest
         if binding:
@@ -531,6 +581,7 @@ def projection(
             "review_finding": debate.get("review", {}).get("finding"),
             "disposition": debate.get("final", {}).get("disposition"),
             "status": rec["status"],
+            "reason": decision_reason(db, decision),
             "cutoff_ms": rec["cutoff_ms"],
             **{
                 k: v

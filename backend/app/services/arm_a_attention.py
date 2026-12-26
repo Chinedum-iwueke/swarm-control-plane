@@ -73,8 +73,14 @@ def advance(
     if frame.as_of > now:
         raise ValueError("Future market frame")
     active = state["active"]
+    timing = terms.experiment and terms.experiment.timing
     if active and not all(
-        fresh(rows.get(k), terms, now) and rows[k].revision == v
+        fresh(
+            rows.get(k),
+            terms,
+            frame.as_of if timing and isinstance(request, Decision) else now,
+        )
+        and rows[k].revision == v
         for k, v in active["revisions"].items()
     ):
         # Recovery cannot make an interrupted observation valid retroactively.
@@ -177,6 +183,14 @@ def advance(
         origin + QUEUE_AGE_MS,
         int(terms.end.timestamp() * 1000),
     )
+    if timing:
+        if request.horizon_ms != timing.horizon_seconds * 1000:
+            raise ValueError("Unapproved forecast horizon")
+        deadline = min(
+            now + timing.reasoning_seconds * 1000,
+            origin + request.horizon_ms,
+            int(terms.end.timestamp() * 1000),
+        )
     state["calls"] += 1
     state["seen"].update({k: candidates[k] for k in selected})
     wake = _digest([request.mandate, frame_id, state["calls"], selected])

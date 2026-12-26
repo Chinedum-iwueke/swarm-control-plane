@@ -192,6 +192,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
     if experiment:
         if head.digest == os.getenv("ARM_A_PILOT_DIGEST"):
             from app.api.routes.arm_a_pilot import running
+
             running(db, mandate)
         arm_a.admission(mandate)
         proof = body.model_dump(
@@ -265,7 +266,15 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         "remaining_cost_cents": terms.max_cost_usd_cents - spent - cost,
     }
     if experiment:
-        context["deadline_ms"] = min(context["deadline_ms"], body.qualified_until)
+        if experiment.timing:
+            check(0 <= now - active["origin"] <= terms.max_quote_age_ms)
+            context["deadline_ms"] = active["deadline"]
+            context["intent_deadline_ms"] = min(
+                active["origin"] + active["horizon_ms"],
+                int(terms.end.timestamp() * 1000),
+            )
+        else:
+            context["deadline_ms"] = min(context["deadline_ms"], body.qualified_until)
         context["prompt_version"] = "arm-a-experiment/v1"
         context["challenge_ms"] = challenge_ms
         context["endowment_cents"] = agent.virtual_usdt_cents
@@ -309,7 +318,9 @@ def grounded(answer, c, now):
     action = answer.action
     intended = action in ("enter", "resize", "cancel", "exit")
     if intended:
-        if not answer.expires_ms or not now < answer.expires_ms <= c["deadline_ms"]:
+        if not answer.expires_ms or not now < answer.expires_ms <= c.get(
+            "intent_deadline_ms", c["deadline_ms"]
+        ):
             return False
     elif answer.expires_ms is not None:
         return False
@@ -438,6 +449,13 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
                 break
     debate = None
     status = "expired"
+    now = int(arm_a.now_utc().timestamp() * 1000)
+    end = int(
+        Mandate.model_validate(
+            db.get(Approval, r["mandate"]).contract
+        ).terms.end.timestamp()
+        * 1000
+    )
     if (
         head
         and head.digest == r["mandate"]
@@ -445,7 +463,9 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
         and log.mandate == head.digest
         and (log.state["active"] or {}).get("wake") == r["wake"]
     ):
-        entry, frame = arm_a.latest_frame(db)
+        entry, frame = arm_a.latest_frame(
+            db, c["snapshot"] if "intent_deadline_ms" in c else None
+        )
         now = int(arm_a.now_utc().timestamp() * 1000)
         check(now >= log.at_ms and c["cutoff_ms"] <= body.observed_ms <= now)
         mandate = Mandate.model_validate(head.contract)
@@ -499,6 +519,18 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
             else {}
         ),
         status=status,
+        finished_ms=now,
+        reason=(
+            "mandate_expired"
+            if now >= end
+            else "capacity"
+            if body.outcome == "capacity"
+            else "timeout"
+            if body.outcome == "timeout" or now >= c["deadline_ms"]
+            else "observation_invalidated"
+            if status == "expired"
+            else status
+        ),
         decision_id=str(row.id),
         intent_id=str(uuid4())
         if status == "journaled"

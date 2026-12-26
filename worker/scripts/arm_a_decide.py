@@ -184,6 +184,11 @@ def run(client, root: Path, agent, account, key):
                     }
                 challenge = public.pop("challenge_ms", 0)
                 prompt = PROMPT
+                if "intent_deadline_ms" in public:
+                    prompt = prompt.replace(
+                        "expire by deadline_ms",
+                        "use intent_deadline_ms as expires_ms. deadline_ms only limits reasoning. Execution requires fresh quotes and independent risk approval",
+                    )
                 if context.get("cohort"):
                     prompt += " Explain your chosen virtual sizing in allocation_case and your own risk choices in risk_plan. Estimate downside_usdt_cents, positive for any exposure. No real capital."
                 answer = call(
@@ -213,7 +218,11 @@ def run(client, root: Path, agent, account, key):
                     answer = {"original": answer, "review": review, "final": final}
                 body.update(answer=answer, outcome="answer")
         except ChildFailure as exc:
-            body.update(outcome="capacity" if str(exc) == "capacity" else "failed")
+            body.update(
+                outcome="capacity"
+                if str(exc) in {"capacity", "authentication"}
+                else "failed"
+            )
         except subprocess.TimeoutExpired:
             body.update(outcome="timeout")
         except (ValueError, OSError, KeyError):
