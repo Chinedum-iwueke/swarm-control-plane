@@ -92,6 +92,7 @@ def lake_inventory_summary(
 
 
 PRODUCERS = {
+    "ARM-A-003": "bt.institutional.arm_a_risk.paper_risk_receipt",
     "ARM-A-002": "bt.institutional.arm_a.coverage_receipt",
     "ALPHA-001": "bt.institutional.alpha.real_data_admission_receipt",
     "ALPHA-009": (
@@ -663,6 +664,13 @@ def register_receipt(
             market_frame = verify_frame(payload)
         except ValueError as exc:
             raise QuantitativeReceiptConflict("Invalid signed market coverage.") from exc
+    if receipt["milestone"] == "ARM-A-003":
+        from app.services.arm_a_risk import verify_risk
+
+        try:
+            decision = verify_risk(db, payload)
+        except ValueError as exc:
+            raise QuantitativeReceiptConflict("Invalid signed paper risk evidence.") from exc
     if receipt["milestone"] == "ALPHA-001":
         _validate_alpha_admission(receipt)
     if receipt["milestone"] == "DISC-010":
@@ -975,6 +983,11 @@ def register_receipt(
             )
             db.flush()
             on_frame(db, market_frame, receipt_digest)
+        if receipt["milestone"] == "ARM-A-003":
+            from app.services.arm_a_risk import journal_risk
+
+            journal_risk(db, decision, receipt_digest, payload.signature)
+            db.flush()
     except IntegrityError as exc:
         raise QuantitativeReceiptConflict("Receipt digest already exists.") from exc
     return record

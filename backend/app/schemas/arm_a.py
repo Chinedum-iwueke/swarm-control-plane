@@ -34,7 +34,30 @@ class Registration(Contract):
     virtual_usdt_cents: Amount
 
 
+Bps = Annotated[int, Field(strict=True, ge=1, lt=10000)]
+
+
+class PaperRisk(Contract):
+    version: Literal["arm-a-003/v1"]
+    portfolio: UUID
+    candidate: Digest
+    rule_version: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    environment: Digest
+    exam: Digest
+    leverage: int = Field(strict=True, ge=1, le=1)
+    gross_cents: Amount
+    net_cents: Amount
+    cluster_cents: Amount
+    loss_cents: Amount
+    buffer_cents: Amount
+    gap_bps: Bps
+    slippage_bps: Bps
+    divergence_bps: Bps
+    max_orders: int = Field(strict=True, ge=1, le=100)
+
+
 class Objective(Contract):
+    paper_risk: PaperRisk | None = None
     objective: str = Field(min_length=1, max_length=1000)
     start: AwareDatetime
     end: AwareDatetime
@@ -60,6 +83,8 @@ class Objective(Contract):
     @model_serializer(mode="wrap")
     def preserve_original_spot_digest(self, handler):
         result = handler(self)
+        if self.paper_risk is None:
+            result.pop("paper_risk", None)
         if not self.bybit_linear_perpetual:
             result.pop("bybit_linear_perpetual", None)
         return result
@@ -94,6 +119,16 @@ class Objective(Contract):
             raise ValueError("Review and quote age must fit the holding horizon")
         if self.daily_drawdown_usdt_cents > self.total_drawdown_usdt_cents:
             raise ValueError("Daily stop exceeds total stop")
+        risk = self.paper_risk
+        if risk and (
+            len(self.bybit_linear_perpetual) != 1
+            or "snapshot" not in self.tools
+            or risk.gross_cents > self.max_exposure_usdt_cents
+            or max(risk.cluster_cents, risk.net_cents) > risk.gross_cents
+            or risk.loss_cents > self.daily_drawdown_usdt_cents
+            or risk.gap_bps + risk.slippage_bps >= 10000
+        ):
+            raise ValueError("Inconsistent linear paper risk limits")
         if bool(self.bybit_linear_perpetual) == bool(self.bybit_spot):
             raise ValueError("Choose exactly one product class")
         for items in (self.tools, self.bybit_spot, self.bybit_linear_perpetual):

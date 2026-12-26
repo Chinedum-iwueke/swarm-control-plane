@@ -10,11 +10,15 @@ import httpx
 
 def publish(client, frame):
     receipt = frame["receipt"]
-    if receipt["milestone"] != "ARM-A-002" or set(frame) != {"signature", "receipt"}:
-        raise ValueError("Expected a signed Arm A frame")
+    if receipt["milestone"] not in {"ARM-A-002", "ARM-A-003"} or set(frame) != {
+        "signature",
+        "receipt",
+    }:
+        raise ValueError("Expected a signed Arm A receipt")
+    producer = "arm-a-risk" if receipt["milestone"] == "ARM-A-003" else "arm-a-coverage"
     response = client.post(
         "/v1/research/quantitative-receipts",
-        json={**frame, "registered_by": "arm-a-coverage"},
+        json={**frame, "registered_by": producer},
     )
     response.raise_for_status()
     registered = response.json()

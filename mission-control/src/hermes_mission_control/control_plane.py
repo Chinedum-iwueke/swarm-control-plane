@@ -6,6 +6,7 @@ import json
 import time
 from contextlib import suppress
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -376,7 +377,7 @@ class ControlPlaneClient:
                     "alerts": [],
                 },
             ),
-            "execution_telemetry": self._optional_object(
+            "execution_telemetry": self._venue_overview(
                 "/v1/execution/overview",
                 {
                     "generated_at": None,
@@ -599,6 +600,23 @@ class ControlPlaneClient:
                 "decided_by": "founder-operator",
             },
         )
+
+    async def _venue_overview(self, path, fallback):
+        overview = await self._optional_object(path, fallback)
+        if not getattr(self._settings, "hosted", False):
+            return overview
+        try:
+            token = Path("/run/secrets/arm_a_projection").read_text().strip()
+            response = await self._client.get(
+                "/v1/arm-a/projection", headers={"X-Arm-Projection": token}
+            )
+            response.raise_for_status()
+            paper = response.json()
+            if not isinstance(paper, dict) or paper.get("mode") != "paper":
+                raise ValueError("Invalid projection")
+        except (OSError, ValueError, httpx.HTTPError):
+            paper = {"feed": "unknown", "latest": None}
+        return {**overview, "arm_a": paper}
 
     async def _optional_object(
         self, path: str, fallback: dict[str, Any]

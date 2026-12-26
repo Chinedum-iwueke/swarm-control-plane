@@ -1660,7 +1660,7 @@ function renderCommand() {
     button.onclick = () => openWorkflow(button.dataset.workflowId);
   });
   document.getElementById("fleet-summary").innerHTML = fleetRows(machines);
-  renderCommandVenues(data.execution_telemetry);
+  renderVenueSummary(data.execution_telemetry);
   document.getElementById("recent-proof").innerHTML = proofRows(tasks, data.artifacts || []);
   renderAttention();
   renderControls();

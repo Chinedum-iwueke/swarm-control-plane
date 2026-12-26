@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     String,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -67,3 +68,21 @@ class AttentionLog(Base):
     at_ms: Mapped[int] = mapped_column(BigInteger)
     state: Mapped[dict] = mapped_column(JSON)
     event: Mapped[dict] = mapped_column(JSON)
+
+
+class RiskEvent(Base):
+    __tablename__ = "arm_a_risk_events"
+    __table_args__ = (UniqueConstraint("agent_id", "sequence"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    intent_id: Mapped[UUID] = mapped_column(unique=True)
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("arm_a_standby.id"))
+    sequence: Mapped[int]
+    receipt: Mapped[str] = mapped_column(
+        ForeignKey("quantitative_producer_receipts.receipt_digest"), unique=True
+    )
+    signature: Mapped[str] = mapped_column(String(64))
+    committed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    projection: Mapped[dict] = mapped_column(JSON)

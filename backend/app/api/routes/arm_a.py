@@ -1,23 +1,27 @@
 """Founder-only previews and approvals. No workers, credentials or dispatch."""
 
+import hmac
+import os
 from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.security import require_founder_channel
+from app.core.config import read_secret
+from app.core.security import require_founder_channel, require_orchestrator
 from app.db.session import get_db
-from app.models.arm_a import Approval, AttentionLog, MarketFrame, Standby
+from app.models.arm_a import Approval, AttentionLog, MarketFrame, RiskEvent, Standby
 from app.models.quantitative_receipt import QuantitativeProducerReceipt
 from app.schemas.arm_a import Confirmation, Mandate, Objective, Registration
 from app.schemas.arm_a_coverage import Decision, Watch, verify_frame
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
-from app.services.arm_a_attention import advance, current
+from app.services.arm_a_attention import advance, current, fresh
+from app.services.arm_a_risk import signature
 from app.services.quantitative_receipt import _digest
 
 Database = Annotated[Session, Depends(get_db)]
@@ -260,3 +264,145 @@ def listings(
             for row in rows[offset : offset + limit]
         ],
     }
+
+
+@router.get("/{agent_id}/paper-risk/input")
+def paper_input(agent_id: UUID, db: Database):
+    """Bind a paper evaluation to the exact current mandate and public observation."""
+    db.scalar(select(Standby).where(Standby.id == agent_id).with_for_update())
+    approval = current(db, agent_id)
+    if not approval:
+        raise HTTPException(409, "Approval required")
+    contract = Mandate.model_validate(approval.contract)
+    if (
+        not contract.terms.paper_risk
+        or contract.digest() != approval.digest
+        or contract.agent_id != agent_id
+    ):
+        raise HTTPException(409, "Paper limits required")
+    entry, frame = latest_frame(db)
+    now = now_utc()
+    if not contract.terms.start <= now < contract.terms.end:
+        raise HTTPException(409, "Outside paper mandate")
+    row = next(
+        (r for r in frame.rows if r.listing_id == contract.terms.listings[0]), None
+    )
+    if (
+        set(frame.inventory.values()) != {"ok"}
+        or row is None
+        or row.stream != "subscribed"
+        or frame.as_of > now.timestamp() * 1000
+        or not fresh(row, contract.terms, int(now.timestamp() * 1000))
+    ):
+        raise HTTPException(
+            409, "VPS1 coverage degraded. Require a fresh complete observation."
+        )
+    try:
+        mac = signature("ARM_A_AUTHORITY_KEY_FILE", approval.digest + entry.digest)
+    except ValueError as exc:
+        raise HTTPException(503, "Paper signing unavailable") from exc
+    return {
+        "proposal": approval.contract,
+        "signature": mac,
+        "frame": entry.digest,
+        "dispatch_authority": False,
+    }
+
+
+@router.get("/{agent_id}/paper-risk")
+def paper_history(agent_id: UUID, db: Database, after: Annotated[int, Query(ge=0)] = 0):
+    rows = db.scalars(
+        select(RiskEvent)
+        .where(RiskEvent.agent_id == agent_id, RiskEvent.sequence > after)
+        .order_by(RiskEvent.sequence)
+        .limit(50)
+    )
+    return [
+        row.projection
+        | {
+            "event_id": row.id,
+            "sequence": row.sequence,
+            "committed_at": row.committed_at,
+            "evidence": row.receipt,
+        }
+        for row in rows
+    ]
+
+
+# A separate read-only credential lets hosted Mission Control see a redacted
+# projection without giving the dashboard founder-channel write access.
+projection_router = APIRouter(
+    prefix="/v1/arm-a", dependencies=[Depends(require_orchestrator)]
+)
+
+
+@projection_router.get("/projection")
+def projection(
+    db: Database, token: Annotated[str | None, Header(alias="X-Arm-Projection")] = None
+):
+    secret = read_secret(os.getenv("ARM_A_PROJECTION_TOKEN_FILE"))
+    if (
+        not token
+        or not secret
+        or len(secret) < 32
+        or not hmac.compare_digest(token.encode(), secret.encode())
+    ):
+        raise HTTPException(403, "Projection unavailable")
+    now = now_utc()
+    result = {
+        "mode": "paper",
+        "generated_at": now,
+        "positions": None,
+        "feed": "unknown",
+        "latest": None,
+    }
+    try:
+        frame_id, frame = latest_frame(db)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            result["feed"] = "degraded"
+    else:
+        result["as_of"] = frame_id.as_of
+        group = frame.groups.get("linear_usdt_perpetual")
+        result["counts"] = group
+        fresh_frame = 0 <= now.timestamp() * 1000 - frame.as_of <= 15000
+        result["feed"] = (
+            "observed"
+            if fresh_frame
+            and set(frame.inventory.values()) == {"ok"}
+            and group
+            and group.fresh
+            and any(
+                r.stream == "subscribed"
+                and r.state == "fresh"
+                and r.product == "linear_usdt_perpetual"
+                for r in frame.rows
+            )
+            else "degraded"
+        )
+    latest = db.scalar(
+        select(RiskEvent)
+        .order_by(RiskEvent.committed_at.desc(), RiskEvent.id.desc())
+        .limit(1)
+    )
+    if latest:
+        data = latest.projection
+        result["latest"] = {
+            key: data[key]
+            for key in (
+                "status",
+                "listing_id",
+                "rule_version",
+                "leverage",
+                "reasons",
+                "observed_ms",
+                "expires_ms",
+            )
+        }
+        result["latest"]["metrics"] = {
+            k: v
+            for k, v in data["metrics"].items()
+            if k not in {"risk_receipt", "venue_receipt"}
+        }
+        result["latest"]["event_id"] = latest.id
+    return result

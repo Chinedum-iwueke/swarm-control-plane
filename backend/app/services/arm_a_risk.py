@@ -1,0 +1,150 @@
+"""VM2 verifies VM1 evidence and records the operator projection. No risk math."""
+
+import hmac
+import os
+from typing import Literal, Self
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from pydantic import Field, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import read_secret
+from app.models.arm_a import Approval, MarketFrame, RiskEvent, Standby
+from app.models.quantitative_receipt import QuantitativeProducerReceipt
+from app.schemas.arm_a import Contract, Digest, Mandate
+from app.schemas.arm_a_coverage import Clock, Key, Label, Number
+from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
+
+
+class Metrics(Contract):
+    requested: Number | None = None
+    gross: Number | None = None
+    net_bound: Number | None = None
+    maximum: Number | None = None
+    initial_margin: Number | None = None
+    maintenance: Number | None = None
+    headroom: Number | None = None
+    costs: Number | None = None
+    stress_loss: Number | None = None
+    venue_receipt: Digest | None = None
+    risk_receipt: Digest | None = None
+
+
+class PaperDecision(Contract):
+    version: Literal["arm-a-003/v1"] = Field(alias="schema")
+    mode: Literal["paper"]
+    host: Literal["VM1"]
+    role: Literal["bulletproof"]
+    agent_id: UUID
+    mandate: Digest
+    intent_id: UUID
+    order_digest: Digest
+    episode: UUID
+    parent: UUID
+    frame: Digest
+    observed_ms: Clock
+    expires_ms: Clock
+    listing_id: Key
+    environment: Digest
+    exam: Digest
+    rule_version: Label
+    portfolio: UUID
+    leverage: Literal[1]
+    status: Literal["reserved", "veto"]
+    reasons: list[Label] = Field(max_length=64)
+    metrics: Metrics
+    order_rights: Literal[False]
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        if self.status == "veto":
+            if not self.reasons:
+                raise ValueError("Missing veto reason")
+        elif (
+            self.reasons
+            or self.observed_ms >= self.expires_ms
+            or None in self.metrics.model_dump().values()
+        ):
+            raise ValueError("Incomplete reservation")
+        return self
+
+
+def signature(setting, value):
+    secret = read_secret(os.getenv(setting))
+    if not secret or len(secret.encode()) < 32:
+        raise ValueError("Missing signing configuration")
+    return hmac.digest(secret.encode(), value.encode(), "sha256").hex()
+
+
+def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecision:
+    doc = payload.receipt
+    if (
+        doc.source_commit != os.getenv("ARM_A_BULLETPROOF_COMMIT")
+        or doc.producer_version != "1.0.0"
+        or not payload.signature
+        or not hmac.compare_digest(
+            payload.signature, signature("ARM_A_RISK_KEY_FILE", doc.receipt_digest)
+        )
+    ):
+        raise ValueError("Untrusted risk producer")
+    result = PaperDecision.model_validate(doc.result)
+    approved = db.get(Approval, result.mandate)
+    frame = db.get(MarketFrame, result.frame)
+    if not approved or not frame or approved.agent_id != result.agent_id:
+        raise ValueError("Unbound evidence")
+    mandate = Mandate.model_validate(approved.contract)
+    risk = mandate.terms.paper_risk
+    source = db.scalar(
+        select(QuantitativeProducerReceipt).where(
+            QuantitativeProducerReceipt.receipt_digest == result.frame
+        )
+    )
+    if (
+        not source
+        or source.dataset_digest != doc.dataset_digest
+        or source.source_commit != doc.source_commit
+        or mandate.digest() != result.mandate
+        or not risk
+        or result.listing_id not in mandate.terms.listings
+        or (result.environment, result.exam, result.portfolio, result.rule_version)
+        != (risk.environment, risk.exam, risk.portfolio, risk.rule_version)
+    ):
+        raise ValueError("Different environment or mandate")
+    if result.status == "reserved" and not (
+        max(
+            frame.as_of,
+            approved.approved_at.timestamp() * 1000,
+            mandate.terms.start.timestamp() * 1000,
+        )
+        <= result.observed_ms
+        < result.expires_ms
+        <= mandate.terms.end.timestamp() * 1000
+    ):
+        raise ValueError("Reservation outside authority")
+    return result
+
+
+def journal_risk(db: Session, result: PaperDecision, receipt: str, mac: str):
+    db.scalar(select(Standby).where(Standby.id == result.agent_id).with_for_update())
+    sequence = (
+        db.scalar(
+            select(func.max(RiskEvent.sequence)).where(
+                RiskEvent.agent_id == result.agent_id
+            )
+        )
+        or 0
+    ) + 1
+    projection = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+    db.add(
+        RiskEvent(
+            id=uuid5(NAMESPACE_URL, "arm-a-003:" + receipt),
+            agent_id=result.agent_id,
+            intent_id=result.intent_id,
+            sequence=sequence,
+            receipt=receipt,
+            signature=mac,
+            projection=projection
+            | {"access": "founder", "stage": "risk", "dispatch_authority": False},
+        )
+    )

@@ -101,6 +101,7 @@ from app.api.routes import (
     venue_identities_router,
     workload_identities_router,
 )
+from app.api.routes.arm_a import projection_router as arm_a_projection_router
 from app.api.routes.mission_control_telemetry import (
     router as mission_control_telemetry_router,
 )
@@ -123,6 +124,7 @@ app.include_router(adapter_certification_schemas_router)
 app.include_router(alpha_campaign_router)
 app.include_router(alpha_discovery_router)
 app.include_router(arm_a_router)
+app.include_router(arm_a_projection_router)
 app.include_router(authority_router)
 app.include_router(causal_pipelines_router)
 app.include_router(calibrations_router)

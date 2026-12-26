@@ -467,3 +467,137 @@ def test_live_observation_publisher(coverage_db, client, monkeypatch):
     assert summary["receipt"] == digest
     assert summary["counts_at_observation"]["linear_usdt_perpetual"]["subscribed"] > 0
     assert summary["snapshot_expired"]  # fixture clock is 2030
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ARM_A_RISK_REPLAY"),
+    reason="Requires signed offline VM1 risk replay",
+)
+def test_paper_risk_journal(coverage_db, client, tmp_path, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from uuid import UUID
+
+    from sqlalchemy import text
+
+    from app.api.routes.quantitative_receipts import router
+    from app.core.security import require_orchestrator
+    from app.models.arm_a import Standby
+    from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
+    from app.services.quantitative_receipt import register_receipt
+
+    def load_revision(path):
+        spec = importlib.util.spec_from_file_location("revision", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    payload = json.loads(Path(os.environ["ARM_A_RISK_REPLAY"]).read_text())
+    contract = payload["contract"]
+    risk = load_revision(
+        Path(__file__).parents[1] / "alembic/versions/ae003ace0003_paper_risk.py"
+    )
+    outbox = load_revision(Path(os.environ["ARM_A_MC_OUTBOX_MIGRATION"]))
+    outbox.SOURCES = {}  # Exercise the exact shared table without unrelated source triggers.
+    engine = coverage_db
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        outbox.upgrade()
+        risk.upgrade()
+    try:
+        client.app.include_router(router)
+        client.app.dependency_overrides[require_orchestrator] = lambda: None
+        endpoint = "/v1/research/quantitative-receipts"
+        with Session(engine) as db:
+            db.add(Standby(id=UUID(contract["agent_id"]), **contract["registration"]))
+            db.commit()
+        for env, key in (
+            ("SIGNING", "feed"),
+            ("RISK", "risk"),
+            ("AUTHORITY", "authority"),
+        ):
+            path = tmp_path / key
+            path.write_text(key * 12)
+            monkeypatch.setenv("ARM_A_" + env + "_KEY_FILE", str(path))
+        monkeypatch.setenv(
+            "ARM_A_BULLETPROOF_COMMIT", payload["frame"]["receipt"]["source_commit"]
+        )
+        path = "/v1/arm-a/" + contract["agent_id"]
+        terms = contract["terms"]
+        for changes in ({"leverage": 2}, {"cluster_cents": 999999}):
+            bad = terms | {"paper_risk": terms["paper_risk"] | changes}
+            assert client.post(path + "/preview", json=bad).status_code == 422
+        preview = client.post(path + "/preview", json=terms).json()
+        assert preview["proposal"] == contract
+        assert client.post(path + "/confirm", json=preview).status_code == 201
+        assert client.get(path + "/paper-risk/input").status_code == 404
+        frame = payload["frame"]
+        response = client.post(endpoint, json=frame | {"registered_by": "replay"})
+        assert response.status_code == 201, response.text[:300]
+        grant = client.get(path + "/paper-risk/input").json()
+        assert (
+            grant["signature"]
+            == hmac.new(
+                b"authority" * 12,
+                (preview["digest"] + frame["receipt"]["receipt_digest"]).encode(),
+                hashlib.sha256,
+            ).hexdigest()
+        )
+        first, second = [x | {"registered_by": "replay"} for x in payload["events"]]
+        assert (
+            client.post(endpoint, json=first | {"signature": "a" * 64}).status_code
+            == 409
+        )
+        with Session(engine) as db:
+            register_receipt(db, QuantitativeReceiptCreate(**first))
+            assert db.scalar(text("select count(*) from mission_control_outbox")) == 1
+            db.rollback()
+            assert db.scalar(text("select count(*) from mission_control_outbox")) == 0
+        assert client.get(path + "/paper-risk").json() == []
+        relay = importlib.util.spec_from_file_location(
+            "risk_relay", Path(__file__).parents[2] / "worker/scripts/arm_a_publish.py"
+        )
+        publisher = importlib.util.module_from_spec(relay)
+        relay.loader.exec_module(publisher)
+        for item in (first, first, second):
+            envelope = {k: item[k] for k in ("receipt", "signature")}
+            assert (
+                publisher.publish(client, envelope) == item["receipt"]["receipt_digest"]
+            )
+        a, b = client.get(path + "/paper-risk").json()
+        assert [a["status"], b["status"]] == ["reserved", "veto"]
+        client.app.include_router(arm_a.projection_router)
+        token = "projection-fixture" * 3
+        token_file = tmp_path / "projection"
+        token_file.write_text(token)
+        monkeypatch.setenv("ARM_A_PROJECTION_TOKEN_FILE", str(token_file))
+        assert client.get("/v1/arm-a/projection").status_code == 403
+        headers = {"X-Arm-Projection": token}
+        visible = client.get("/v1/arm-a/projection", headers=headers).json()
+        assert visible["latest"]["event_id"] == b["event_id"]
+        assert visible["feed"] == "observed" and visible["positions"] is None
+        assert contract["agent_id"] not in json.dumps(visible)
+        assert b["sequence"] == 2 and "gross_limit" in b["reasons"]
+        assert a["metrics"]["headroom"] and not a["dispatch_authority"]
+        assert client.get(path + "/paper-risk?after=1").json() == [b]
+        with Session(engine) as db:
+            ids = set(
+                db.scalars(text("select source_event_id from mission_control_outbox"))
+            )
+            assert ids == {a["event_id"], b["event_id"]}
+        monkeypatch.setattr(arm_a, "now_utc", lambda: START + timedelta(seconds=2))
+        assert client.get(path + "/paper-risk/input").status_code == 409
+        monkeypatch.setattr(arm_a, "now_utc", lambda: START + timedelta(seconds=16))
+        assert (
+            client.get("/v1/arm-a/projection", headers=headers).json()["feed"]
+            == "degraded"
+        )
+        client.app.dependency_overrides.pop(require_founder_channel)
+        assert client.get(path + "/paper-risk").status_code == 401
+    finally:
+        with (
+            engine.begin() as conn,
+            Operations.context(MigrationContext.configure(conn)),
+        ):
+            risk.downgrade()
+            outbox.downgrade()
