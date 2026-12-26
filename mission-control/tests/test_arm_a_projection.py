@@ -69,3 +69,35 @@ assert.ok(!panel.innerHTML.includes('<b>'));
         ],
         check=True,
     )
+
+
+def test_decision_panel():
+    static = Path(__file__).parents[1] / "src/hermes_mission_control/static"
+    assert 'id="arm-a-decision"' in (static / "index.html").read_text()
+    js = (static / "app.js").read_text() + (static / "venue-summary.js").read_text()
+    functions = [
+        js[js.index("function " + name + "(") :].split("\n}", 1)[0] + "\n}"
+        for name in ("renderPaperDecision", "escapeHtml")
+    ]
+    subprocess.run(
+        [
+            "node",
+            "-e",
+            "\n".join(functions)
+            + """
+const assert = require('node:assert/strict');
+const panel = {};
+const document = {getElementById: () => panel};
+renderPaperDecision({action:"abstain",listing:"BTCUSDT",status:"journaled",
+  why_now:"<img>", strongest_objection:"depth", invalidation:"spread"});
+for (const value of ["abstain","Why now","&lt;img&gt;","Assumptions","depth","Invalidation","spread"])
+  assert.ok(panel.innerHTML.includes(value));
+assert.ok(!panel.innerHTML.includes("<img>"));
+renderPaperDecision({status:"expired"});
+assert.ok(!panel.innerHTML.includes("abstain"));
+renderPaperDecision(undefined);
+assert.match(panel.innerHTML,/No confirmed decision/);
+""",
+        ],
+        check=True,
+    )

@@ -274,12 +274,21 @@ def invoke(command, env, cwd, payload, timeout):
 
 
 def choose(context, timeout):
+    contract = context.get("scientific_contract", {})
+    return structured_call(
+        context,
+        timeout,
+        decision_schema(context["actions"], contract.get("plans")),
+        PROMPT + (science.GUIDANCE if contract else ""),
+    )
+
+
+def structured_call(context, timeout, output_schema, instruction):
     home = Path(os.environ["SWARM_CODEX_HOME"])
     with tempfile.TemporaryDirectory() as tmp:
         schema = Path(tmp) / "response.json"
         output = Path(tmp) / "answer.json"
-        contract = context.get("scientific_contract", {})
-        atomic_json(schema, decision_schema(context["actions"], contract.get("plans")))
+        atomic_json(schema, output_schema)
         env = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": tmp,
@@ -329,11 +338,7 @@ def choose(context, timeout):
                 command,
                 env,
                 tmp,
-                (
-                    PROMPT
-                    + (science.GUIDANCE if contract else "")
-                    + json.dumps(context, allow_nan=False)
-                ).encode(),
+                (instruction + json.dumps(context, allow_nan=False)).encode(),
                 timeout,
             )
         if output.is_symlink() or output.stat().st_size > 4096:

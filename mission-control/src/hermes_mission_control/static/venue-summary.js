@@ -31,4 +31,26 @@ function renderPaperRisk(paper) {
 function renderVenueSummary(telemetry = {}) {
   renderCommandVenues(telemetry);
   renderPaperRisk(telemetry.arm_a);
+  renderPaperDecision(telemetry.arm_a?.decision);
+}
+
+function renderPaperDecision(decision) {
+  const panel = document.getElementById("arm-a-decision");
+  if (!panel) return;
+  const d = decision || {};
+  const detail = d.status === "journaled" ? [
+    ["Forecast", d.forecast], ["Horizon", d.horizon_ms + " ms"],
+    ["Evidence", [d.evidence_field, d.evidence_value].join(" ")],
+    ["Estimated cost", d.expected_cost_usdt_cents + " USDT cents"], ["Exit", d.exit_trigger],
+    ["Why now", d.why_now], ["Assumptions", d.assumptions],
+    ["Strongest objection", d.strongest_objection], ["Alternative", d.alternative_explanation],
+    ["Opportunity", d.opportunity_case], ["Invalidation", d.invalidation],
+    ["Uncertainty", d.uncertainty], ["Review", d.review_trigger]
+  ] : [];
+  const title = detail.length ? [d.action, d.listing].join(" · ") : d.status || "No confirmed decision";
+  panel.innerHTML = `<article class="entity-row"><div class="entity-primary">
+    <strong>Last paper decision · ${escapeHtml(title)}</strong>
+    ${d.committed_at ? `<time>${escapeHtml(d.committed_at)}</time>` : ""}
+    ${detail.map(([name, value]) => `<p><b>${name}</b> ${escapeHtml(value)}</p>`).join("")}
+    </div></article>`;
 }

@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import read_secret
-from app.models.arm_a import Approval, MarketFrame, RiskEvent, Standby
+from app.models.arm_a import Approval, DecisionEvent, MarketFrame, RiskEvent, Standby
 from app.models.quantitative_receipt import QuantitativeProducerReceipt
 from app.schemas.arm_a import Contract, Digest, Mandate
 from app.schemas.arm_a_coverage import Clock, Key, Label, Number
@@ -77,6 +77,22 @@ def signature(setting, value):
     return hmac.digest(secret.encode(), value.encode(), "sha256").hex()
 
 
+def decision_parent(db, agent_id, parent, mandate, frame, observed_ms):
+    event = db.get(DecisionEvent, parent) if parent else None
+    if not event or event.agent_id != agent_id or event.kind != "finish":
+        raise ValueError("Committed decision required")
+    record = event.record
+    if (
+        record["mandate"] != mandate
+        or record["status"] != "journaled"
+        or record["evidence"][0] != frame
+        or record["answer"]["action"] not in {"enter", "resize", "exit"}
+        or not record["observed_ms"] <= observed_ms < record["answer"]["expires_ms"]
+    ):
+        raise ValueError("Decision does not cover this evaluation")
+    return record
+
+
 def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecision:
     doc = payload.receipt
     if (
@@ -111,6 +127,22 @@ def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecisio
         != (risk.environment, risk.exam, risk.portfolio, risk.rule_version)
     ):
         raise ValueError("Different environment or mandate")
+    if mandate.terms.model == "codex":
+        parent = decision_parent(
+            db,
+            result.agent_id,
+            result.parent,
+            result.mandate,
+            result.frame,
+            result.observed_ms,
+        )
+        if (
+            parent["intent_id"] != str(result.intent_id)
+            or parent["episode_id"] != str(result.episode)
+            or parent["answer"]["listing"] != result.listing_id
+            or result.expires_ms > parent["answer"]["expires_ms"]
+        ):
+            raise ValueError("Risk receipt outside decision")
     if result.status == "reserved" and not (
         max(
             frame.as_of,

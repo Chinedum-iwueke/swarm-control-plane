@@ -15,13 +15,20 @@ from sqlalchemy.orm import Session
 from app.core.config import read_secret
 from app.core.security import require_founder_channel, require_orchestrator
 from app.db.session import get_db
-from app.models.arm_a import Approval, AttentionLog, MarketFrame, RiskEvent, Standby
+from app.models.arm_a import (
+    Approval,
+    AttentionLog,
+    DecisionEvent,
+    MarketFrame,
+    RiskEvent,
+    Standby,
+)
 from app.models.quantitative_receipt import QuantitativeProducerReceipt
 from app.schemas.arm_a import Confirmation, Mandate, Objective, Registration
 from app.schemas.arm_a_coverage import Decision, Watch, verify_frame
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import advance, current, fresh
-from app.services.arm_a_risk import signature
+from app.services.arm_a_risk import decision_parent, signature
 from app.services.quantitative_receipt import _digest
 
 Database = Annotated[Session, Depends(get_db)]
@@ -267,7 +274,7 @@ def listings(
 
 
 @router.get("/{agent_id}/paper-risk/input")
-def paper_input(agent_id: UUID, db: Database):
+def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
     """Bind a paper evaluation to the exact current mandate and public observation."""
     db.scalar(select(Standby).where(Standby.id == agent_id).with_for_update())
     approval = current(db, agent_id)
@@ -297,6 +304,28 @@ def paper_input(agent_id: UUID, db: Database):
         raise HTTPException(
             409, "VPS1 coverage degraded. Require a fresh complete observation."
         )
+    binding = {}
+    if contract.terms.model == "codex":
+        try:
+            parent = decision_parent(
+                db,
+                agent_id,
+                decision_id,
+                approval.digest,
+                entry.digest,
+                int(now.timestamp() * 1000),
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                409, "Current committed order decision required"
+            ) from exc
+        binding = {
+            "parent": parent["event_id"],
+            "intent_id": parent["intent_id"],
+            "episode": parent["episode_id"],
+            "deadline_ms": parent["answer"]["expires_ms"],
+            "target_signed_cents": parent["answer"]["target_signed_cents"],
+        }
     try:
         mac = signature("ARM_A_AUTHORITY_KEY_FILE", approval.digest + entry.digest)
     except ValueError as exc:
@@ -304,6 +333,7 @@ def paper_input(agent_id: UUID, db: Database):
     return {
         "proposal": approval.contract,
         "signature": mac,
+        **binding,
         "frame": entry.digest,
         "dispatch_authority": False,
     }
@@ -380,6 +410,43 @@ def projection(
             )
             else "degraded"
         )
+    decision = db.scalar(
+        select(DecisionEvent)
+        .where(DecisionEvent.kind == "finish")
+        .order_by(DecisionEvent.committed_at.desc(), DecisionEvent.id.desc())
+        .limit(1)
+    )
+    if decision:
+        rec = decision.record
+        result["decision"] = {
+            "event_id": decision.id,
+            "committed_at": decision.committed_at,
+            "status": rec["status"],
+            "cutoff_ms": rec["cutoff_ms"],
+            **{
+                k: v
+                for k, v in (rec["answer"] or {}).items()
+                if k
+                in {
+                    "forecast",
+                    "horizon_ms",
+                    "evidence_field",
+                    "evidence_value",
+                    "expected_cost_usdt_cents",
+                    "exit_trigger",
+                    "action",
+                    "listing",
+                    "why_now",
+                    "assumptions",
+                    "strongest_objection",
+                    "alternative_explanation",
+                    "opportunity_case",
+                    "invalidation",
+                    "uncertainty",
+                    "review_trigger",
+                }
+            },
+        }
     latest = db.scalar(
         select(RiskEvent)
         .order_by(RiskEvent.committed_at.desc(), RiskEvent.id.desc())
@@ -406,3 +473,14 @@ def projection(
         }
         result["latest"]["event_id"] = latest.id
     return result
+
+
+@router.get("/{agent_id}/journal")
+def journal(agent_id: UUID, db: Database, after: Annotated[int, Query(ge=0)] = 0):
+    rows = db.scalars(
+        select(DecisionEvent)
+        .where(DecisionEvent.agent_id == agent_id, DecisionEvent.sequence > after)
+        .order_by(DecisionEvent.sequence)
+        .limit(100)
+    )
+    return [r.record | {"committed_at": r.committed_at} for r in rows]

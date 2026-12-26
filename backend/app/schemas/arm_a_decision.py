@@ -1,0 +1,119 @@
+"""Typed VM1 attestations and public, single-response decision contract."""
+
+import re
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import Field, field_validator
+
+from app.schemas.arm_a import Amount, Contract, Digest
+
+Listing = Annotated[str, Field(pattern=r"^bybit:linear:[A-Z0-9]{2,20}USDT$")]
+Signed = Annotated[int, Field(strict=True, ge=-(10**12), le=10**12)]
+Natural = Annotated[int, Field(strict=True, ge=0, le=10**12)]
+Millis = Annotated[int, Field(strict=True, gt=0, le=10**14)]
+Note = Annotated[str, Field(min_length=20, max_length=240)]
+Metric = Literal[
+    "bid",
+    "ask",
+    "spread",
+    "lastPrice",
+    "bid_size",
+    "ask_size",
+    "fundingRate",
+    "indexPrice",
+    "markPrice",
+]
+
+
+class WorkingOrder(Contract):
+    id: UUID
+    listing: Listing
+    remaining_signed_cents: Signed
+    limit_ticks: Amount
+
+
+class Venue(Contract):
+    tick_nanos: Amount
+    lot_nanos: Amount
+    minimum_cents: Amount
+    taker_fee_ppm: Natural
+
+
+class Reserve(Contract):
+    mandate: Digest
+    wake: Digest
+    session_id: UUID
+    episode_id: UUID
+    environment: Digest
+    portfolio: UUID
+    as_of_ms: Millis
+    reconciled: bool = Field(strict=True)
+    equity_cents: Natural
+    positions: dict[Listing, Signed] = Field(max_length=100)
+    orders: list[WorkingOrder] = Field(max_length=100)
+    rules: dict[Listing, Venue] = Field(min_length=1, max_length=100)
+    remaining_exposure_cents: Natural
+    remaining_daily_loss_cents: Natural
+    remaining_total_loss_cents: Natural
+
+
+class Answer(Contract):
+    action: Literal["enter", "hold", "resize", "cancel", "exit", "abstain"]
+    listing: Listing
+    target_signed_cents: Signed
+    cancel_order: UUID | None
+    expires_ms: Millis | None
+    forecast: Note
+    horizon_ms: Amount
+    assumptions: Note
+    evidence_field: Metric
+    evidence_value: str = Field(min_length=1, max_length=64)
+    strongest_objection: Note
+    contrary_field: Metric
+    contrary_value: str = Field(min_length=1, max_length=64)
+    alternative_explanation: Note
+    opportunity: Literal["long", "short"]
+    opportunity_case: Note
+    why_now: Note
+    invalidation: Note
+    expected_cost_usdt_cents: Natural
+    uncertainty: Note
+    exit_trigger: Note
+    review_trigger: Note
+
+    @field_validator("*")
+    @classmethod
+    def public_only(cls, value, info):
+        if cls.__annotations__.get(info.field_name) is not Note:
+            return value
+        if len(set(re.findall("[a-z]+", value.lower()))) < 4 or re.search(
+            r"(?i)chain.of.thought|private reasoning|system prompt|api.key|password|bearer |https?://|sk-|[\x00-\x1f]",
+            value,
+        ):
+            raise ValueError("Expected a concise public observation")
+        return value
+
+
+class Finish(Contract):
+    reservation: UUID
+    context_digest: Digest
+    observed_ms: Millis
+    outcome: Literal[
+        "answer", "invalid", "interrupted", "capacity", "timeout", "failed"
+    ]
+    answer: dict | None
+
+
+class Protection(Contract):
+    event_id: UUID
+    episode_id: UUID
+    mandate: Digest
+    observed_ms: Millis
+    listing: Listing
+    rule: Literal["drawdown", "margin", "stale_quote", "mandate_expiry", "kill_switch"]
+    action: Literal["freeze", "cancel", "reduce", "close"]
+    measured: Signed
+    threshold: Signed
+    units: Literal["usdt_cents", "ms", "flag", "bps"]
+    evidence: Digest

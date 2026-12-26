@@ -498,6 +498,9 @@ def test_paper_risk_journal(coverage_db, client, tmp_path, monkeypatch):
     risk = load_revision(
         Path(__file__).parents[1] / "alembic/versions/ae003ace0003_paper_risk.py"
     )
+    decisions = load_revision(
+        Path(__file__).parents[1] / "alembic/versions/ae005ace0005_decisions.py"
+    )
     outbox = load_revision(
         Path(__file__).parents[1]
         / "alembic/versions/b6a482ef0901_mission_control_outbox.py"
@@ -507,6 +510,7 @@ def test_paper_risk_journal(coverage_db, client, tmp_path, monkeypatch):
     with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
         outbox.upgrade()
         risk.upgrade()
+        decisions.upgrade()
     try:
         client.app.include_router(router)
         client.app.dependency_overrides[require_orchestrator] = lambda: None
@@ -602,5 +606,6 @@ def test_paper_risk_journal(coverage_db, client, tmp_path, monkeypatch):
             engine.begin() as conn,
             Operations.context(MigrationContext.configure(conn)),
         ):
+            decisions.downgrade()
             risk.downgrade()
             outbox.downgrade()

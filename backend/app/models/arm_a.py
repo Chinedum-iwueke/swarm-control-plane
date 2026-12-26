@@ -86,3 +86,22 @@ class RiskEvent(Base):
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
     projection: Mapped[dict] = mapped_column(JSON)
+
+
+class DecisionEvent(Base):
+    __tablename__ = "arm_a_decision_events"
+    __table_args__ = (
+        UniqueConstraint("agent_id", "sequence"),
+        UniqueConstraint("agent_id", "kind", "source_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("arm_a_standby.id"))
+    sequence: Mapped[int]
+    kind: Mapped[str] = mapped_column(String(16))
+    source_id: Mapped[str] = mapped_column(String(64))
+    request_digest: Mapped[str] = mapped_column(String(64))
+    committed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    record: Mapped[dict] = mapped_column(JSON)
