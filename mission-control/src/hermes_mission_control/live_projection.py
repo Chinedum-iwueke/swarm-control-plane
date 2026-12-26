@@ -33,6 +33,7 @@ ROUTES = {
     "mission_events": "missions tasks",
     "fleet_incident_events": "fleet_health",
     "execution_telemetry_replays": "execution_telemetry",
+    "arm_a_risk_events": "execution_telemetry",
     "alert_routing_events": "observability",
     "quantitative_producer_receipts": "signal_surveillance",
     "laboratory_publication_events": "backtest_activity evidence_dossiers",

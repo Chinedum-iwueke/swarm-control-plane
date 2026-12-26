@@ -1,6 +1,6 @@
 # ARM-A-002 public coverage and attention
 
-Implemented on local review branches on 2026-12-26. The first product is
+Implemented on 2026-12-26. The first product is
 Bybit USDT linear perpetuals. Spot remains available under separate mandates.
 No deploy, agent startup, private venue API, order or capital authority.
 
@@ -18,8 +18,8 @@ backend in ARM_A_BULLETPROOF_COMMIT. Provision a separate random signing key
 of at least 32 bytes as protected text on the producer and the verifier
 (ARM_A_SIGNING_KEY_FILE). The publisher needs SWARM_API_URL and a protected
 ARM_A_PUBLISH_TOKEN_FILE. Keep the signing key and publisher token separate.
-Check Alembic ancestry and apply ae002ace0002 after ae001ace0001. Resolve
-other branches from a3d5e8b16f04 before any integrated deployment.
+Check Alembic ancestry and apply the integrated head
+ae004ace0004, which includes both the Arm A and MC-LIVE migrations.
 
 After review, pipe the producer's JSON lines to the existing registry using
 the worker relay. Example with paths supplied by the operator environment:

@@ -498,7 +498,10 @@ def test_paper_risk_journal(coverage_db, client, tmp_path, monkeypatch):
     risk = load_revision(
         Path(__file__).parents[1] / "alembic/versions/ae003ace0003_paper_risk.py"
     )
-    outbox = load_revision(Path(os.environ["ARM_A_MC_OUTBOX_MIGRATION"]))
+    outbox = load_revision(
+        Path(__file__).parents[1]
+        / "alembic/versions/b6a482ef0901_mission_control_outbox.py"
+    )
     outbox.SOURCES = {}  # Exercise the exact shared table without unrelated source triggers.
     engine = coverage_db
     with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):

@@ -1,6 +1,6 @@
 # ARM-A-003 paper risk and venue qualification
 
-2026-12-26. Local review branches only. No agent activation, deployment,
+2026-12-26. GitHub source release. No agent activation, deployment,
 private adapter, leverage change, venue order, promotion or capital authority.
 
 ## Ownership audit
@@ -12,7 +12,7 @@ The table describes implementation destinations. Deployment is unverified.
 |---|---|---|
 | VPS1 | Sole public venue egress via the [002 transport](arm-a-002.md). Destination allowlist, host verification, TLS and no direct retry. | Private final checks and protective handling stay gated until separately authorized. |
 | VM1 | Bulletproof exam, native rule and portfolio checks, shared paper reservation database, signed risk receipts and worker relay. | Independent risk review of the exact dated venue evidence. Real reconciled account input is required before use. |
-| VM2 | Hermes founder mandates, risk input binding, signed receipt registry, append-only risk history, transactional outbox and hosted read-only summary. | Integrate MC-LIVE migrations, credentials, dispatcher and the canonical decision parent from 004. |
+| VM2 | Hermes founder mandates, risk input binding, signed receipt registry, append-only risk history, transactional outbox and hosted read-only summary. | Verify VM2 migrations, credentials, dispatcher and the canonical decision parent from 004. |
 | Founder Mac | Display the hosted projection. No exchange or model connection. | The 001 founder API exists. The Mac objective editor and Mac-offline replay demonstration remain open. |
 
 ## Procedure after review
@@ -58,14 +58,14 @@ The table describes implementation destinations. Deployment is unverified.
    a historic acceptance as fresh authority. No automatic release or fill
    exists in this packet. ARM-A-005 must reconcile before release.
 7. VM2 requires MC-LIVE's mission_control_outbox and migrations through
-   ae003ace0003. Resolve both migration histories before deployment.
+   ae004ace0004. This joins ae003ace0003 and MC-LIVE-007 d73eab670007.
    Risk events and notifications commit together. Founder history is
    GET /v1/arm-a/{agent_id}/paper-risk?after=0 with a per-agent sequence.
    The VM2 hosted client requires /run/secrets/arm_a_projection matching
    ARM_A_PROJECTION_TOKEN_FILE in the API alongside orchestrator auth.
    Mission Control displays a redacted Home summary. A missing or revoked
    token gives unknown coverage. The summary cannot approve an order.
-   The current MC-LIVE dispatcher resnapshots unknown event sources.
+   Risk event notifications refresh the execution telemetry projection.
    Check real commit-to-visible latency, access revocation and restart
    replay before commissioning. No alert delivery or production UI claim.
 
@@ -82,11 +82,18 @@ test_exec003*, test_exec004*, test_exec011*, test_institutional_producers and
 exec/test_bybit_adapter_phase5. Run tests/test_arm_a_risk.py from the clean
 checkout with repository root and src on PYTHONPATH to emit a new synthetic
 ARM_A_RISK_REPLAY. UUIDs differ per new scenario. Use the [002 test settings](arm-a-002.md)
-and ARM_A_MC_OUTBOX_MIGRATION pointing at the MC-LIVE b6a482ef0901 migration.
+with the included MC-LIVE b6a482ef0901 migration.
 Only the shared table is installed in the isolated test, without unrelated
 source triggers. Include test_venue_identity_registry and test_execution_telemetry.
 
-134 native and 82 backend checks passed. The temporary merge with hosted
+The release replays the same Arm A changes on current main. Bulletproof
+e98f3b45f52bb6f107cbecb1a1793c83466a62f0 passed 134 tests. Hermes passed
+82 backend and 41 targeted Mission Control tests. A separate disposable
+PostgreSQL 16 database upgraded to d73eab670007 and then ae004ace0004.
+Publishing a frame, reservation, veto and duplicate veto produced three
+quantitative receipts and two distinct risk events in the shared outbox.
+
+Earlier branch checks also passed. The temporary merge with hosted
 Mission Control passed 39 targeted checks. The Mission Control suite had
 214 passes and one pre-existing static asset budget failure. No production
 soak, private data, actual decision, reconciled paper episode, or independent
