@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from .freshness import build_snapshot_provenance
+from .freshness import _parse_timestamp, build_snapshot_provenance
 from .workflow_projection import project_workflows, _heartbeat_stale
 from .state_observation import current_execution
 
@@ -34,10 +34,11 @@ def project_agent_detail(
     observed_at = now or datetime.now(timezone.utc)
     deployment = _active_deployment(snapshot, agent_id)
     charter = _active_for_agent(snapshot.get("agent_charters", []), agent_id)
-    grants = _all_active(snapshot.get("agent_capability_grants", []), agent_id)
-    identity = _active_for_agent(
-        (snapshot.get("workload_identities") or {}).get("identities", []), agent_id
+    grants = _all_active(snapshot.get("agent_capability_grants", []), agent_id, observed_at)
+    identities = _all_active(
+        (snapshot.get("workload_identities") or {}).get("identities", []), agent_id, observed_at
     )
+    identity = identities[-1] if identities else None
     operations = _owned_operations(snapshot.get("operations", []), agent_id)
     current_lease = next((item for item in snapshot.get("tasks", []) + task_history
                if current_execution(item, observed_at, allow_leased=True)
@@ -100,7 +101,7 @@ def project_agent_detail(
         "reporting_relationship": _reporting_relationship(agent),
         "references": {"artifacts": artifacts, "logs": _log_references(operations)},
         "provenance": {
-            "presence": provenance.sources["agents"].model_dump(mode="json"),
+            "presence": provenance.sources["agents"].model_dump(mode="json", exclude={"expires_at", "activity_timestamp"}),
             "task_status": provenance.sources["tasks"].model_dump(mode="json"),
         },
         "claim_boundary": (
@@ -135,13 +136,19 @@ def _active_for_agent(items: Any, agent_id: str) -> dict[str, Any] | None:
     )
 
 
-def _all_active(items: Any, agent_id: str) -> list[dict[str, Any]]:
+def _all_active(items: Any, agent_id: str, now: datetime) -> list[dict[str, Any]]:
+    def valid(item):
+        end = _parse_timestamp(str(item.get("expires_at")))
+        start = _parse_timestamp(str(item["valid_from"])) if "valid_from" in item else now
+        return start and end and start <= now < end
+
     return [
         item
         for item in items
         if isinstance(item, dict)
         and str(item.get("agent_id")) == str(agent_id)
         and item.get("status") == "active"
+        and valid(item)
     ]
 
 

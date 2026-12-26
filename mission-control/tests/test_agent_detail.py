@@ -248,3 +248,17 @@ def test_current_assignment_is_independent_of_history_page():
     value["tasks"] = [{**tasks()[0], "assigned_agent_id": AGENT_ID, "objective": "Validate causal timing"}]
     detail = project_agent_detail(value, AGENT_ID, [], offset=50, limit=25, now=NOW)
     assert detail["current_lease"]["objective"] == "Validate causal timing"
+
+
+def test_expired_authority_is_not_shown_as_active():
+    data = snapshot()
+    row = data["workload_identities"]["identities"][0]
+    row["expires_at"] = NOW.isoformat()
+    data["agent_capability_grants"][0]["expires_at"] = NOW.isoformat()
+    detail = project_agent_detail(data, AGENT_ID, [], offset=0, limit=25, now=NOW)
+    assert detail["workload_identity"] is None and detail["grants"] == []
+    data["workload_identities"]["identities"].append(
+        dict(row, id="renewed", expires_at="2027-01-01T00:00:00Z")
+    )
+    detail = project_agent_detail(data, AGENT_ID, [], offset=0, limit=25, now=NOW)
+    assert detail["workload_identity"]["id"] == "renewed"

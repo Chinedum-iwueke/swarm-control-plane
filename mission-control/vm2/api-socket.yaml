@@ -1,0 +1,4 @@
+services:
+  api:
+    volumes:
+      - ./data/mission-control:/run/mission-control:ro

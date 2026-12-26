@@ -100,6 +100,7 @@
     }
     const {mode, tasks, sources, reports} = data;
     content.innerHTML = `<div class="desk-line"><strong>${esc(humanize(data.status))} · ${esc(humanize(data.next_action))}</strong>
+      ${standalone ? "" : `<button type="button" class="secondary" data-live-campaign="${esc(id)}" data-live-digest="${esc(data.campaign_digest)}">Inspect live</button>`}
       <button class="text-button" id="desk-refresh">Refresh</button></div>
       <div class="desk-modes" role="group" aria-label="Campaign dispatch mode">${Object.keys(modes).map(m =>
         `<button data-mode="${m}" title="${modes[m]}" aria-pressed="${mode===m}" ${data.editable ? "" : "disabled"}>${humanize(m)}</button>`).join("")}</div>

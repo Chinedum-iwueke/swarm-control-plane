@@ -551,6 +551,7 @@ document.getElementById("global-search-input").addEventListener("input", renderG
 
 function navigate(view, { resetScroll = true } = {}) {
   if (!allowedViews.has(view)) return;
+  if (view !== "work") stopWorkStream();
   state.activeView = view;
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
   document.querySelectorAll(".view").forEach((item) => item.classList.toggle("active", item.id === view));
@@ -989,7 +990,7 @@ async function loadConversationWorkspace() {
     const workspace = await request(`/api/conversations/${conversationId}/workspace`);
     if (state.activeConversationId !== conversationId || version !== streamVersion) return;
     state.conversationWorkspace = workspace;
-    if (initial) await loadConversationWorkEvents({ reset: true });
+    loadConversationWorkEvents({ reset: initial });
   } catch (error) {
     if (state.activeConversationId === conversationId) toast(error.message);
   } finally {
@@ -1002,6 +1003,7 @@ async function loadConversationWorkspace() {
 
 function resetConversationEventStream() {
   streamVersion++;
+  stopWorkStream();
   window.clearTimeout(state.conversationEventTimer);
   state.conversationWorkEvents = [];
   state.conversationEventIds = new Set();
@@ -1009,34 +1011,97 @@ function resetConversationEventStream() {
   state.conversationPendingUpdates = 0;
 }
 
-async function loadConversationWorkEvents({ reset = false } = {}) {
+let workSource = null;
+let workWatchdog;
+let workGeneration = 0;
+
+function workStatus(text) {
+  const label = document.getElementById("conversation-live-status");
+  if (label.textContent !== text) label.textContent = text;
+}
+
+function stopWorkStream() {
+  workGeneration++;
+  workSource?.close();
+  workSource = null;
+  window.clearTimeout(workWatchdog);
+  window.clearTimeout(state.conversationEventTimer);
+  workStatus("");
+}
+
+function applyWorkPage(page, reset) {
+  if (page.conversation_id !== state.activeConversationId ||
+      page.events.some(item => item.conversation_id !== page.conversation_id)) throw Error("Thread mismatch");
+  state.conversationEventCursor = page.next_cursor || state.conversationEventCursor;
+  if (!page.events.length) return;
+  const unseen = page.events.filter(item => !state.conversationEventIds.has(item.id));
+  const rows = new Map(state.conversationWorkEvents.map(item => [item.id, item]));
+  if (!unseen.length && page.events.every(item => JSON.stringify(item) === JSON.stringify(rows.get(item.id)))) return;
+  page.events.forEach(item => rows.set(item.id, item));
+  state.conversationWorkEvents = [...rows.values()].sort((a,b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at));
+  state.conversationEventIds = new Set(rows.keys());
+  if (!reset && unseen.length && workPanel.hidden) state.conversationPendingUpdates += unseen.length;
+  renderConversationWork();
+  if (!reset && !page.has_more) loadConversations();
+}
+
+function loadConversationWorkEvents({ reset = false } = {}) {
   const conversationId = state.activeConversationId;
-  if (state.demo || !conversationId) return;
-  const version = streamVersion;
+  if (state.demo || !conversationId || state.activeView !== "work" || document.hidden || workSource) return;
+  const generation = ++workGeneration;
+  const current = () => generation === workGeneration && conversationId === state.activeConversationId;
+  const base = `/api/conversations/${conversationId}`;
   const query = new URLSearchParams({ limit: "250" });
   if (state.conversationEventCursor) query.set("after", state.conversationEventCursor);
-  try {
-    const page = await request(`/api/conversations/${conversationId}/work-events?${query}`);
-    if (state.activeConversationId !== conversationId || version !== streamVersion) return;
-    const unseen = (page.events || []).filter((item) => !state.conversationEventIds.has(item.id));
-    unseen.forEach((item) => state.conversationEventIds.add(item.id));
-    state.conversationWorkEvents.push(...unseen);
-    state.conversationEventCursor = page.next_cursor || state.conversationEventCursor;
-    if (!reset && unseen.length) {
-      if (workPanel.hidden) state.conversationPendingUpdates += unseen.length;
-      if (state.activeView === "work") loadConversations();
+  workStatus("Connecting…");
+  const source = new EventSource(`${base}/work-events/stream?${query}`);
+  workSource = source;
+  const recover = async () => {
+    if (!current() || workSource !== source) return;
+    source.close();
+    window.clearTimeout(workWatchdog);
+    workStatus("Reconnecting…");
+    try {
+      // Refresh the same-origin session after a service restart. Reads only.
+      await fetch("/", {cache:"no-store"});
+      if (!current()) return;
+      if (state.conversationEventCursor) query.set("after", state.conversationEventCursor);
+      const page = await request(`${base}/work-events?${query}`);
+      if (!current()) return;
+      applyWorkPage(page, reset);
+      workStatus("Polling · reconnecting");
+    } catch {
+      if (current()) workStatus("Updates paused · retrying");
     }
-    renderConversationWork();
-    document.getElementById("conversation-live-status").textContent = unseen.length ? `${unseen.length} durable work updates received.` : "Thread is current.";
-  } catch (error) {
-    if (version !== streamVersion) return;
-    document.getElementById("conversation-live-status").textContent = `Work updates paused: ${error.message}`;
-  } finally {
-    if (version === streamVersion && state.activeConversationId === conversationId) {
-      window.clearTimeout(state.conversationEventTimer);
-      state.conversationEventTimer = window.setTimeout(() => loadConversationWorkEvents(), 5000);
-    }
+    if (current()) state.conversationEventTimer = window.setTimeout(() => {
+      workSource = null;
+      loadConversationWorkEvents({reset: reset && !state.conversationEventCursor});
+    }, 2500);
+  };
+  function arm() {
+    window.clearTimeout(workWatchdog);
+    workWatchdog = window.setTimeout(recover, 15000);
   }
+  arm();
+  source.addEventListener("work.page", event => {
+    if (!current() || source.readyState === EventSource.CLOSED) return;
+    try {
+      const page = JSON.parse(event.data);
+      applyWorkPage(page, reset);
+      if (!page.has_more) reset = false;
+      workStatus(page.has_more ? "Catching up…" : "Live");
+      arm();
+    } catch { recover(); }
+  });
+  source.addEventListener("work.paused", recover);
+  source.onerror = recover;
+}
+
+function venueStatus(item, now = Date.now()) {
+  const age = now - Date.parse(item.observed_at);
+  if (!Number.isFinite(age) || age < 0) return "unknown";
+  if (age >= 300000 || item.projection?.stale) return "stale";
+  return item.status;
 }
 
 function renderConversationWork({ revealLatest = false } = {}) {
@@ -1280,7 +1345,23 @@ function openIntake(kind) {
   dialog.showModal();
 }
 
-async function loadDashboard({ silent = false } = {}) {
+function applyDashboardPatch(previous, response) {
+  if (!response.patch_base) return response;
+  if (response.patch_base !== previous?.projection_version) throw new Error("Dashboard revision changed");
+  const {patch_base, row_edits, ...fields} = response;
+  const next = {...previous, ...fields};
+  for (const [key, edit] of Object.entries(row_edits || {})) {
+    const index = new Map(previous[key].map(row => [row.id, row]));
+    for (const row of edit.updates) index.set(row.id, row);
+    next[key] = edit.order.map(id => {
+      if (!index.has(id)) throw new Error("Dashboard row missing");
+      return index.get(id);
+    });
+  }
+  return next;
+}
+
+async function loadDashboard({ silent = false, incremental = false } = {}) {
   if (state.dashboardLoading) return;
   state.dashboardLoading = true;
   if (!silent) setLoading(true);
@@ -1289,7 +1370,15 @@ async function loadDashboard({ silent = false } = {}) {
       document.getElementById("health").textContent = "Contacting control plane · freshness not yet verified";
       document.getElementById("health-dot").classList.remove("ok");
     }
-    state.dashboard = state.demo ? demoDashboard() : await request("/api/dashboard?refresh=true");
+    const base = incremental && state.dashboard?.projection_version;
+    const response = state.demo ? demoDashboard() : await request(base
+      ? "/api/dashboard?since=" + encodeURIComponent(base)
+      : (state.dashboard ? "/api/dashboard?refresh=true" : "/api/dashboard"), {cache:"no-store"});
+    try {
+      state.dashboard = applyDashboardPatch(state.dashboard, response);
+    } catch {
+      state.dashboard = await request("/api/dashboard?refresh=true", {cache:"no-store"});
+    }
     state.dashboardFetchedAt = Date.now();
     state.dashboardRefreshError = null;
     window.InstitutionMotion?.observe(state.dashboard);
@@ -1298,7 +1387,7 @@ async function loadDashboard({ silent = false } = {}) {
     document.getElementById("demo-banner").hidden = !state.demo;
     if (silent) renderActiveView();
     else renderAll();
-    await loadWorkflows({ silent: true });
+    if (!incremental || state.activeView === "workflows") await loadWorkflows({ silent: true });
     if (!state.demo && !state.graphData) await loadGraph();
     else if (state.demo && !state.graphData) renderGraph(state.dashboard.graph);
     if (!silent) navigate(state.activeView, { resetScroll: false });
@@ -1311,8 +1400,8 @@ async function loadDashboard({ silent = false } = {}) {
     document.getElementById("health").textContent = "Control plane unavailable";
     window.InstitutionMotion?.disconnect();
     document.getElementById("health-dot").classList.remove("ok");
+    state.dashboardRefreshError = error.message || "Dashboard unavailable";
     if (silent && state.dashboard) {
-      state.dashboardRefreshError = error.message;
       renderSnapshotAge();
     } else {
       renderUnavailable();
@@ -1339,8 +1428,17 @@ function startOverviewEvents() {
     state.overviewReconnectAttempts = 0;
     state.overviewPollingFallback = false;
   };
-  source.addEventListener("overview.changed", queueOverviewRefresh);
-  source.addEventListener("overview.unavailable", queueOverviewRefresh);
+  source.addEventListener("overview.changed", event => {
+    state.replayUnavailable = JSON.parse(event.data).replay_available === false;
+    document.dispatchEvent(new CustomEvent("institution.transport", {detail:state.replayUnavailable ? "disconnected" : "connected"}));
+    queueOverviewRefresh(event);
+  });
+  source.addEventListener("overview.unavailable", () => {
+    state.dashboardRefreshError = "Live dashboard updates unavailable";
+    renderConnectionStatus();
+    renderSnapshotAge();
+    document.dispatchEvent(new CustomEvent("institution.transport", {detail:"disconnected"}));
+  });
   source.addEventListener("overview.cursor_expired", () => {
     document.dispatchEvent(new CustomEvent('institution.transport', {detail:'reset'}));
     state.overviewEventCursor = null;
@@ -1372,7 +1470,7 @@ function queueOverviewRefresh(event) {
   state.overviewRefreshQueued = true;
   window.setTimeout(async () => {
     state.overviewRefreshQueued = false;
-    if (!state.demo && document.visibilityState === "visible") await loadDashboard({ silent: true });
+    if (!state.demo && document.visibilityState === "visible") await loadDashboard({ silent: true, incremental: true });
   }, 120);
 }
 
@@ -1715,7 +1813,7 @@ function machineCells(machines) {
   return machines.map((machine) => {
     return `<div class="machine-cell">
       <span class="machine-symbol">${machine.symbol}</span>
-      <div><strong>${escapeHtml(machine.label)} · ${escapeHtml(machine.role)}</strong><small><span>${machine.registeredAgents} registered · ${machine.onlineAgents} active</span><span>Telemetry ${escapeHtml(machine.telemetryStatus)}</span></small></div>
+      <div><strong>${escapeHtml(machine.label)} · ${escapeHtml(machine.role)}</strong><small><span>${machine.registeredAgents} registered · ${machine.onlineAgents} active</span><span>Telemetry ${escapeHtml(machine.telemetryStatus)}${machine.observerExpired ? " · observer identity expired" : ""}</span></small></div>
       ${statusBadge(machine.presence)}
     </div>`;
   }).join("");
@@ -1732,8 +1830,12 @@ function machineProfile(machine) {
 
 function machineInventory(data) {
   const inventory = new Map();
+  const identities = data.workload_identities?.identities || [];
   (data.fleet_health?.machines || []).forEach((machine) => {
+    const observers = identities.filter(item => item.machine === machine.machine && item.status === "active" && item.scopes?.includes("fleet:write"));
+    const expired = observers.length && observers.every(item => Date.parse(item.expires_at) <= Date.now());
     inventory.set(machine.machine, {
+      observerExpired: expired,
       ...machineProfile(machine.machine),
       key: machine.machine,
       presence: machine.presence || "offline",
@@ -1854,7 +1956,7 @@ function fleetRows(machines) {
   if (!machines.length) return empty("No registered machines.");
   return machines.map((machine) => `<article class="entity-row">
     <div class="entity-primary"><strong>${escapeHtml(machine.label)} · ${escapeHtml(machine.role)}</strong><div class="entity-meta"><span class="mono">${escapeHtml(machine.key)}</span><span>${machine.registeredAgents} registered agents</span><span>${machine.incidents.length} active incidents</span><span>Last evidence ${relativeTime(machine.lastObservedAt)}</span></div></div>
-    <div class="entity-side">${statusBadge(machine.presence)}${machine.telemetryStatus === "stale" ? statusBadge("telemetry stale") : ""}</div>
+    <div class="entity-side">${statusBadge(machine.presence)}${machine.telemetryStatus === "stale" ? statusBadge(machine.observerExpired ? "observer identity expired" : "telemetry stale") : ""}</div>
   </article>`).join("");
 }
 
@@ -1864,13 +1966,13 @@ function renderCommandVenues(telemetry = {}) {
   const incidents = venues.reduce((total, item) => total + Number(item.projection?.incidents?.length || 0), 0);
   document.getElementById("command-venue-summary").innerHTML = [
     metric(venues.length, "Venue accounts", "Canonical replay only"),
-    metric(venues.filter((item) => item.status === "current").length, "Current", "Digest-bound projections"),
+    metric(venues.filter((item) => venueStatus(item) === "current").length, "Current", "Digest-bound projections"),
     metric(episodes, "Trade episodes", "Backtest-compatible replay"),
     metric(incidents, "Incidents", "Reconciliation and integrity"),
   ].join("");
   document.getElementById("command-venues").innerHTML = venues.length ? venues.slice(0, 4).map((item) => `<article class="entity-row">
     <div class="entity-primary"><strong>${escapeHtml(item.venue)} · ${escapeHtml(item.environment)}</strong><div class="entity-meta"><span>${escapeHtml(item.account_pseudonym)}</span><span>${item.projection?.event_count || 0} events</span><span>Observed ${relativeTime(item.observed_at)}</span><span class="mono">${shortHash(item.projection_digest)}</span></div></div>
-    <div class="entity-side">${statusBadge(item.status)}</div>
+    <div class="entity-side">${statusBadge(venueStatus(item))}</div>
   </article>`).join("") : empty("No canonical venue replay has been published.");
 }
 
@@ -2349,8 +2451,9 @@ function renderAgents() {
   const renderCard = (agent) => {
     const deployment = activeDeployment(agent.id);
     const charter = (state.dashboard.agent_charters || []).find((item) => String(item.agent_id) === String(agent.id) && item.status === "active");
-    const grants = (state.dashboard.agent_capability_grants || []).filter((item) => String(item.agent_id) === String(agent.id) && item.status === "active");
-    const workloadIdentity = (state.dashboard.workload_identities?.identities || []).find((item) => String(item.agent_id) === String(agent.id) && item.status === "active");
+    const grants = (state.dashboard.agent_capability_grants || []).filter((item) => String(item.agent_id) === String(agent.id) && item.status === "active" && Date.parse(item.expires_at) > Date.now());
+    const identities = (state.dashboard.workload_identities?.identities || []).filter(item => String(item.agent_id) === String(agent.id) && item.status === "active");
+    const workloadIdentity = identities.findLast(item => Date.parse(item.valid_from) <= Date.now() && Date.parse(item.expires_at) > Date.now());
     const manifest = deployment?.package?.manifest;
     const assigned = (state.dashboard.tasks || []).filter((task) => String(task.assigned_agent_id || "") === String(agent.id)).sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
     const currentTask = assigned.find((task) => ["leased", "running"].includes(task.status));
@@ -2362,7 +2465,7 @@ function renderAgents() {
       <span class="agent-machine">${escapeHtml(agent.machine)} · heartbeat ${relativeTime(agent.last_heartbeat_at)}</span>
       <span class="agent-role">${escapeHtml(manifest?.role || agent.role || agent.hermes_profile || "Worker")}</span>
       <span class="agent-assignment"><span>${currentTask ? "Assigned now" : latestTask ? "Most recent task" : "No current assignment"}</span><strong>${escapeHtml(latestTask?.title || (agentIsRetired(agent) ? "Retained audit record" : "View profile for task history"))}</strong></span>
-      <span class="agent-card-footer"><span>${(agent.capabilities || []).length} capabilities</span><span>Risk ceiling ${manifest?.risk_ceiling ?? agent.risk_ceiling ?? "–"}</span><span>${grants.length} active grants · ${workloadIdentity ? `${workloadIdentity.scopes.length} scopes` : "no workload identity"}</span><span>${deployment ? `Package ${escapeHtml(deployment.package.version)}` : "No active package"} · ${charter ? `Charter ${escapeHtml(charter.version)}` : "No active charter"}</span></span>
+      <span class="agent-card-footer"><span>${(agent.capabilities || []).length} capabilities</span><span>Risk ceiling ${manifest?.risk_ceiling ?? agent.risk_ceiling ?? "–"}</span><span>${grants.length} active grants · ${workloadIdentity ? `${workloadIdentity.scopes.length} scopes` : identities.length ? "identity expired or unverified" : "no workload identity"}</span><span>${deployment ? `Package ${escapeHtml(deployment.package.version)}` : "No active package"} · ${charter ? `Charter ${escapeHtml(charter.version)}` : "No active charter"}</span></span>
     </button>`;
   };
   const active = agents.filter((agent) => !agentIsRetired(agent));
@@ -2607,7 +2710,7 @@ function renderExecution() {
   const episodes = projections.flatMap(({ replay, view }) => (view.trade_episodes || []).map((item) => ({ ...item, environment: replay.environment, venue: replay.venue })));
   const incidents = projections.flatMap(({ replay, view }) => (view.incidents || []).map((item) => ({ ...item, environment: replay.environment, venue: replay.venue })));
   const degraded = venues.filter((item) => item.status === "degraded").length;
-  const stale = venues.filter((item) => item.status === "stale" || item.projection?.stale).length;
+  const stale = venues.filter((item) => venueStatus(item) === "stale").length;
   document.getElementById("execution-overview-status").innerHTML = `<strong>${venues.length ? `${venues.length} canonical venue ${venues.length === 1 ? "replay" : "replays"}` : "Awaiting canonical telemetry"}</strong><span>${escapeHtml(telemetry.claim_boundary || "")}</span>`;
   document.getElementById("execution-summary").innerHTML = [
     metric(venues.length, "Venue accounts", "Pseudonymous, environment-bound"),
@@ -2615,11 +2718,11 @@ function renderExecution() {
     metric(positions.length, "Positions", `${episodes.length} completed episodes`),
     metric(degraded + stale, "Need attention", `${degraded} degraded · ${stale} stale`),
   ].join("");
-  document.getElementById("execution-freshness").textContent = telemetry.generated_at ? `Read ${relativeTime(telemetry.generated_at)}` : "No publication";
+  document.getElementById("execution-freshness").textContent = stale ? `${stale} stale · historical evidence only` : telemetry.generated_at ? `Read ${relativeTime(telemetry.generated_at)}` : "No publication";
   document.getElementById("execution-venues").innerHTML = venues.length ? venues.map((item) => {
     const view = item.projection || {};
     const breaks = (view.sequence_gaps || []).length + (view.reconciliation_discrepancies || []).length;
-    return `<article class="entity-row"><div class="entity-primary"><strong>${escapeHtml(item.venue)} · ${escapeHtml(item.account_pseudonym)}</strong><div class="entity-meta"><span class="environment-label environment-${escapeHtml(item.environment)}">${escapeHtml(item.environment)}</span><span>${view.event_count || 0} events</span><span>${view.duplicate_event_count || 0} duplicates suppressed</span><span>Fees ${escapeHtml(view.fees || "0")}</span><span>Funding ${escapeHtml(view.funding || "0")}</span><span>${breaks} reconciliation breaks</span><span>Observed ${relativeTime(item.observed_at)}</span></div></div><div class="entity-side">${statusBadge(item.status)}</div></article>`;
+    return `<article class="entity-row"><div class="entity-primary"><strong>${escapeHtml(item.venue)} · ${escapeHtml(item.account_pseudonym)}</strong><div class="entity-meta"><span class="environment-label environment-${escapeHtml(item.environment)}">${escapeHtml(item.environment)}</span><span>${view.event_count || 0} events</span><span>${view.duplicate_event_count || 0} duplicates suppressed</span><span>Fees ${escapeHtml(view.fees || "0")}</span><span>Funding ${escapeHtml(view.funding || "0")}</span><span>${breaks} reconciliation breaks</span><span>Observed ${relativeTime(item.observed_at)}</span></div></div><div class="entity-side">${statusBadge(venueStatus(item))}</div></article>`;
   }).join("") : empty("No replay has been published for this environment.");
   const exposure = [...positions, ...cash.map((item) => ({ ...item, instrument_id: item.asset, quantity: item.balance, entry_price: "cash" }))];
   document.getElementById("execution-positions").innerHTML = executionRows(exposure, [
@@ -2763,7 +2866,7 @@ function backtestCard(item) {
     <div class="backtest-gate-summary" aria-label="Gate summary"><span class="gate-pass">${passed} passed</span><span class="gate-fail">${failed} failed</span><span class="gate-unrun">${notRun} not run</span></div>
     ${terminalWithoutReceipt ? '<p class="backtest-boundary">This terminal task is retained for diagnosis and is not counted as a completed backtest.</p>' : ""}
     ${item.failed_gates?.length ? `<p class="operation-error">${item.failed_gates.map((gate) => escapeHtml(humanize(gate))).join(" · ")}</p>` : ""}
-    <footer><span class="mono">${completed ? `Receipt ${shortHash(item.terminal_receipt.digest)}` : `Task ${escapeHtml(item.task_number)}`}</span><button class="secondary" type="button" data-backtest-open="${escapeHtml(item.task_id)}">Inspect evidence</button></footer>
+    <footer><span class="mono">${completed ? `Receipt ${shortHash(item.terminal_receipt.digest)}` : `Task ${escapeHtml(item.task_number)}`}</span><button class="secondary" type="button" data-live-task="${escapeHtml(item.task_id)}">Inspect live</button><button class="secondary" type="button" data-backtest-open="${escapeHtml(item.task_id)}">Inspect evidence</button></footer>
   </article>`;
 }
 
@@ -3155,7 +3258,7 @@ function renderResearch() {
         <p>${escapeHtml(item.objective)}</p><p>${escapeHtml(boundary)}</p>
         ${execution ? `<div class="entity-meta"><span>Executor ${escapeHtml(humanize(execution.status))}</span><span>${execution.attempt_count}/${execution.max_attempts} attempts</span><span>${escapeHtml(humanize(execution.disposition || "awaiting receipt"))}</span><span>Worker ${relativeTime(execution.heartbeat_at)}</span><span class="mono">${escapeHtml(execution.task_number)}</span></div>` : ""}
         ${item.terminal_reason?.category ? `<p class="operation-error">${escapeHtml(humanize(item.terminal_reason.category))}</p>` : ""}
-      </div><div class="entity-side">${statusBadge(campaignDisplayStatus(item))}</div>
+      </div><div class="entity-side">${statusBadge(campaignDisplayStatus(item))}<button type="button" class="secondary" data-live-campaign="${escapeHtml(item.id)}" data-live-digest="${escapeHtml(item.campaign_digest)}">Inspect live</button></div>
     </article>`;
   }).join("") : empty("No admitted real-data alpha campaign has been registered.");
   document.getElementById("research-datasets").innerHTML = datasetManifests.length ? datasetManifests.map((item) => {
@@ -3707,6 +3810,7 @@ function openArtifact(id) {
 }
 
 function openInspector(kicker, title, body) {
+  window.stopLiveInspection?.();
   document.getElementById("inspector-kicker").textContent = kicker;
   document.getElementById("inspector-title").textContent = title;
   document.getElementById("inspector-body").innerHTML = body;
@@ -3716,6 +3820,7 @@ function openInspector(kicker, title, body) {
 }
 
 function closeInspector() {
+  window.stopLiveInspection?.();
   document.getElementById("inspector").classList.remove("open");
   document.getElementById("inspector").setAttribute("aria-hidden", "true");
   document.getElementById("inspector-backdrop").classList.remove("open");
@@ -5244,6 +5349,19 @@ function updateClock() {
   document.getElementById("clock").textContent = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" }).format(new Date());
 }
 
+function dashboardFreshness(provenance, now, failed) {
+  if (failed) return "unavailable";
+  const generated = Date.parse(provenance?.generated_at);
+  if (!Number.isFinite(generated) || generated > now) return "unknown";
+  if (now - generated >= (provenance.freshness_threshold_seconds || 45) * 1000) return "stale";
+  let result = provenance.freshness || "unknown";
+  for (const source of Object.values(provenance.sources || {})) {
+    if (source.freshness === "stale" || Date.parse(source.expires_at) <= now) return "stale";
+    if (result === "current" && source.freshness !== "current") result = "partial";
+  }
+  return result;
+}
+
 function renderSnapshotAge() {
   const element = document.getElementById("snapshot-age");
   if (!element) return;
@@ -5254,7 +5372,7 @@ function renderSnapshotAge() {
   const age = Math.max(0, Math.floor((Date.now() - state.dashboardFetchedAt) / 1000));
   const ageLabel = age < 5 ? "just now" : `${age < 60 ? `${age}s` : `${Math.floor(age / 60)}m`} ago`;
   const provenance = state.dashboard?.provenance;
-  const freshness = provenance?.freshness || "unknown";
+  const freshness = dashboardFreshness(provenance, Date.now(), state.dashboardRefreshError);
   const sources = Object.values(provenance?.sources || {});
   const uncertain = sources.filter((item) => item.freshness === "unknown" || item.freshness === "unavailable").length;
   const stateLabel = humanize(freshness);
@@ -5262,9 +5380,11 @@ function renderSnapshotAge() {
   element.textContent = state.dashboardRefreshError
     ? `Refresh failed · ${stateLabel} snapshot ${received}`
     : `${stateLabel} snapshot · ${received}${uncertain ? ` · ${uncertain} source${uncertain === 1 ? "" : "s"} unverified` : ""}`;
-  element.title = state.dashboardRefreshError
-    || provenance?.reason
-    || `Mission Control received this snapshot at ${new Date(state.dashboardFetchedAt).toLocaleString()}`;
+  element.title = [state.dashboardRefreshError, provenance?.reason, ...sources.map(item => {
+    const expired = Date.parse(item.expires_at) <= Date.now();
+    return [item.source_key, expired ? "stale" : item.freshness, item.reason,
+      item.source_timestamp, item.activity_timestamp && "Last activity " + item.activity_timestamp].filter(Boolean).join(" · ");
+  })].filter(Boolean).join("\n");
   element.classList.toggle("snapshot-stale", freshness === "stale" || age > 45 || Boolean(state.dashboardRefreshError));
   element.classList.toggle("snapshot-unknown", freshness === "unknown" || freshness === "partial" || freshness === "unavailable");
 }
@@ -5277,9 +5397,19 @@ function renderConnectionStatus() {
     dot.classList.remove("ok");
     return;
   }
-  const freshness = state.dashboard?.provenance?.freshness || "unknown";
+  const freshness = dashboardFreshness(state.dashboard?.provenance, Date.now(), state.dashboardRefreshError);
+  if (state.dashboardRefreshError) {
+    label.textContent = "Control plane refresh failed";
+    dot.classList.remove("ok");
+    return;
+  }
+  if (state.replayUnavailable || state.overviewPollingFallback) {
+    label.textContent = "Polling fallback · snapshot " + humanize(freshness);
+    dot.classList.remove("ok");
+    return;
+  }
   label.textContent = freshness === "current"
-    ? "Control plane reachable · sources current"
+    ? (state.dashboard?.projection_host === "VM2" ? "VM2 · sources current" : "Control plane reachable · sources current")
     : `Control plane reachable · source freshness ${humanize(freshness)}`;
   dot.classList.toggle("ok", freshness === "current");
 }
@@ -5580,7 +5710,10 @@ function demoDeployment(agentId, name, role, taskTypes, workflows, repositories,
 updateClock();
 window.setInterval(updateClock, 30000);
 window.setInterval(() => {
+  if (state.dashboard && !state.dashboardLoading) renderConnectionStatus();
   renderSnapshotAge();
+}, 1000);
+window.setInterval(() => {
   if (!state.demo && state.overviewPollingFallback && document.visibilityState === "visible") {
     loadDashboard({ silent: true });
   }
@@ -5597,9 +5730,11 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     state.overviewPollingFallback = true;
     startOverviewEvents();
+    loadConversationWorkEvents();
     loadDashboard({ silent: true });
   } else {
     stopOverviewEvents();
+    stopWorkStream();
   }
 });
 loadDashboard();

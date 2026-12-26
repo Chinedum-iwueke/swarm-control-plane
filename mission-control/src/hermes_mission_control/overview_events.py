@@ -42,6 +42,7 @@ class OverviewEventBroker:
         snapshot_loader: Callable[[], Awaitable[dict[str, Any]]],
         *,
         poll_seconds: float = 5.0,
+        always_on: bool = False,
         heartbeat_seconds: float = 15.0,
         replay_capacity: int = 128,
         max_subscribers: int = 12,
@@ -49,6 +50,7 @@ class OverviewEventBroker:
         queue_capacity: int = 16,
     ) -> None:
         self._snapshot_loader = snapshot_loader
+        self.always_on = always_on
         self.poll_seconds = poll_seconds
         self.heartbeat_seconds = heartbeat_seconds
         self.replay_capacity = replay_capacity
@@ -133,7 +135,7 @@ class OverviewEventBroker:
         while not self._stopped.is_set():
             async with self._lock:
                 has_subscribers = bool(self._subscribers)
-            if has_subscribers:
+            if has_subscribers or self.always_on:
                 try:
                     await self.publish_snapshot(await self._snapshot_loader())
                 except Exception:  # noqa: BLE001 - The event must not disclose transport internals.
@@ -217,6 +219,7 @@ class OverviewEventBroker:
             "generated_at": provenance.get("generated_at")
             or datetime.now(timezone.utc).isoformat(),
             "freshness": provenance.get("freshness", "unknown"),
+            "replay_available": snapshot.get("replay_available") is True,
             "active_operations": int(operations.get("active_total") or 0),
             "actionable_approvals": int(counts.get("actionable") or 0),
         }

@@ -72,6 +72,7 @@ from .research_upload import (
     safe_filename,
 )
 from .source_content import SourceContentError, canonical_source_content
+from .work_stream import public_page, work_pages
 from .workflow_projection import project_workflows
 
 _STATIC = Path(__file__).parent / "static"
@@ -105,11 +106,24 @@ def create_app(
         settings.data_root / "investor-walkthrough-sessions.json"
     )
 
+    work_slots = asyncio.Semaphore(settings.overview_event_max_subscribers)
+    work_revision = None
+
     async def load_overview_snapshot() -> dict:
+        nonlocal work_revision
+        if settings.vm2_projection:
+            summary = await client.hosted_summary()
+            work_revision = summary.get("work_revision")
+            return summary
+        if hasattr(client, "poll_changes"):
+            snapshot = await client.poll_changes()
+            work_revision = client.projection.cursor
+            return {**snapshot, "replay_available": bool(client.projection.cursor)}
         return await client.dashboard(refresh=True)
 
     overview_events = OverviewEventBroker(
         load_overview_snapshot,
+        always_on=settings.hosted,
         poll_seconds=settings.overview_event_poll_seconds,
         heartbeat_seconds=settings.overview_event_heartbeat_seconds,
         replay_capacity=settings.overview_event_replay_capacity,
@@ -120,7 +134,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         warm_dashboard = getattr(client, "warm_dashboard", None)
-        if warm_dashboard is not None:
+        if warm_dashboard is not None and not (settings.hosted or settings.vm2_projection):
             warm_dashboard()
         await overview_events.start()
         try:
@@ -144,7 +158,7 @@ def create_app(
     @app.middleware("http")
     async def prevent_stale_interface_assets(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        if request.url.path in {"/", "/api/dashboard", "/api/research/inspection", "/api/hosted/summary"} or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -211,9 +225,21 @@ def create_app(
     async def approval_review(approval_id) -> dict:
         return await client.approval_review(str(approval_id))
 
+    @app.get("/api/hosted/summary")
+    async def hosted_summary() -> dict:
+        if not settings.hosted:
+            raise HTTPException(404)
+        snapshot = client.projection_summary()
+        if snapshot is None:
+            raise HTTPException(503, "Projection is warming up")
+        return snapshot
+
     @app.get("/api/dashboard")
-    async def dashboard(refresh: bool = False) -> dict:
-        result = await client.dashboard(refresh=refresh)
+    async def dashboard(refresh: bool = False, since: Optional[str] = Query(None, max_length=64)) -> dict:
+        if since and not refresh and hasattr(client, "dashboard_patch"):
+            result = await client.dashboard_patch(since)
+        else:
+            result = await client.dashboard(refresh=refresh)
         if not isinstance(result.get("provenance"), dict):
             result["provenance"] = build_snapshot_provenance(result).model_dump(
                 mode="json"
@@ -221,12 +247,14 @@ def create_app(
         observed_at = datetime.now(timezone.utc).isoformat()
         result["knowledge"] = store.stats()
         result["mission_control"] = {
-            "machine": "mac-founder-control",
-            "display_name": "Mac",
+            "machine": "vm2-mission-control" if settings.hosted else "mac-founder-control",
+            "display_name": "VM2" if settings.hosted else "Mac",
             "role": "Founder control",
             "presence": "online",
             "observed_at": observed_at,
         }
+        if settings.vm2_projection:
+            result["projection_host"] = "VM2"
         provenance = result.get("provenance")
         if isinstance(provenance, dict):
             provenance.setdefault("sources", {})["mission_control"] = {
@@ -432,6 +460,19 @@ def create_app(
     async def retry_codex_auth(recovery_id: str, request: Request) -> dict:
         return await client.retry_codex_auth(recovery_id, await request.json())
 
+    @app.get("/api/research/inspection")
+    async def inspection(
+        campaign_id: UUID | None = None,
+        task_id: UUID | None = None,
+        attempt: int | None = Query(None, ge=0, le=2147483647),
+        offset: int = Query(0, ge=0, le=100000),
+    ):
+        if not (campaign_id or task_id) or (attempt is not None and not task_id):
+            raise HTTPException(422, "Select an exact campaign or task")
+        return await client.inspection(
+            campaign_id=campaign_id, task_id=task_id, attempt=attempt, offset=offset
+        )
+
     @app.get("/api/research/backtests")
     async def backtest_activity(
         category: Annotated[
@@ -528,14 +569,58 @@ def create_app(
     async def conversation_workspace(conversation_id: str) -> dict:
         return await client.conversation_workspace(conversation_id)
 
+    async def require_thread(thread: str):
+        if not any(item["id"] == thread for item in await client.conversations()):
+            raise HTTPException(404, "Thread unavailable")
+
     @app.get("/api/conversations/{conversation_id}/work-events")
     async def conversation_work_events(
         conversation_id: str,
         after: Annotated[str | None, Query(max_length=512)] = None,
         limit: Annotated[int, Query(ge=1, le=250)] = 100,
     ) -> dict:
-        return await client.conversation_work_events(
+        await require_thread(conversation_id)
+        page = await client.conversation_work_events(
             conversation_id, after=after, limit=limit
+        )
+        return public_page(page, conversation_id)
+
+    @app.get("/api/conversations/{conversation_id}/work-events/stream")
+    async def stream_work(
+        request: Request,
+        conversation_id: UUID,
+        after: str | None = Query(None, max_length=512, pattern=r"^[A-Za-z0-9_-]+$"),
+        last: str | None = Header(
+            None, alias="Last-Event-ID", max_length=512, pattern=r"^[A-Za-z0-9_-]+$"
+        ),
+    ):
+        if not secrets.compare_digest(
+            request.cookies.get("hermes_overview_session", ""), browser_event_session
+        ):
+            raise HTTPException(401, "Local session required")
+        await require_thread(str(conversation_id))
+        if work_slots.locked():
+            raise HTTPException(503, "Activity stream at capacity")
+
+        async def stream():
+            async with work_slots:
+                yield "retry: 2000\n\n"
+                async for page in work_pages(
+                    client,
+                    str(conversation_id),
+                    last or after,
+                    lambda: work_revision,
+                    request.is_disconnected,
+                ):
+                    if page is None:
+                        yield _sse_frame("work.paused", None, {})
+                        return
+                    yield _sse_frame("work.page", page["next_cursor"], page)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     @app.post("/api/conversations", dependencies=[Depends(_mutation_intent)])
@@ -1048,7 +1133,7 @@ def _sse_event_frame(event: OverviewEvent) -> str:
     return _sse_frame(event.event, event.event_id, event.data)
 
 
-def _sse_frame(event: str, event_id: int | None, data: dict) -> str:
+def _sse_frame(event: str, event_id: int | str | None, data: dict) -> str:
     lines = []
     if event_id is not None:
         lines.append(f"id: {event_id}")

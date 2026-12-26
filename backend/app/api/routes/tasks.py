@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -113,7 +114,12 @@ def list_tasks(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     compact: bool = False,
     active_only: bool = False,
+    response: Response = None,
 ) -> list[TaskResponse]:
+    if response is not None:
+        # Conservative read boundary. An idle queue may have no mutations for days.
+        response.headers["X-Tasks-Observed-At"] = datetime.now(UTC).isoformat()
+        response.headers["Cache-Control"] = "no-store"
     statement = select(Task)
     if active_only:
         statement = statement.where(Task.status.in_(["leased", "running"]))

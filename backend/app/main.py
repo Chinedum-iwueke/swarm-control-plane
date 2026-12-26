@@ -103,11 +103,14 @@ from app.api.routes import (
 from app.api.routes.mission_control_telemetry import (
     router as mission_control_telemetry_router,
 )
+from app.api.routes.mission_control_hosted import router as hosted_router
 from app.core.config import get_settings
+from app.services.live_replay import lifespan
 
 settings = get_settings()
 
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.app_name,
     version=settings.app_version,
 )
@@ -196,6 +199,7 @@ app.include_router(research_router)
 app.include_router(research_bridge_router)
 app.include_router(retrieval_router)
 app.include_router(mission_control_telemetry_router)
+app.include_router(hosted_router)
 app.include_router(research_programs_router)
 app.include_router(research_utilization_router)
 app.include_router(runbook_packages_router)

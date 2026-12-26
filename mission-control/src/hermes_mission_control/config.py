@@ -16,6 +16,8 @@ class MissionControlSettings(BaseSettings):
         extra="ignore",
     )
 
+    hosted: bool = False
+    vm2_projection: bool = False
     api_url: str
     orchestrator_token_file: Path
     data_root: Path = Path.home() / "Library/Application Support/Hermes Mission Control"
@@ -31,7 +33,7 @@ class MissionControlSettings(BaseSettings):
     research_codex_home: Path = Path.home() / ".codex"
     research_codex_model: str = "gpt-6.3-astra"
     research_codex_timeout_seconds: float = Field(default=120, ge=30, le=600)
-    overview_event_poll_seconds: float = Field(default=5, ge=1, le=60)
+    overview_event_poll_seconds: float = Field(default=1, ge=1, le=60)
     overview_event_heartbeat_seconds: float = Field(default=15, ge=5, le=60)
     overview_event_replay_capacity: int = Field(default=128, ge=8, le=1024)
     overview_event_max_subscribers: int = Field(default=12, ge=1, le=64)
@@ -70,6 +72,8 @@ class MissionControlSettings(BaseSettings):
         )
 
     def prepare(self) -> None:
+        if self.hosted and self.vm2_projection:
+            raise ValueError("A projection host cannot be its own client.")
         if self.host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError("Mission Control must bind to a loopback address.")
         token_path = self.orchestrator_token_file.expanduser()

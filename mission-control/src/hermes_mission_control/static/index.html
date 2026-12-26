@@ -218,12 +218,12 @@
             <div id="conversation-list" class="conversation-list"></div>
           </aside>
           <section class="conversation-main">
-            <p id="conversation-live-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
+
 
             <div id="conversation-detail">
               <header class="conversation-header">
                 <button id="toggle-threads" class="secondary" aria-controls="thread-panel" aria-expanded="true">Threads</button>
-                <div class="thread-heading"><p class="section-kicker" id="conversation-thread-id"></p><h2 id="conversation-title">New thread</h2><p id="conversation-state"></p></div>
+                <div class="thread-heading"><p class="section-kicker" id="conversation-thread-id"></p><h2 id="conversation-title">New thread</h2><p id="conversation-state"></p><p id="conversation-live-status" class="section-kicker" role="status" aria-live="polite" aria-atomic="true"></p></div>
                 <div class="conversation-actions" hidden><button class="secondary" id="toggle-work" aria-expanded="false" aria-controls="work-panel">Work</button><button class="secondary" data-conversation-action="resume" hidden>Resume</button><button class="secondary" data-conversation-action="finish">Finish</button><button class="secondary danger" data-conversation-action="stop">Stop</button></div>
               </header>
               <div class="conversation-body">
@@ -799,6 +799,7 @@
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="/static/vendor/knowledge-layout.js" defer></script><script src="/static/vendor/motion-icons.js" defer></script><script src="/static/institution-state.js" defer></script><script src="/static/app.js" defer></script><script src="/static/institution.js" defer></script><script src="/static/telemetry.js" defer></script><script src="/static/cognition.js" defer></script><script src="/static/candidate-blockers.js" defer></script>
   <dialog class="modal" id="research-desk" aria-labelledby="desk-title"></dialog>
+  <script src="/static/live-inspection.js" defer></script>
   <script src="/static/research-desk.js" defer></script>
 </body>
 </html>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import time
 from contextlib import suppress
 from datetime import datetime, timezone
 from typing import Any
@@ -10,7 +11,8 @@ from typing import Any
 import httpx
 
 from .config import MissionControlSettings
-from .freshness import build_snapshot_provenance
+from .freshness import age_provenance, build_snapshot_provenance
+from .live_projection import CLOCKS, ROUTES, Projection
 from .models import ApprovalDecision, IntakeRequest, ProposalDecision
 
 
@@ -40,6 +42,8 @@ class ControlPlaneClient:
             transport=transport,
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
         )
+        self.projection = Projection()
+        self._refresh_lock = None
         self._dashboard_cache: dict[str, Any] | None = None
         self._dashboard_refresh_task: asyncio.Task[dict[str, Any]] | None = None
 
@@ -61,6 +65,12 @@ class ControlPlaneClient:
             self._request("GET", "/v1/control/scopes"),
         )
         return {"health": health, "control_scopes": scopes}
+
+    async def inspection(self, **filters):
+        return await self._request(
+            "GET", "/v1/mission-control/telemetry/inspection",
+            params={k: str(v) for k, v in filters.items() if v is not None},
+        )
 
     async def backtest_activity(self, *, category="all", tier="all", offset=0) -> dict:
         return await self._request(
@@ -121,7 +131,27 @@ class ControlPlaneClient:
             },
         )
 
+    def projection_summary(self):
+        snapshot = self._dashboard_cache
+        if not snapshot:
+            return None
+        meta = copy.deepcopy(snapshot["provenance"])
+        age_provenance(meta)
+        return {
+            "provenance": {"generated_at": meta["generated_at"], "freshness": meta["freshness"]},
+            "approval_center": {"counts": snapshot["approval_center"].get("counts", {})},
+            "operation_summary": snapshot["operation_summary"],
+            "projection_version": snapshot["projection_version"],
+            "work_revision": self.projection.cursor,
+            "replay_available": bool(self.projection.cursor),
+        }
+
+    async def hosted_summary(self):
+        return await self._request("GET", "/v1/mission-control/hosted/summary")
+
     async def dashboard(self, *, refresh: bool = False) -> dict[str, Any]:
+        if self._settings.vm2_projection:
+            return await self._request("GET", "/v1/mission-control/hosted/dashboard", params={"refresh":refresh})
         if refresh:
             return copy.deepcopy(await asyncio.shield(self._ensure_dashboard_refresh()))
         if self._dashboard_cache is None:
@@ -129,7 +159,9 @@ class ControlPlaneClient:
             return copy.deepcopy(snapshot)
 
         snapshot = copy.deepcopy(self._dashboard_cache)
-        self._ensure_dashboard_refresh()
+        age_provenance(snapshot.get("provenance"))
+        if not self.projection.cursor or time.monotonic()-self.projection.clocks_at > 30:
+            self._ensure_dashboard_refresh()
         return snapshot
 
     def _ensure_dashboard_refresh(self) -> asyncio.Task[dict[str, Any]]:
@@ -149,16 +181,95 @@ class ControlPlaneClient:
         if not task.cancelled():
             task.exception()
 
-    async def _refresh_dashboard_cache(self) -> dict[str, Any]:
-        snapshot = await self._load_dashboard()
-        self._dashboard_cache = snapshot
+    async def _refresh_dashboard_cache(self, keys=None) -> dict[str, Any]:
+        if self._refresh_lock is None:
+            self._refresh_lock = asyncio.Lock()
+        async with self._refresh_lock:
+            snapshot = await (
+                self._load_dashboard() if keys is None else self._load_dashboard(keys)
+            )
+            if "provenance" in snapshot:
+                self.projection.record(
+                    self._dashboard_cache, snapshot, keys, time.monotonic()
+                )
+            self._dashboard_cache = snapshot
+            return snapshot
+
+    async def dashboard_patch(self, since: str) -> dict:
+        if self._settings.vm2_projection:
+            return await self._request("GET", "/v1/mission-control/hosted/dashboard", params={"since":since})
+        if self._dashboard_cache is None:
+            await self.dashboard()
+        return self.projection.read(self._dashboard_cache, since)
+
+    async def poll_changes(self) -> dict:
+        """Single upstream replay reader shared by all local overview subscribers."""
+        projection = self.projection
+        cursor = projection.cursor
+        keys = set()
+        try:
+            for _ in range(4):
+                page = await self._request(
+                    "GET",
+                    "/v1/mission-control/telemetry/changes",
+                    params={"cursor": cursor} if cursor else {},
+                )
+                if page["status"] not in {"ok", "reset"}:
+                    raise ControlPlaneError("Replay dispatcher unavailable")
+                if page["status"] == "reset" or cursor is None:
+                    keys = None
+                    break
+                for event in page["events"]:
+                    route = ROUTES.get(event["source"])
+                    if not route:
+                        keys = None
+                        break
+                    keys.update(route.split())
+                cursor = page["cursor"]
+                if keys is None or not page["more"]:
+                    break
+            else:
+                # A slow client must not accumulate an unbounded catch-up queue.
+                page = await self._request(
+                    "GET", "/v1/mission-control/telemetry/changes"
+                )
+                keys = None
+            next_cursor = page["cursor"]
+            if not isinstance(next_cursor, str) or not next_cursor:
+                raise ControlPlaneError("Missing replay cursor")
+        except (ControlPlaneError, KeyError, TypeError, ValueError):
+            projection.cursor = None
+            # Backward-compatible full polling while the replay API is unavailable.
+            if (
+                self._dashboard_cache is not None
+                and time.monotonic() - projection.full_at < 15
+            ):
+                return self._dashboard_cache
+            return await self.dashboard(refresh=True)
+        now = time.monotonic()
+        if now - projection.full_at >= 120:
+            keys = None
+        elif keys is not None and now - projection.clocks_at >= 20:
+            keys.update(CLOCKS)
+        if keys is None:
+            # A pre-existing full read may have started before the replay barrier.
+            snapshot = await self._refresh_dashboard_cache()
+        elif keys:
+            snapshot = await self._refresh_dashboard_cache(keys)
+        else:
+            snapshot = self._dashboard_cache
+        projection.cursor = next_cursor
         return snapshot
 
-    async def _load_dashboard(self) -> dict[str, Any]:
+    async def _load_dashboard(self, keys=None) -> dict[str, Any]:
+        task_headers: dict[str, str] = {}
         fetches = {
             "health": self._request("GET", "/health", authenticated=False),
             "tasks": self._request(
-                "GET", "/v1/tasks", params={"limit": 100, "compact": True}
+                "GET",
+                "/v1/tasks",
+                params={"limit": 100, "compact": True},
+                response_headers=task_headers,
             ),
             "agents": self._request("GET", "/v1/agents"),
             "approvals": self._request(
@@ -354,8 +465,12 @@ class ControlPlaneClient:
             ),
         }
         # Leave pool headroom for workers. Never orphan requests on a failed refresh.
+        result = {}
+        if keys is not None:
+            result = self._dashboard_cache.copy()
+            for name in set(fetches) - keys:
+                fetches.pop(name).close()
         pending = iter(fetches.items())
-        result = dict.fromkeys(fetches)
 
         async def consume():
             for key, request in pending:
@@ -370,28 +485,33 @@ class ControlPlaneClient:
             for _, request in pending:
                 request.close()
             await asyncio.gather(*workers, return_exceptions=True)
+        if keys is not None and "tasks" not in keys:
+            task_headers["x-tasks-observed-at"] = result["provenance"]["sources"]["tasks"]["source_timestamp"]
         counts: dict[str, int] = {}
         for operation in result["operations"]:
             state = operation.get("state", "unknown")
             counts[state] = counts.get(state, 0) + 1
-        result["operation_summary"] = {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "counts": counts,
-            "active_total": sum(
-                counts.get(state, 0)
-                for state in (
-                    "queued",
-                    "waiting_approval",
-                    "running",
-                    "blocked",
-                    "stalled",
-                )
-            ),
-            "terminal_total": sum(
-                counts.get(state, 0) for state in ("succeeded", "failed", "cancelled")
-            ),
-        }
-        result["provenance"] = build_snapshot_provenance(result).model_dump(mode="json")
+        if keys is None or "operations" in keys:
+            result["operation_summary"] = {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "counts": counts,
+                "active_total": sum(
+                    counts.get(state, 0)
+                    for state in (
+                        "queued",
+                        "waiting_approval",
+                        "running",
+                        "blocked",
+                        "stalled",
+                    )
+                ),
+                "terminal_total": sum(
+                    counts.get(state, 0) for state in ("succeeded", "failed", "cancelled")
+                ),
+            }
+        result["provenance"] = build_snapshot_provenance(
+            result, tasks_observed_at=task_headers.get("x-tasks-observed-at")
+        ).model_dump(mode="json")
         return result
 
     async def task_detail(self, task_id: str) -> dict[str, Any]:
@@ -1005,6 +1125,7 @@ class ControlPlaneClient:
         path: str,
         *,
         authenticated: bool = True,
+        response_headers: dict[str, str] | None = None,
         **kwargs: Any,
     ) -> Any:
         headers = kwargs.pop("headers", {})
@@ -1017,6 +1138,8 @@ class ControlPlaneClient:
         except httpx.TransportError as exc:
             raise ControlPlaneError("Control plane is currently unreachable.") from exc
         if response.is_success:
+            if response_headers is not None:
+                response_headers.update(response.headers)
             return response.json()
         detail = _safe_detail(response)
         raise ControlPlaneError(

@@ -132,6 +132,7 @@ from app.models.memory import (
 )
 from app.models.microstructure_model import MicrostructureModelRegistry
 from app.models.mission import EngineeringMission, MissionEvent, TaskDependency
+from app.models.mission_control_outbox import MissionControlOutbox
 from app.models.model_evaluation import ModelFamilyEvaluation
 from app.models.observability import (
     AlertRoutingEvent,
@@ -238,6 +239,7 @@ from app.models.workload_identity import (
 )
 
 __all__ = [
+    "MissionControlOutbox",
     "AdapterCertificationSchemaRegistry",
     "Agent",
     "AgentCapabilityGrant",

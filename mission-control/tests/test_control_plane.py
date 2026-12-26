@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -117,6 +118,10 @@ async def test_dashboard_uses_bearer_without_exposing_token(
             "/v1/research/alpha-discovery/overview",
         }:
             assert request.url.params["compact"] == "true"
+        if request.url.path == "/v1/tasks":
+            return httpx.Response(
+                200, json=[], headers={"X-Tasks-Observed-At": datetime.now(timezone.utc).isoformat()}
+            )
         if request.url.path == "/health":
             return httpx.Response(200, json={"status": "ok"})
         if request.url.path == "/v1/research/alpha-campaigns/backtests/activity":
@@ -306,6 +311,7 @@ async def test_dashboard_uses_bearer_without_exposing_token(
     assert result["scientific_assurance"]["counts"]["verified"] == 1
     assert result["provenance"]["schema_version"] == "mission-control-provenance-v1"
     assert result["provenance"]["sources"]["health"]["freshness"] == "unknown"
+    assert result["provenance"]["sources"]["tasks"]["freshness"] == "current"
     task_request = next(request for request in seen if request.url.path == "/v1/tasks")
     assert dict(task_request.url.params) == {"limit": "100", "compact": "true"}
     approval_request = next(

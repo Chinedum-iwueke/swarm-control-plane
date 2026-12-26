@@ -1,0 +1,32 @@
+services:
+  mission:
+    image: invariance-mission-control:mc005
+    container_name: swarm-mission-control
+    user: "1000:10001"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 96
+    environment:
+      HERMES_API_URL: http://swarm-api:8787
+      HERMES_DATA_ROOT: /tmp/mission-data
+      PYTHONDONTWRITEBYTECODE: "1"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+    volumes:
+      - /srv/invariance/swarm/control-plane-runtime/data/mission-control:/socket
+      - /srv/invariance/swarm/control-plane-runtime/secrets/orchestrator_secret.txt:/run/secrets/orchestrator_secret:ro
+    networks: [control]
+    healthcheck:
+      test: ["CMD","python","-m","hermes_mission_control.hosted_health"]
+      interval: 20s
+      timeout: 8s
+      start_period: 60s
+      retries: 3
+networks:
+  control:
+    external: true
+    name: invariance-swarm-control-internal
