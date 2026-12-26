@@ -389,6 +389,18 @@ eligible cohort, observed pause/resume with no duplicate charges, verified
 terminal references to every measurement and no authority violations.
 Report non-completions; never reset the daily ledger or old expiries.
 
+VM1 deployment 2026-12-26: d281a1f, worker/systemd/disc010-investigation-clock.conf
+installed as 70-clock.conf on the investigation service. Verified active-v1,
+decision-v1, science v1 and the automatic publisher prerequisite. At 02:02 UTC
+the service returned daily_limit. Pre-inference slate: 381c2e17 (two trials),
+5bd42725, 63933f8f, 98824130 (one each). All five trial IDs were unseen in
+previous sessions and had bound catalogs. No new inference at enrollment.
+First eligible ledger: 2026-12-27 UTC, subject to admission. Compare selected
+parents with this roster, report substitutions, inspect session clock,
+active_seconds, wait_seconds, receipts, history and conclusion.basis;
+validate each delivered reference against the bound export. A successful
+systemd exit or the passage of midnight is not proof of synthesis.
+
 Each measured action saves the trial contract, comparison, both predeclared
 predictions and source identities before the native call. A verdict compares
 observations to that contract, not to an invented threshold. Read the frozen
