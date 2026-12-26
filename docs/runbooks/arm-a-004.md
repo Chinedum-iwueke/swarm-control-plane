@@ -101,3 +101,35 @@ interruption, expired answers, blocked capacity, outbox rollback, immutable
 history, protected actions and redacted rendering. All provider responses
 were simulated. The actual model schema, latency, trusted account producer,
 hosted stream and machine deployment still require pilot review.
+
+## Service rollout and retention decision · 2026-12-26
+
+The service rollout used Hermes b65205a5006d7c696f26f10a7936c61a2c699266
+and Bulletproof e98f3b45f52bb6f107cbecb1a1793c83466a62f0. VM2 migrated from
+d73eab670007 to ae005ace0005. The API and hosted dashboard passed their
+health checks, and the Mac companion returned HTTP 200 after restart.
+VM1 registered a single signed observation via VPS1 with 2,242 listings,
+840 linear USDT perpetuals and one subscribed BTCUSDT stream. VM2 retained
+receipt 5973fdbb6878489572ab65b3d3a4781e3939b3841577b4fe6cf74f4b8cfd10c2.
+The projection degraded on expiry. The roster, approvals, decisions and
+risk tables were empty. This verifies deployment and the public feed path.
+Live Codex latency, account reconciliation and pilot approval remain open.
+
+The root volume on VM2 had 59 GiB free at closeout. At 1.4 MiB per second
+the uncompressed frame payload alone would exceed 118 GiB per day.
+Keep sustained publication disabled. For supervised diagnostics, allow
+one snapshot per run, at most six attempts, 90 seconds and 16 MiB of
+retained payload per run. Stop before capture when either host has less
+than 20 GiB free or its Arm A diagnostic spool reaches 1 GiB. These are
+operator limits for the bounded diagnostic, with no background collector.
+Check available space and spool size before each run. Never delete
+unacknowledged envelopes or referenced evidence to recover space.
+
+Retain canonical journals, mandate and risk evidence and referenced frames
+for the lifetime of the experiment and its review. Keep a protected copy
+of each local envelope until acknowledgement, verified archive and restore
+test. No automatic deletion is authorized. Before continuous publishing,
+require measured disk and WAL growth, automated limits, a separately sized
+archive, digest-verified restore, and approved retention and pruning rules.
+Restore mc007 using the saved VM2 Compose override and companion backup if
+needed. Keep the migrated database intact.
