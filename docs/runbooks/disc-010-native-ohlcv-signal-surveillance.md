@@ -325,6 +325,18 @@ catalog, terminal basis against action history, rejection codes, resource
 usage and authority flags. Report missing or substituted families explicitly.
 Do not count staging, admission waits or capacity holds as completed trials.
 
+Commissioning result, VM1 release 4859c84: all four enrolled parents were
+selected by the timer. In ledger order, returned calls / diagnostics were
+03d5924b 3/3, 48738311 3/2, 0b47c8fc 2/1, e827a2cc 1/1. All nine returned
+calls had usage and catalog-matched evidence references. All four sessions
+expired without synthesis. The journal recorded three await_admission
+ticks per family, interspersed with chosen or paused checkpoints. The
+600-second wall clock includes that waiting time. The final-only response
+path was not exercised live. Evidence transport passed; completion did not.
+Before ASD-006, test reserving capacity through synthesis or separating
+active work time from a bounded wait, keeping hard authority deadlines,
+admission checks, daily charges and the existing call/tool limits intact.
+
 The worker binds the catalog digest and assessment, filters by permission,
 trial and route, and supplies up to four whole contrary-first excerpts within
 the packet budget. Inspect `receipts[].delivered` for their source hashes.
