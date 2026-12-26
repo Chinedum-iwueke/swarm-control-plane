@@ -433,6 +433,26 @@ def replay_execution(client, engine, monkeypatch, base, bundle):
     import arm_a_publish
 
     for packet in packets:
+        if packet["event"]["kind"] == "partial":
+            from app.services.quantitative_receipt import _digest
+
+            for change in (
+                {"remaining": "0.8"},
+                {"quantity": "0.8"},
+                {"net": "100"},
+                {"fees": "0"},
+                {"protecting": True},
+            ):
+                event = packet["event"] | change
+                event.pop("event_id")
+                event["event_id"] = _digest(event)
+                signature = arm_a_execution.proof("vm1:", event["event_id"])
+                assert (
+                    client.post(
+                        url, json={"event": event, "signature": signature}
+                    ).status_code
+                    == 409
+                )
         reply = client.post(url, json=packet)
         assert reply.status_code == 200, reply.text
         assert not reply.json()["dispatch_authority"]

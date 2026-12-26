@@ -2,7 +2,7 @@
 
 import hmac
 import os
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -97,6 +97,56 @@ def proof(prefix, event_id):
         raise HTTPException(503, "Execution verifier unavailable") from exc
 
 
+def check_transition(e: Execution, before: dict | None, new: bool):
+    """Check signed ledger identities without pricing the trade on VM2."""
+
+    def prior(key):
+        return Decimal(before[key]) if before else Decimal(0)
+
+    with localcontext() as ctx:
+        ctx.prec = 60
+        qty = Decimal(e.quantity)
+        delta = Decimal(e.fill_quantity)
+        remaining = Decimal(e.remaining)
+        check(
+            qty == prior("quantity") + delta
+            and Decimal(e.fees) == prior("fees") + Decimal(e.fee)
+            and Decimal(e.funding) >= prior("funding")
+            and Decimal(e.net)
+            == Decimal(e.realized) - Decimal(e.fees) - Decimal(e.funding)
+        )
+        if not delta:
+            check(
+                Decimal(e.realized) == prior("realized")
+                and Decimal(e.entry) == prior("entry")
+            )
+        if e.kind == "halt":
+            check(
+                remaining == (-qty if e.protecting else 0) and (not e.protecting or qty)
+            )
+        elif new:
+            check(not e.protecting and not e.halt)
+        else:
+            check(
+                e.protecting == bool(before["protecting"] and qty)
+                and e.halt == before["halt"]
+                and e.eligible_ms == before["eligible_ms"]
+                and e.limit == before["limit"]
+            )
+            if e.kind != "expired":
+                check(remaining == prior("remaining") - delta)
+            else:
+                check(not before["protecting"] and e.observed_ms >= e.expires_ms)
+        if delta:
+            check((e.kind == "closed") == (not qty))
+            if not before["protecting"]:
+                check(
+                    Decimal(e.fill_price) <= Decimal(e.limit)
+                    if delta > 0
+                    else Decimal(e.fill_price) >= Decimal(e.limit)
+                )
+
+
 @router.post("/execution")
 def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
     e = body.event
@@ -184,6 +234,7 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
                 and e.risk == before["risk"]
                 and (not before["halt"] or e.halt == before["halt"])
             )
+        check_transition(e, before, new)
         filled = e.kind in ("partial", "filled", "closed")
         check(
             bool(Decimal(e.fill_quantity)) == filled
