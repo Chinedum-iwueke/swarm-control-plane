@@ -184,6 +184,8 @@ def run(client, root: Path, agent, account, key):
                     }
                 challenge = public.pop("challenge_ms", 0)
                 prompt = PROMPT
+                if len(context["terms"].get("bybit_linear_perpetual", [])) > 1:
+                    prompt += " Compare all eligible perpetuals. Use the full listing ID of the strongest candidate for a decision or abstention. If holding a position, review only that listing. One shared account and at most one position. Abstain freely when no opportunity justifies risk and costs."
                 if "intent_deadline_ms" in public:
                     prompt = prompt.replace(
                         "expire by deadline_ms",

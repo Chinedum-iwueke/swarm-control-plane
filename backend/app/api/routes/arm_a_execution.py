@@ -208,6 +208,11 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             e.previous == (before["event_id"] if before else "0" * 64)
             and e.sequence == (before["sequence"] + 1 if before else 1)
             and (not before or e.observed_ms >= before["observed_ms"])
+            and (
+                not before
+                or not Decimal(before["quantity"])
+                or e.listing == before["listing"]
+            )
         )
         new = not before or before["intent_id"] != str(e.intent_id)
         if new:

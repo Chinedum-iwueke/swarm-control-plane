@@ -84,10 +84,13 @@ class DecisionTiming(Contract):
 
 class Experiment(Contract):
     timing: DecisionTiming | None = None
+    flat_scan_seconds: int | None = Field(default=None, strict=True, ge=15, le=3600)
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
+        if self.flat_scan_seconds is None:
+            data.pop("flat_scan_seconds", None)
         if self.timing is None:
             data.pop("timing", None)  # Preserve pre-timing mandate signatures.
         return data
@@ -170,7 +173,8 @@ class Objective(Contract):
             raise ValueError("Daily stop exceeds total stop")
         risk = self.paper_risk
         if risk and (
-            len(self.bybit_linear_perpetual) != 1
+            not self.bybit_linear_perpetual
+            or (len(self.bybit_linear_perpetual) != 1 and not self.experiment)
             or "snapshot" not in self.tools
             or risk.gross_cents > self.max_exposure_usdt_cents
             or max(risk.cluster_cents, risk.net_cents) > risk.gross_cents
@@ -188,6 +192,20 @@ class Objective(Contract):
         exp = self.experiment
         if exp:
             t = exp.timing
+            if len(self.bybit_linear_perpetual) > 1:
+                if not (
+                    t
+                    and exp.flat_scan_seconds
+                    and exp.flat_scan_seconds >= self.review_seconds
+                    and len(self.bybit_linear_perpetual) <= 8
+                    and exp.cohort == "generalist"
+                    and not exp.challenge
+                ):
+                    raise ValueError(
+                        "Require bounded generalist basket and scan cadence"
+                    )
+            elif exp.flat_scan_seconds:
+                raise ValueError("Separate flat cadence requires a basket")
             if t and not (
                 exp.latency_ms < t.execution_ms <= self.max_quote_age_ms
                 and t.reasoning_seconds * 1000 + t.execution_ms
@@ -270,6 +288,11 @@ class Mandate(Contract):
             if t
             else ""
         )
+        if terms.experiment and terms.experiment.flat_scan_seconds:
+            timing += (
+                f" Compare the basket every {terms.experiment.flat_scan_seconds}s when flat. "
+                "One shared virtual balance, one position at a time. Abstention permitted."
+            )
         return (
             f"Explore {', '.join(symbols)} on Bybit {market} without leverage "
             f"for at most {terms.max_hold_seconds} seconds per position. "

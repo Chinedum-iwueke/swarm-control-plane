@@ -217,6 +217,12 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             )
         )
 
+        if experiment.flat_scan_seconds:
+            check(
+                len(body.positions) <= 1
+                and set(body.positions) == set(review.event["watch"]["positions"])
+                and {m["listing"] for m in review.event["seen"]} == set(terms.listings)
+            )
         challenge = experiment.challenge
         if challenge:
             # One selection per immutable wake. Retries cannot reroll it.
@@ -316,6 +322,12 @@ def grounded(answer, c, now):
     before = acct["positions"].get(answer.listing, 0)
     target = answer.target_signed_cents
     action = answer.action
+    if (
+        len(c["terms"].get("bybit_linear_perpetual", [])) > 1
+        and acct["positions"]
+        and answer.listing not in acct["positions"]
+    ):
+        return False
     intended = action in ("enter", "resize", "cancel", "exit")
     if intended:
         if not answer.expires_ms or not now < answer.expires_ms <= c.get(

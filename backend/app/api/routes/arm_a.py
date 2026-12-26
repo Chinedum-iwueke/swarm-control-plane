@@ -410,9 +410,20 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
     now = now_utc()
     if not contract.terms.start <= now < contract.terms.end:
         raise HTTPException(409, "Outside paper mandate")
-    row = next(
-        (r for r in frame.rows if r.listing_id == contract.terms.listings[0]), None
-    )
+    selected = contract.terms.listings[0]
+    if len(contract.terms.listings) > 1:
+        decision = db.get(DecisionEvent, decision_id) if decision_id else None
+        if (
+            not decision
+            or decision.agent_id != agent_id
+            or decision.kind != "finish"
+            or not decision.record.get("answer")
+        ):
+            raise HTTPException(409, "Basket decision required")
+        selected = decision.record["answer"]["listing"]
+        if selected not in contract.terms.listings:
+            raise HTTPException(409, "Outside basket")
+    row = next((r for r in frame.rows if r.listing_id == selected), None)
     if (
         set(frame.inventory.values()) != {"ok"}
         or row is None
@@ -444,6 +455,7 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
                 409, "Current committed order decision required"
             ) from exc
         binding = {
+            **({"listing": selected} if len(contract.terms.listings) > 1 else {}),
             "parent": parent["event_id"],
             "intent_id": parent["intent_id"],
             "episode": parent["episode_id"],

@@ -116,6 +116,14 @@ def advance(
         state["last_scan"] is None
         or now - state["last_scan"] >= terms.review_seconds * 1000
     )
+    basket = terms.experiment and terms.experiment.flat_scan_seconds
+    if (
+        basket
+        and not request.positions
+        and state["last_scan"] is not None
+        and now - state["last_scan"] < basket * 1000
+    ):
+        return state, event | {"status": "idle"}
     skipped = {}
     candidates = {}
     for key in sorted(allowed):
@@ -167,6 +175,8 @@ def advance(
             priority.append(others.pop(0))
             state["cursor"] += 1
     selected = (priority + shortlist + others)[:BATCH]
+    if basket and set(selected) != allowed:
+        return state, event | {"status": "idle", "skipped": skipped}
     if scan:
         state["last_scan"] = now
     skipped.update(

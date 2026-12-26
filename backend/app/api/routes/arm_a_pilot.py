@@ -211,7 +211,7 @@ def snapshot(db, m):
         "end": m.terms.end,
         "active": valid(db, m),
         "mode": "paper_only",
-        "symbol": m.terms.bybit_linear_perpetual[0],
+        "symbol": ", ".join(m.terms.bybit_linear_perpetual),
         "calls": calls(db, m),
         "limit": m.terms.max_calls,
         "now_ms": millis(),

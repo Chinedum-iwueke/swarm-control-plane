@@ -120,6 +120,7 @@ def test_evidence_and_actions():
                 reason="Requires isolated control replay",
             ),
         ),
+        "basket",
         "timed",
         "challenge",
         "challenge_missing",
@@ -208,6 +209,26 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "SWARM_OPENAI_BILLING_LANE": "subscription",
         }.items():
             monkeypatch.setenv(name, value)
+        basket = case == "basket"
+        selected = "bybit:linear:ETHUSDT" if basket else LISTING
+        if basket:
+            doc = bundle["frame"]["receipt"]
+            del doc["receipt_digest"]
+            rows = doc["result"]["rows"]
+            row = next(r for r in rows if r["listing_id"] == LISTING)
+            rows.append(
+                row
+                | {
+                    "symbol": "ETHUSDT",
+                    "listing_id": selected,
+                    "instrument_id": selected,
+                }
+            )
+            doc["result_digest"] = worker.digest(doc["result"])
+            doc["receipt_digest"] = worker.digest(doc)
+            bundle["frame"]["signature"] = arm_a.signature(
+                "ARM_A_SIGNING_KEY_FILE", doc["receipt_digest"]
+            )
         if not experiment:
             with Session(coverage_db) as db:
                 register_receipt(
@@ -233,7 +254,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "tools": ["snapshot", "own_journal", "own_account"],
             "model": "codex",
         }
-        timed = case == "timed"
+        timed = case == "timed" or basket
         if timed or challenged:
             terms["max_cost_usd_cents"] = 30
             terms["paper_risk"]["max_orders"] = 1
@@ -261,6 +282,10 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                         "max_drift_bps": 10,
                     },
                 )
+            if basket:
+                terms["bybit_linear_perpetual"].append("ETHUSDT")
+                assert client.post(base + "/preview", json=terms).status_code == 422
+                terms["experiment"]["flat_scan_seconds"] = 180
             compiled = client.post(base + "/experiment/compile", json=terms).json()
             terms["paper_risk"]["candidate"] = compiled["candidate"]
         proposal = client.post(base + "/preview", json=terms).json()
@@ -380,6 +405,8 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             if experiment:
                 account.update(bundle["preflight"])
             else:
+                if basket:
+                    account["rules"][selected] = account["rules"][LISTING]
                 account["qualified_until"] = NOW + 1000
                 proof = {
                     k: account[k]
@@ -420,7 +447,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         calls = []
         expected = (
             ANSWER
-            if case not in ("enter", "timed")
+            if case not in ("enter", "timed", "basket")
             else ANSWER
             | {
                 "action": "enter",
@@ -449,7 +476,9 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             monkeypatch.setattr(arm_a_decisions, "uuid4", lambda: next(ids))
 
         if timed:
-            expected.update(horizon_ms=120000, expires_ms=NOW + 110000)
+            expected.update(
+                listing=selected, horizon_ms=120000, expires_ms=NOW + 110000
+            )
         if experiment or challenged or timed:
             expected = expected | {
                 "allocation_case": "Retain most virtual equity while depth is thin",
@@ -461,6 +490,9 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             return case != "circuit"
 
         def fake(context, timeout, schema, prompt):
+            if basket:
+                assert {m["listing"] for m in context["market"]} == {LISTING, selected}
+                assert "Abstain freely" in prompt
             if control:
                 assert "policy" not in context and "paper_risk" not in context["terms"]
                 assert "remaining_daily_loss_cents" not in context["account"]
@@ -553,7 +585,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                         row["quote"].update(
                             exchange_time=NOW + ms, receive_time=NOW + ms
                         )
-                        if row["listing_id"] == LISTING and bid:
+                        if row["listing_id"] == selected and bid:
                             row["quote"]["view"]["bid"] = bid
                 doc["result_digest"] = worker.digest(result)
                 ref = worker.digest(doc)
@@ -577,6 +609,12 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             ref = publish(35200)
             grant = grant_at(35250).json()
             assert grant["frame"] == ref and grant["deadline_ms"] == NOW + 35900
+            if basket:
+                assert grant["listing"] == selected
+                assert (
+                    client.post(base + "/attention", json=watch).json()["status"]
+                    == "idle"
+                )
             assert grant_at(35900).status_code == 409
             return
         if case == "late":

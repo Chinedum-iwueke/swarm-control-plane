@@ -12,7 +12,7 @@ Use the founder API under /v1/arm-a/{agent_id}. A mandate without
 prospective experiment, use the existing [005](arm-a-005.md) simulator
 with a new private book. Omit PORT and historical dependencies. There
 is no automatic fallback in either direction. The only authority is
-simulating a single Bybit USDT linear perpetual in cross one-way mode
+simulating one Bybit USDT linear perpetual position at a time in cross one-way mode
 at 1×. No broker account, demo, API order keys, capital or promotion.
 
 1. On VM2 bind the roster identity and virtual endowment. Use slots 1–4
@@ -112,3 +112,22 @@ Stop scheduling and create STOP. Keep the old watch, feed, acknowledgement
 and replay services running through a verified flat book. Preserve the
 sealed evidence before retiring the experiment key or rolling back both
 revisions. Do not delete approval or journal history. No database migration.
+
+### Generalist basket extension
+
+A timed, unchallenged generalist can also compare two to eight USDT
+perpetuals in a single experimental book. List every symbol in the
+mandate. Set experiment.flat_scan_seconds at least as long as the
+position review interval. Omission preserves single-contract semantics.
+Use an environment with a members object keyed by symbol and a separate
+exam object keyed by the same symbols. Bind both complete object digests.
+Each exam must match its own dated environment, the same agent and the
+common rule version. Recheck against subscribed signed VPS1 data.
+
+The budget, equity, drawdown and reservation pool apply once to the
+whole basket. Require the complete basket at decision time and bind the
+selected listing to the fresh execution grant. A position or pending
+order prevents switching symbols. The independent watchdog follows the
+actual held contract even after restart. A skipped scan or an abstention
+never requires a replacement order. Retain compressed market evidence
+and the uncompressed risk and execution records for replay.

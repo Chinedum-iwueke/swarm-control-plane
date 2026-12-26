@@ -118,7 +118,7 @@ def test_post_decision_refresh(monkeypatch):
         publish=published.append,
         book=SimpleNamespace(
             reconcile=lambda: state,
-            _quote=lambda f, t: (f, {}),
+            _quote=lambda f, t, listing: (f, {}),
             preflight=lambda f, e, t: {"stamp": f},
         ),
     )
@@ -126,7 +126,10 @@ def test_post_decision_refresh(monkeypatch):
     def run():
         return ops.Runner.refresh(
             runner,
-            {"finished_ms": 1000, "answer": {"expires_ms": 4000}},
+            {
+                "finished_ms": 1000,
+                "answer": {"listing": "bybit:linear:ETHUSDT", "expires_ms": 4000},
+            },
             state,
             {"execution_ms": 2000},
             1,
@@ -141,3 +144,12 @@ def test_post_decision_refresh(monkeypatch):
     with pytest.raises(TimeoutError):
         run()
     assert published == [1100]
+
+
+def test_compressed_market_evidence_replay(tmp_path, monkeypatch):
+    monkeypatch.setattr(ops, "ARCHIVE", tmp_path)
+    packet = {"receipt": {"receipt_digest": "a" * 64, "milestone": "ARM-A-002"}}
+    ref = ops.remember(packet)
+    assert ops.archived_frame(ref) == packet
+    ops.write(tmp_path / "old.json", packet)
+    assert ops.archived_frame("old") == packet

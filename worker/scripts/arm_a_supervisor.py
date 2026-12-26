@@ -117,10 +117,28 @@ def wake_available(status, limit):
 
 def remember(frame):
     ref = frame["receipt"]["receipt_digest"]
-    path = ARCHIVE / (ref + ".json")
-    if not path.exists():
-        write(path, frame)
+    if frame["receipt"]["milestone"] == "ARM-A-002":
+        path = ARCHIVE / (ref + ".json.gz")
+        if not path.exists():
+            tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_bytes(
+                gzip.compress(
+                    json.dumps(frame, separators=(",", ":")).encode(), compresslevel=1
+                )
+            )
+            tmp.replace(path)
+    else:
+        path = ARCHIVE / (ref + ".json")
+        if not path.exists():
+            write(path, frame)
     return ref
+
+
+def archived_frame(ref):
+    path = ARCHIVE / (ref + ".json.gz")
+    if path.exists():
+        return json.loads(gzip.decompress(path.read_bytes()))
+    return read(ARCHIVE / (ref + ".json"))
 
 
 def feed(book):
@@ -130,7 +148,10 @@ def feed(book):
         if not recent("health.json", 3000).get("feed") and not exposed(head(book)):
             raise InterruptedError
         try:
-            stamp, _ = book._quote(frame, now())
+            state = head(book)
+            stamp, _ = book._quote(
+                frame, now(), state["listing"] if exposed(state) else None
+            )
         except (ValueError, KeyError, TypeError, ArithmeticError):
             return
         write(FRAME, frame)
@@ -230,7 +251,9 @@ def risk_context(book, state, frame, proof, grant):
         "other_gross": "0",
         "pending_gross": "0",
         "pending_exit_quantity": "0",
-        "symbol": book.terms["bybit_linear_perpetual"][0],
+        "symbol": grant["listing"].split(":")[-1]
+        if "listing" in grant
+        else book.terms["bybit_linear_perpetual"][0],
     }
     return {
         "environment": book.env,
@@ -295,7 +318,7 @@ class Runner:
                     e = packet["event"]
                     self.publish(read(ARCHIVE / (e["risk"] + ".json")))
                     if e["frame"]:
-                        self.publish(read(ARCHIVE / (e["frame"] + ".json")))
+                        self.publish(archived_frame(e["frame"]))
                     ack = publish_execution(self.c, packet)
                     self.book.acknowledge(ack["event_id"], ack["proof"])
                     self.pending -= 1
@@ -329,7 +352,7 @@ class Runner:
             now() < until and self.permitted() and self.status["revision"] == revision
         ):
             frame = read(FRAME)
-            stamp, _ = self.book._quote(frame, now())
+            stamp, _ = self.book._quote(frame, now(), record["answer"]["listing"])
             if stamp <= finished:
                 time.sleep(0.05)
                 continue
@@ -357,7 +380,8 @@ class Runner:
         self.decision = "preflight"
         frame = read(FRAME)
         proof = b.preflight(frame, read("exam.json"), now())
-        if proof["qualified_until"] - now() < 3600:
+        basket = b.terms["experiment"].get("flat_scan_seconds")
+        if proof["qualified_until"] - now() < (2950 if basket else 3600):
             return
         ref = remember(frame)
         body = {
@@ -375,7 +399,9 @@ class Runner:
         payload = gzip.compress(
             json.dumps(body, separators=(",", ":")).encode(), compresslevel=1
         )
-        if not self.permitted() or proof["qualified_until"] - now() < 3000:
+        if not self.permitted() or proof["qualified_until"] - now() < (
+            2600 if basket else 3000
+        ):
             return
         event = (
             self.c.post(
@@ -439,6 +465,7 @@ class Runner:
         if (
             grant["frame"] != frame["receipt"]["receipt_digest"]
             or grant["proposal"] != read("experiment.json")["contract"]
+            or (basket and grant.get("listing") != record["answer"]["listing"])
         ):
             raise ValueError("Grant mismatch")
         ctx = risk_context(b, state, frame, proof, grant)
@@ -469,7 +496,8 @@ class Runner:
                 and now() >= next_at
                 and not self.pending
             ):
-                if not recent("quote.json", 850):
+                basket = self.book.terms["experiment"].get("flat_scan_seconds")
+                if not recent("quote.json", 1600 if basket else 850):
                     continue
                 state = head(self.book)
                 if D(state["remaining"]) or state["halt"]:
@@ -480,7 +508,14 @@ class Runner:
                     next_at = started + (
                         500
                         if self.decision == "preflight"
-                        else self.book.terms["review_seconds"] * 1000
+                        else (
+                            basket
+                            if basket
+                            and self.decision == "journaled"
+                            and not exposed(head(self.book))
+                            else self.book.terms["review_seconds"]
+                        )
+                        * 1000
                     )
                 except Exception as exc:  # noqa: BLE001 - isolate role failures and report only the category
                     self.fault = self.decision + " " + describe(exc)
