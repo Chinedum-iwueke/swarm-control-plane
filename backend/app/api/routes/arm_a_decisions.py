@@ -68,7 +68,9 @@ def publish(db, row, agent, episode, mandate, observed, parent, **data):
         sequence=row.sequence,
         kind=row.kind,
         producer="vm1",
-        role="paper_protection" if row.kind == "protect" else "codex_worker",
+        role={"protect": "paper_protection", "execution": "bulletproof"}.get(
+            row.kind, "codex_worker"
+        ),
         mode="paper",
         agent_id=str(agent.id),
         journal_id=str(agent.journal_id),

@@ -325,9 +325,13 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
             "episode": parent["episode_id"],
             "deadline_ms": parent["answer"]["expires_ms"],
             "target_signed_cents": parent["answer"]["target_signed_cents"],
+            "action": parent["answer"]["action"],
         }
     try:
-        mac = signature("ARM_A_AUTHORITY_KEY_FILE", approval.digest + entry.digest)
+        scope = approval.digest + entry.digest
+        if binding:
+            scope += _digest(binding)
+        mac = signature("ARM_A_AUTHORITY_KEY_FILE", scope)
     except ValueError as exc:
         raise HTTPException(503, "Paper signing unavailable") from exc
     return {
@@ -445,6 +449,62 @@ def projection(
                     "uncertainty",
                     "review_trigger",
                 }
+            },
+        }
+    execution = db.scalar(
+        select(DecisionEvent)
+        .where(DecisionEvent.kind == "execution")
+        .order_by(DecisionEvent.committed_at.desc(), DecisionEvent.id.desc())
+        .limit(1)
+    )
+    if execution:
+        data = execution.record["execution"]
+        entries = db.scalars(
+            select(DecisionEvent)
+            .where(
+                DecisionEvent.agent_id == execution.agent_id,
+                DecisionEvent.kind == "execution",
+                DecisionEvent.record["episode_id"].as_string() == data["episode"],
+                DecisionEvent.record["execution"]["kind"].as_string() != "mark",
+            )
+            .order_by(DecisionEvent.sequence.desc())
+            .limit(20)
+        )
+        timeline = [
+            {
+                k: row.record["execution"][k]
+                for k in (
+                    "kind",
+                    "intent_id",
+                    "fill_quantity",
+                    "fill_price",
+                    "fee",
+                    "observed_ms",
+                )
+            }
+            for row in entries
+        ]
+        result["execution"] = {
+            "timeline": timeline[::-1],
+            "committed_at": execution.committed_at,
+            **{
+                key: data[key]
+                for key in (
+                    "episode",
+                    "decision_id",
+                    "intent_id",
+                    "listing",
+                    "kind",
+                    "quantity",
+                    "entry",
+                    "remaining",
+                    "fees",
+                    "funding",
+                    "net",
+                    "halt",
+                    "protecting",
+                    "observed_ms",
+                )
             },
         }
     latest = db.scalar(

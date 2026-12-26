@@ -12,7 +12,7 @@ function renderPaperRisk(paper) {
     renderPaperRisk.timer = setTimeout(() => renderPaperRisk(paper), 15001 - age);
   }
   const coverage = counts ? `${counts.fresh} fresh at scan · ${counts.subscribed} subscribed · ${counts.listed} listed` : "Coverage unknown";
-  const details = ["Paper only", "Positions unknown", coverage];
+  const details = ["Paper only", paper?.execution ? "See last simulated inventory" : "Positions unknown", coverage];
   if (risk) {
     const m = risk.metrics || {};
     details.push(risk.listing_id, risk.rule_version, `${risk.leverage}×`,
@@ -32,6 +32,7 @@ function renderVenueSummary(telemetry = {}) {
   renderCommandVenues(telemetry);
   renderPaperRisk(telemetry.arm_a);
   renderPaperDecision(telemetry.arm_a?.decision);
+  renderPaperExecution(telemetry.arm_a?.execution);
 }
 
 function renderPaperDecision(decision) {
@@ -52,5 +53,32 @@ function renderPaperDecision(decision) {
     <strong>Last paper decision · ${escapeHtml(title)}</strong>
     ${d.committed_at ? `<time>${escapeHtml(d.committed_at)}</time>` : ""}
     ${detail.map(([name, value]) => `<p><b>${name}</b> ${escapeHtml(value)}</p>`).join("")}
+    </div></article>`;
+}
+
+function renderPaperExecution(event) {
+  const panel = document.getElementById("arm-a-execution");
+  if (!panel) return;
+  if (!event) {
+    panel.textContent = "No confirmed paper execution";
+    return;
+  }
+  const details = [
+    event.listing, new Date(event.observed_ms).toISOString(),
+    `Inventory ${event.quantity} · Remaining ${event.remaining}`,
+    `Net realized P&L ${event.net} USDT · Fees ${event.fees} · Funding reserve ${event.funding}`,
+    `Episode ${event.episode}`
+  ];
+  if (event.halt) details.push(`Halted · ${event.halt}`);
+  if (event.protecting) details.push("Protective exit pending");
+  const rows = (event.timeline || []).map(row => {
+    const fill = ["partial", "filled", "closed"].includes(row.kind)
+      ? ` · ${row.fill_quantity} at ${row.fill_price} · Fee ${row.fee}` : "";
+    return `<li>${escapeHtml(new Date(row.observed_ms).toISOString())} · ${escapeHtml(row.kind + fill)} · ${escapeHtml(row.intent_id)}</li>`;
+  }).join("");
+  panel.innerHTML = `<article class="entity-row"><div class="entity-primary">
+    <strong>Last paper simulation · ${escapeHtml(event.kind)}</strong>
+    <div class="entity-meta">${details.map(v => `<span>${escapeHtml(v)}</span>`).join("")}</div>
+    <details><summary>Recent order events</summary><ol>${rows}</ol></details>
     </div></article>`;
 }

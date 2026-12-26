@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 
@@ -41,7 +42,21 @@ def main():
     ) as client:
         for line in sys.stdin:
             frame = json.loads(line)
-            print(publish(client, frame), flush=True)
+            if set(frame) == {"event", "signature"}:
+                print(json.dumps(publish_execution(client, frame)), flush=True)
+            else:
+                print(publish(client, frame), flush=True)
+
+
+def publish_execution(client, packet):
+    event = packet["event"]
+    agent = str(UUID(event["agent_id"]))
+    response = client.post(f"/v1/arm-a/{agent}/session/execution", json=packet)
+    response.raise_for_status()
+    ack = response.json()
+    if ack["event_id"] != event["event_id"] or ack["dispatch_authority"] is not False:
+        raise ValueError("Execution acknowledgement mismatch")
+    return ack
 
 
 if __name__ == "__main__":

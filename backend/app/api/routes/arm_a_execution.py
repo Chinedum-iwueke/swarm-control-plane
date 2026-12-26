@@ -1,0 +1,265 @@
+"""Canonical VM2 paper-event sink. Reuse the immutable ARM-A journal and outbox."""
+
+import hmac
+import os
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import Field
+from sqlalchemy import select
+
+from app.api.routes import arm_a
+from app.api.routes.arm_a_decisions import check, publish
+from app.models.arm_a import Approval, DecisionEvent, RiskEvent, Standby
+from app.schemas.arm_a import Contract, Digest, Mandate
+from app.schemas.arm_a_coverage import Clock, Key, Number
+from app.services.arm_a_risk import signature
+from app.services.quantitative_receipt import _digest
+
+router = APIRouter(prefix="/v1/arm-a/{agent_id}/session")
+
+
+class Execution(Contract):
+    version: Literal["arm-a-005/v1"] = Field(alias="schema")
+    mode: Literal["paper"]
+    order_rights: Literal[False]
+    agent_id: UUID
+    portfolio: UUID
+    episode: UUID
+    intent_id: UUID
+    decision_id: UUID
+    mandate: Digest
+    risk: Digest
+    order_digest: Digest
+    candidate: Digest
+    source_commit: str = Field(pattern="^[a-f0-9]{40}$")
+    listing: Key
+    event_id: Digest
+    sequence: Clock
+    previous: Digest
+    kind: Literal[
+        "working",
+        "veto",
+        "partial",
+        "no_fill",
+        "expired",
+        "halt",
+        "mark",
+        "filled",
+        "closed",
+    ]
+    halt: (
+        Literal[
+            "manual_stop",
+            "expiry",
+            "holding_limit",
+            "quota",
+            "disconnect",
+            "journal",
+            "stale",
+            "rules_expired",
+            "loss",
+        ]
+        | None
+    )
+    protecting: bool = Field(strict=True)
+    frame: Digest | None
+    observed_ms: Clock
+    eligible_ms: Clock
+    expires_ms: Clock
+    last_quote_ms: int = Field(ge=0, strict=True)
+    opened_ms: int = Field(ge=0, strict=True)
+    quantity: Number
+    remaining: Number
+    limit: Number
+    entry: Number
+    fill_quantity: Number
+    fill_price: Number
+    fee: Number
+    fees: Number
+    realized: Number
+    funding: Number
+    net: Number
+    peak: Number
+
+
+class Packet(Contract):
+    event: Execution
+    signature: Digest
+
+
+def proof(prefix, event_id):
+    try:
+        return signature("ARM_A_EXECUTION_KEY_FILE", prefix + event_id)
+    except ValueError as exc:
+        raise HTTPException(503, "Execution verifier unavailable") from exc
+
+
+@router.post("/execution")
+def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
+    e = body.event
+    payload = e.model_dump(mode="json", by_alias=True)
+    if not hmac.compare_digest(body.signature, proof("vm1:", e.event_id)):
+        raise HTTPException(403, "Signed execution evidence required")
+    check(
+        e.agent_id == agent_id
+        and _digest({k: v for k, v in payload.items() if k != "event_id"}) == e.event_id
+    )
+    agent = db.scalar(select(Standby).where(Standby.id == agent_id).with_for_update())
+    check(agent)
+    events = select(DecisionEvent).where(DecisionEvent.agent_id == agent_id)
+    history = events.where(DecisionEvent.kind == "execution")
+    previous = db.scalar(history.where(DecisionEvent.source_id == e.event_id))
+    if not previous:
+        check(
+            e.source_commit == os.getenv("ARM_A_BULLETPROOF_COMMIT")
+            and e.observed_ms <= arm_a.now_utc().timestamp() * 1000
+        )
+        risk = db.scalar(
+            select(RiskEvent).where(
+                RiskEvent.receipt == e.risk, RiskEvent.agent_id == agent_id
+            )
+        )
+        approval = db.get(Approval, e.mandate)
+        check(risk and approval and approval.agent_id == agent_id)
+        mandate = Mandate.model_validate(approval.contract)
+        r = risk.projection
+        check(
+            mandate.digest() == e.mandate
+            and mandate.terms.model == "codex"
+            and mandate.terms.paper_risk
+            and mandate.terms.paper_risk.candidate == e.candidate
+            and all(
+                r[key] == payload[field]
+                for key, field in (
+                    ("parent", "decision_id"),
+                    ("episode", "episode"),
+                    ("mandate", "mandate"),
+                    ("portfolio", "portfolio"),
+                    ("intent_id", "intent_id"),
+                    ("order_digest", "order_digest"),
+                    ("listing_id", "listing"),
+                    ("expires_ms", "expires_ms"),
+                )
+            )
+            and e.observed_ms >= r["observed_ms"]
+        )
+        last = db.scalar(
+            history.where(DecisionEvent.record["mandate"].as_string() == e.mandate)
+            .order_by(DecisionEvent.sequence.desc())
+            .limit(1)
+        )
+        before = last.record["execution"] if last else None
+        check(
+            e.previous == (before["event_id"] if before else "0" * 64)
+            and e.sequence == (before["sequence"] + 1 if before else 1)
+            and (not before or e.observed_ms >= before["observed_ms"])
+        )
+        new = not before or before["intent_id"] != str(e.intent_id)
+        if new:
+            check(
+                (
+                    not before
+                    or (not before["halt"] and not Decimal(before["remaining"]))
+                )
+                and (
+                    e.kind == "veto"
+                    if r["status"] == "veto"
+                    else e.kind in ("working", "expired")
+                )
+            )
+            check(
+                not db.scalar(
+                    history.where(
+                        DecisionEvent.record["execution"]["intent_id"].as_string()
+                        == str(e.intent_id)
+                    ).limit(1)
+                )
+            )
+        else:
+            check(
+                e.kind not in ("working", "veto")
+                and e.risk == before["risk"]
+                and (not before["halt"] or e.halt == before["halt"])
+            )
+        filled = e.kind in ("partial", "filled", "closed")
+        check(
+            bool(Decimal(e.fill_quantity)) == filled
+            and e.last_quote_ms <= e.observed_ms
+        )
+        if before:
+            check(e.last_quote_ms >= before["last_quote_ms"])
+        if not filled:
+            check(
+                Decimal(e.quantity) == Decimal(before["quantity"] if before else "0")
+                and not Decimal(e.fee)
+                and not Decimal(e.fill_price)
+            )
+        if e.kind in ("closed", "expired", "filled", "veto"):
+            check(not Decimal(e.remaining))
+        if e.kind == "closed":
+            check(not Decimal(e.quantity))
+        if e.kind == "halt":
+            check(e.halt and (e.protecting or not Decimal(e.remaining)))
+        if e.kind == "partial":
+            check(Decimal(e.remaining))
+        if e.frame:
+            _, frame = arm_a.latest_frame(db, e.frame)
+            check(frame.as_of <= e.observed_ms)
+        if filled:
+            check(
+                e.frame
+                and before
+                and r["status"] == "reserved"
+                and Decimal(before["remaining"])
+                and e.last_quote_ms >= before["eligible_ms"]
+                and e.last_quote_ms > before["last_quote_ms"]
+                and (before["protecting"] or e.observed_ms < r["expires_ms"])
+            )
+            check(
+                Decimal(e.fill_price) > 0
+                and Decimal(e.fee) >= 0
+                and Decimal(e.fill_quantity).is_signed()
+                == Decimal(before["remaining"]).is_signed()
+                and abs(Decimal(e.fill_quantity)) <= abs(Decimal(before["remaining"]))
+            )
+            listing = next((v for v in frame.rows if v.listing_id == e.listing), None)
+            check(
+                listing
+                and listing.quote
+                and listing.quote.exchange_time == e.last_quote_ms
+                and listing.stream == "subscribed"
+                and arm_a.fresh(listing, mandate.terms, e.observed_ms)
+            )
+        head = db.scalar(events.order_by(DecisionEvent.sequence.desc()).limit(1))
+        row = DecisionEvent(
+            id=uuid4(),
+            agent_id=agent_id,
+            kind="execution",
+            sequence=head.sequence + 1 if head else 1,
+            source_id=e.event_id,
+            request_digest=e.event_id,
+        )
+        publish(
+            db,
+            row,
+            agent,
+            e.episode,
+            e.mandate,
+            e.observed_ms,
+            str(risk.id if new else last.id),
+            execution=payload,
+            decision_id=str(e.decision_id),
+            intent_id=str(e.intent_id),
+            fill_id=e.event_id if filled else None,
+            evidence=[e.risk] + ([e.frame] if e.frame else []),
+        )
+        previous = row
+    return {
+        "event_id": e.event_id,
+        "journal_id": previous.id,
+        "proof": proof("vm2:", e.event_id),
+        "dispatch_authority": False,
+    }

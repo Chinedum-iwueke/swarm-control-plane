@@ -101,3 +101,32 @@ assert.match(panel.innerHTML,/No confirmed decision/);
         ],
         check=True,
     )
+
+
+def test_paper_execution():
+    static = Path(__file__).parents[1] / "src/hermes_mission_control/static"
+    assert 'id="arm-a-execution"' in (static / "index.html").read_text()
+    js = (static / "app.js").read_text() + (static / "venue-summary.js").read_text()
+    functions = [
+        js[js.index("function " + name + "(") :].split("\n}", 1)[0] + "\n}"
+        for name in ("renderPaperExecution", "escapeHtml")
+    ]
+    subprocess.run(
+        [
+            "node",
+            "-e",
+            "\n".join(functions)
+            + """
+const assert = require('node:assert/strict');
+const panel = {};
+const document = {getElementById: () => panel};
+renderPaperExecution({listing:"BTCUSDT", observed_ms:1234, kind:"partial", episode:"<bad>",
+  quantity:"0.4",remaining:"0.6",fees:"0.01",net:"-0.01",funding:"0",halt:"quota",protecting:true,
+  timeline:[{kind:"partial",observed_ms:1234,fill_quantity:"0.4",fill_price:"100",fee:"0.01",intent_id:"test"}]});
+for (const value of ["0.4 at 100","Halted","Protective exit pending","&lt;bad&gt;","-0.01 USDT"]) assert.ok(panel.innerHTML.includes(value));
+renderPaperExecution(null);
+assert.match(panel.textContent,/No confirmed/);
+""",
+        ],
+        check=True,
+    )

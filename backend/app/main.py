@@ -103,6 +103,7 @@ from app.api.routes import (
 )
 from app.api.routes.arm_a import projection_router as arm_a_projection_router
 from app.api.routes.arm_a_decisions import router as arm_a_decision_router
+from app.api.routes.arm_a_execution import router as arm_a_execution_router
 from app.api.routes.mission_control_hosted import router as hosted_router
 from app.api.routes.mission_control_telemetry import (
     router as mission_control_telemetry_router,
@@ -127,6 +128,7 @@ app.include_router(alpha_discovery_router)
 app.include_router(arm_a_router)
 app.include_router(arm_a_projection_router)
 app.include_router(arm_a_decision_router)
+app.include_router(arm_a_execution_router)
 app.include_router(authority_router)
 app.include_router(causal_pipelines_router)
 app.include_router(calibrations_router)

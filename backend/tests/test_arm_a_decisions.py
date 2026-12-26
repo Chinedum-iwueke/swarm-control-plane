@@ -3,7 +3,7 @@ import json
 import os
 from datetime import timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic.migration import MigrationContext
@@ -12,8 +12,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from app.api.routes import arm_a, arm_a_decisions
+from app.api.routes import arm_a, arm_a_decisions, arm_a_execution
 from app.core.security import require_orchestrator
+from app.models.arm_a import Standby
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.quantitative_receipt import register_receipt
 from tests import test_arm_a
@@ -103,7 +104,22 @@ def test_evidence_and_actions():
     not os.getenv("ARM_A_RISK_REPLAY"), reason="Requires signed derivatives replay"
 )
 @pytest.mark.parametrize(
-    "case", ["accepted", "enter", "late", "missing", "circuit", "interrupted"]
+    "case",
+    [
+        "accepted",
+        "enter",
+        "late",
+        "missing",
+        "circuit",
+        "interrupted",
+        pytest.param(
+            "execution",
+            marks=pytest.mark.skipif(
+                not os.getenv("ARM_A_EXECUTION_REPLAY"),
+                reason="Requires native execution replay",
+            ),
+        ),
+    ],
 )
 def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
     root = Path(__file__).parents[1]
@@ -134,9 +150,22 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         client.app.include_router(arm_a_decisions.router)
         client.app.include_router(arm_a.projection_router)
         client.app.dependency_overrides[require_orchestrator] = lambda: None
-        bundle = json.loads(Path(os.environ["ARM_A_RISK_REPLAY"]).read_text())
+        execution = case == "execution"
+        if execution:
+            case = "enter"
+            client.app.include_router(arm_a_execution.router)
+        bundle = json.loads(
+            Path(
+                os.environ[
+                    "ARM_A_EXECUTION_REPLAY" if execution else "ARM_A_RISK_REPLAY"
+                ]
+            ).read_text()
+        )
         for name, value in (
             ("ARM_A_SIGNING_KEY_FILE", "feed" * 12),
+            ("ARM_A_RISK_KEY_FILE", "risk" * 12),
+            ("ARM_A_EXECUTION_KEY_FILE", "execution" * 6),
+            ("ARM_A_AUTHORITY_KEY_FILE", "authority" * 12),
             ("ARM_A_DECISION_KEY_FILE", KEY.decode()),
             ("ARM_A_PROJECTION_TOKEN_FILE", "p" * 32),
         ):
@@ -157,13 +186,22 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 db, QuantitativeReceiptCreate(**bundle["frame"], registered_by="test")
             )
             db.commit()
-        agent = client.post(
-            "/v1/arm-a/roster", json=bundle["contract"]["registration"]
-        ).json()
+        if execution:
+            contract = bundle["contract"]
+            with Session(coverage_db) as db:
+                db.add(
+                    Standby(id=UUID(contract["agent_id"]), **contract["registration"])
+                )
+                db.commit()
+            agent = client.get("/v1/arm-a/roster").json()[0]
+        else:
+            agent = client.post(
+                "/v1/arm-a/roster", json=bundle["contract"]["registration"]
+            ).json()
         ident = agent["agent_id"]
         base = "/v1/arm-a/" + ident
         terms = bundle["contract"]["terms"] | {
-            "tools": ["own_journal", "snapshot", "own_account"],
+            "tools": ["snapshot", "own_journal", "own_account"],
             "model": "codex",
         }
         proposal = client.post(base + "/preview", json=terms).json()
@@ -184,7 +222,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "mandate": proposal["digest"],
             "wake": review["wake"],
             "session_id": agent["session_id"],
-            "episode_id": str(uuid4()),
+            "episode_id": bundle["grant"]["episode"] if execution else str(uuid4()),
             "environment": risk["environment"],
             "portfolio": risk["portfolio"],
             "as_of_ms": NOW,
@@ -200,7 +238,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                     "taker_fee_ppm": 550,
                 }
             },
-            "remaining_exposure_cents": 10000,
+            "remaining_exposure_cents": 15000,
             "remaining_daily_loss_cents": 2000,
             "remaining_total_loss_cents": 3000,
         }
@@ -217,9 +255,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 ).status_code
                 == code
             )
-        monkeypatch.setenv(
-            "ARM_A_AUTHORITY_KEY_FILE", str(tmp_path / "ARM_A_SIGNING_KEY_FILE")
-        )
+
         assert client.get(base + "/paper-risk/input").status_code == 409
         calls = []
         expected = (
@@ -234,6 +270,23 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 "forecast": "Bid depth will decrease before the next review",
             }
         )
+
+        if execution:
+            expected.update(
+                target_signed_cents=10100,
+                opportunity="long",
+                opportunity_case="A long could profit if ask_size 4 gets absorbed",
+                why_now="A long captures expected upside after offer absorption",
+            )
+            ids = iter(
+                [
+                    uuid4(),
+                    UUID(bundle["grant"]["parent"]),
+                    UUID(bundle["grant"]["intent_id"]),
+                    uuid4(),
+                ]
+            )
+            monkeypatch.setattr(arm_a_decisions, "uuid4", lambda: next(ids))
 
         async def permit():
             return case != "circuit"
@@ -344,6 +397,14 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             assert set(
                 conn.scalars(text("select source_event_id from mission_control_outbox"))
             ) == {r["event_id"] for r in rows}
+        if execution:
+            assert {
+                k: v
+                for k, v in grant.json().items()
+                if k not in ("dispatch_authority", "signature")
+            } == {k: v for k, v in bundle["grant"].items() if k != "signature"}
+            assert grant.json()["signature"] == bundle["grant"]["signature"]
+            replay_execution(client, coverage_db, monkeypatch, base, bundle)
         with pytest.raises(DBAPIError), coverage_db.begin() as conn:
             conn.execute(text("DELETE FROM arm_a_decision_events"))
     finally:
@@ -354,3 +415,45 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             decisions.downgrade()
             risk_migration.downgrade()
             outbox.downgrade()
+
+
+def replay_execution(client, engine, monkeypatch, base, bundle):
+    monkeypatch.setattr(arm_a, "now_utc", lambda: START + timedelta(milliseconds=600))
+    packets = bundle["packets"]
+    url = base + "/session/execution"
+    assert client.post(url, json=packets[0]).status_code == 409
+    with Session(engine) as db:
+        for raw in [bundle["risk"], *bundle["frames"]]:
+            register_receipt(db, QuantitativeReceiptCreate(**raw, registered_by="test"))
+            db.commit()
+    assert (
+        client.post(url, json=packets[0] | {"signature": "0" * 64}).status_code == 403
+    )
+    assert client.post(url, json=packets[1]).status_code == 409
+    import arm_a_publish
+
+    for packet in packets:
+        reply = client.post(url, json=packet)
+        assert reply.status_code == 200, reply.text
+        assert not reply.json()["dispatch_authority"]
+        assert reply.json() == arm_a_publish.publish_execution(client, packet)
+    events = [
+        r for r in client.get(base + "/journal").json() if r["kind"] == "execution"
+    ]
+    assert [r["execution"]["kind"] for r in events] == [
+        "working",
+        "partial",
+        "filled",
+        "halt",
+        "closed",
+    ]
+    assert events[-1]["parent_event_id"] == events[-2]["event_id"]
+    with engine.begin() as conn:
+        assert set(
+            conn.scalars(text("select source_event_id from mission_control_outbox"))
+        ) >= {r["event_id"] for r in events}
+    visible = client.get(
+        "/v1/arm-a/projection", headers={"X-Arm-Projection": "p" * 32}
+    ).json()["execution"]
+    assert len(visible["timeline"]) == 5
+    assert visible["kind"] == "closed" and visible["halt"] == "manual_stop"
