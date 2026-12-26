@@ -35,6 +35,30 @@ Their delivered excerpts do not substantiate the proposed asset mechanism.
 Grade those excerpts 0 for that claim, not the entire underlying documents.
 Require any replacement evidence selector to reject both as support.
 
+## Independent review and adaptive pilot
+
+Only with explicit authorization for the private packet and external model,
+run `python -m benchmarks.rq001_review "$PRIVATE" "$MODEL"` from backend.
+This sends full masked passages, not just IDs. It uses two isolated calls
+with reversed presentation order and at most one additional blind call
+for disagreements. Use the median ordinal vote, report disagreement across
+the grade-2 cutoff and retain reservations. Same-model sessions are not
+independent human or cross-provider evidence. The initial review deployment
+was blocked before transmission; the scores below remain provisional.
+
+To produce a separate offline adaptive packet, pipe
+`python -m benchmarks.rq002` to `python -m benchmarks.rq001 mask "$NEW_PRIVATE"`.
+The adapter conditionally retries once with three underrepresented query
+terms. It preserves explicit identifier/date anchors by skipping the retry,
+uses the original permission scope and graph-enabled retrieval, records
+source coordinates and graph ranks, and orders the union by original-term
+coverage. This lexical heuristic is not semantic understanding or full
+document navigation. Keep production unchanged until pooled blind review.
+
+Dec 26 RQ-002 smoke check on the same epoch: 18/18 substantive prompts
+triggered a retry and returned two review slots; 6/6 future controls
+remained empty without retries. No quality inference from these counts.
+
 ## First measurement
 
 VM2 systematic-research, public/internal, repeatable-read, 8s statement

@@ -58,7 +58,7 @@ def digest(value):
     ).hexdigest()
 
 
-def collect():
+def collect(*, adapter=None):
     from app.db.session import SessionLocal
     from app.schemas.retrieval import HybridRetrievalRequest
     from app.services.evidence import EvidenceAccessContext
@@ -86,7 +86,10 @@ def collect():
                     query=q, project=project, limit=18, scientific_types=["paragraph"]
                 )
                 start = time.monotonic()
-                result = _hybrid_search(db, req, access)
+                if adapter is None:
+                    result = _hybrid_search(db, req, access)
+                else:
+                    result = adapter(db, req, access, _hybrid_search)
                 if result["stale"] or result["corpus_digest"] != corpus:
                     raise ValueError("projection changed")
                 docs = []
@@ -109,6 +112,7 @@ def collect():
                     "docs": docs,
                     "abstained": result["abstained"],
                     "ms": round(1000 * (time.monotonic() - start)),
+                    **({"adaptive_trace": result["adaptive_trace"]} if adapter else {}),
                 }
         return data
 
