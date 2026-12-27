@@ -288,8 +288,10 @@ def test_cannot_reopen_trial_by_invalidating_counter(tmp_path):
     assert run(path, lambda *_: pytest.fail()) == "invalid_checkpoint"
 
 
-@pytest.mark.parametrize("change_source", [False, True])
-def test_queue_to_limited_native_child(tmp_path, monkeypatch, change_source):
+@pytest.mark.parametrize(
+    "change_source,revoke", [(False, False), (True, False), (False, True)]
+)
+def test_queue_to_limited_native_child(tmp_path, monkeypatch, change_source, revoke):
     monkeypatch.setenv("SWARM_CODEX_MODEL", "test")
     monkeypatch.setenv("SWARM_AGENT_TOKEN", "test")
     monkeypatch.setenv("SWARM_API_URL", "http://unused.invalid")
@@ -368,7 +370,41 @@ print(json.dumps(dict(request, scope='descriptive_exploration_only',
         },
     )
 
+    export = tmp_path / "exports" / name
+    if revoke:
+        monkeypatch.setattr(agent.science, "NATIVE_SHA", agent.sha(diagnostic))
+        monkeypatch.setattr(agent.science, "EXPORTS", export.parent)
+        monkeypatch.setattr(agent.science, "PUBLISHER_UID", tmp_path.stat().st_uid)
+        monkeypatch.setenv("SWARM_DISC010_SCIENCE", "v1")
+        agent.atomic_json(
+            export,
+            {
+                "schema": "disc010-evidence-v1",
+                "parent": parent,
+                "assessment_hash": agent.sha(report),
+                "records": [
+                    {
+                        "trial": "a" * 64,
+                        "source": "public_primary",
+                        "stance": "contrary",
+                        "excerpt": "disputed",
+                        "permission": "disc010_read",
+                        "sha256": "f" * 64,
+                    }
+                ],
+            },
+        )
+
     def choose(ctx, timeout):
+        if revoke:
+            assert (
+                ctx["scientific_contract"]["approved_excerpts"][0]["excerpt"]
+                == "disputed"
+            )
+            export.unlink()
+            return decision(ctx, "0:reported_event") | {
+                "plan": agent.science.expected("0:reported_event")
+            }
         if change_source:
             native.write_text("changed")
         return decision(ctx, "stop" if ctx["history"] else "0:reverse_pair")
@@ -383,6 +419,12 @@ print(json.dumps(dict(request, scope='descriptive_exploration_only',
         tmp_path,
         Path(sys.executable),
     )
+    if revoke:
+        assert agent.tick(*args) == "blocked"
+        assert (queue / "blocked" / "catalog_changed" / name).is_file()
+        assert agent.tick(*args) == "idle"
+        assert json.loads((queue / "sessions" / name).read_text())["tools"] == 0
+        return
     assert agent.tick(*args) == ("diagnostic_failed" if change_source else "stopped")
     state = json.loads((queue / "sessions" / name).read_text())
     assert state["tools"] == 1
@@ -528,3 +570,163 @@ def test_reserve_last_call_for_verification(tmp_path, monkeypatch):
         return decision(ctx, "0:reverse_pair")
 
     assert run(tmp_path / "state", planner) == "stopped"
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setenv("SWARM_DISC010_CLOCK", "active-v1")
+    monkeypatch.setattr(agent.time, "time", lambda: now[0])
+    monkeypatch.setattr(agent.time, "monotonic", lambda: now[0])
+    return now
+
+
+def test_capacity_wait_preserves_chosen_and_final_call(tmp_path, clock):
+    path = tmp_path / "session"
+    calls = []
+
+    def plan(ctx, timeout):
+        calls.append(len(ctx["history"]))
+        clock[0] += 20
+        return decision(
+            ctx, next((k for k in ctx["actions"] if k not in agent.TERMINAL), "stop")
+        )
+
+    for i in range(3):
+        assert run(path, plan, active=lambda i=i: len(calls) == i) == "chosen"
+        clock[0] += 440
+    assert run(path, plan) == "stopped"
+    state = json.loads(path.read_text())
+    assert calls == [0, 1, 2, 3]
+    assert state["active_seconds"] == 80
+    assert state["wait_seconds"] == 1320
+    assert len(state["conclusion"]["basis"]) == 3
+
+
+@pytest.mark.parametrize("calls,tools", [(3, 3), (3, 2), (2, 1), (1, 1)])
+def test_dec26_interruption_patterns(tmp_path, clock, calls, tools):
+    path = tmp_path / "session"
+    requests, measurements = [], []
+
+    def plan(ctx, timeout):
+        assert len(ctx["history"]) == len(requests)
+        clock[0] += 12
+        key = next((a for a in ctx["actions"] if a not in agent.TERMINAL), "stop")
+        requests.append(key)
+        return decision(ctx, key)
+
+    def measure(request, timeout):
+        measurements.append(request["method"])
+        clock[0] += 5
+        return observation(request)
+
+    def available():
+        return (len(requests), len(measurements)) != (calls, tools)
+
+    assert run(path, plan, active=available, tool=measure) == (
+        "paused" if calls == tools else "chosen"
+    )
+    clock[0] += 720
+    assert run(path, plan, tool=measure) == "stopped"
+    state = json.loads(path.read_text())
+    assert len(requests) == 4 and len(set(measurements)) == 3
+    assert state["conclusion"]["basis"] == requests[:-1]
+    assert state["wait_seconds"] == 720 and state["active_seconds"] == 63
+
+
+def test_no_budget_reset_or_deadline_extension(tmp_path, clock):
+    path = tmp_path / "session"
+    assert run(path, pytest.fail, active=lambda: False) == "paused"
+    state = json.loads(path.read_text())
+    path.write_text(json.dumps(state | {"deadline": state["deadline"] + 1}))
+    with pytest.raises(ValueError, match="clock"):
+        run(path, pytest.fail)
+    path.write_text(json.dumps(state | {"active_seconds": 600}))
+    assert run(path, pytest.fail) == "expired"
+    assert json.loads(path.read_text())["expiry_reason"] == "active_limit"
+
+
+def test_active_budget_reserves_time_before_another_measurement(tmp_path, clock):
+    def plan(ctx, timeout):
+        clock[0] += 88
+        if len(ctx["history"]) == 2:
+            assert set(ctx["actions"]) == set(agent.TERMINAL)
+            return decision(ctx, "stop")
+        return decision(ctx, next(k for k in ctx["actions"] if k not in agent.TERMINAL))
+
+    def tool(request, timeout):
+        clock[0] += 88
+        return observation(request)
+
+    assert run(tmp_path / "state", plan, tool=tool) == "stopped"
+
+
+def test_capacity_wait_has_absolute_deadline(tmp_path, clock):
+    path = tmp_path / "session"
+    assert run(path, pytest.fail, active=lambda: False) == "paused"
+    clock[0] += 2401
+    assert run(path, pytest.fail) == "expired"
+    assert json.loads(path.read_text())["expiry_reason"] == "wall_limit"
+
+
+def test_legacy_deadline_cannot_be_extended(tmp_path, clock, monkeypatch):
+    path = tmp_path / "session"
+    monkeypatch.delenv("SWARM_DISC010_CLOCK")
+    assert run(path, pytest.fail, active=lambda: False) == "paused"
+    monkeypatch.setenv("SWARM_DISC010_CLOCK", "active-v1")
+    clock[0] += 601
+    assert run(path, pytest.fail) == "expired"
+
+
+def test_terminal_schema_and_complete_synthesis(tmp_path):
+    def planner(ctx, _):
+        if len(ctx["history"]) < 3:
+            return decision(
+                ctx, next(k for k in ctx["actions"] if k not in agent.TERMINAL)
+            )
+        props = agent.decision_schema(ctx["actions"], history=ctx["history"])[
+            "properties"
+        ]
+        assert props["plan"] == {"type": "null"}
+        assert props["basis"]["minItems"] == props["basis"]["maxItems"] == 3
+        assert (
+            props["basis"]["items"]["enum"]
+            == ctx["final_response"]["basis_required_once"]
+        )
+        assert props["summary"]["maxLength"] == ctx["limits"]["summary_chars"] == 2000
+        return decision(ctx, "request_method") | {"summary": "a" * 1500}
+
+    path = tmp_path / "done"
+    assert run(path, planner) == "method_requested"
+    assert len(json.loads(path.read_text())["summary"]) == 1500
+
+
+def test_rejection_records_every_violation_without_response(tmp_path):
+    path = tmp_path / "rejected"
+
+    def planner(ctx, _):
+        if len(ctx["history"]) < 3:
+            return decision(
+                ctx, next(k for k in ctx["actions"] if k not in agent.TERMINAL)
+            )
+        return {
+            "action": "stop",
+            "basis": ["unknown_secret"] * 2,
+            "plan": {"private": "secret"},
+            "summary": "secret" * 400,
+        }
+
+    assert run(path, planner) == "invalid_choice"
+    state = json.loads(path.read_text())
+    assert "secret" not in path.read_text()
+    rejection = state["receipts"][-1]["rejection"]
+    assert rejection["terminal_only"] and rejection["summary_chars"] == 2400
+    assert set(rejection["codes"]) == {
+        "basis.unknown",
+        "basis.duplicate",
+        "basis.incomplete",
+        "plan.must_be_null",
+        "summary.over_limit",
+    }
+    assert len(state["history"]) == 3
+    assert run(path, lambda *_: pytest.fail()) == "invalid_choice"

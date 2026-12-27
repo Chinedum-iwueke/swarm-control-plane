@@ -1,0 +1,26 @@
+[Unit]
+Description=Publish permission-filtered Research Intelligence context for DISC-010
+After=network-online.target
+ConditionPathExists=!/home/omenka/.local/state/invariance-swarm/alpha-autonomy.paused
+
+[Service]
+Type=oneshot
+User=root
+Group=omenka
+LoadCredential=endpoint:/etc/invariance-swarm/disc010-api-url
+LoadCredential=token:/etc/invariance-swarm/disc010-orchestrator.token
+ExecStart=/usr/bin/python3 -IB /opt/invariance/disc010-evidence/publish.py
+UMask=0027
+TimeoutStartSec=90
+Nice=15
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/etc/invariance-swarm/disc010-evidence.d

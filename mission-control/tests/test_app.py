@@ -430,71 +430,13 @@ def test_dashboard_refresh_preserves_research_scroll_position(
     assert "navigate(state.activeView, { resetScroll: false });" in script
 
 
-def test_investor_walkthrough_api_discloses_unavailable_canonical_steps(
-    settings: MissionControlSettings,
-) -> None:
-    fake = FakeControlPlane()
-    with TestClient(create_app(settings, control_plane=fake)) as client:
-        response = client.get("/api/investor-walkthrough")
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["schema_version"] == "mission-control-investor-walkthrough-v1"
-    assert payload["status"] == "incomplete"
-    assert payload["total_steps"] == 5
-    assert fake.venue_event_query == {
-        "environment": "demo",
-        "venue": "bybit",
-        "replay_id": None,
-    }
-
-
-def test_investor_walkthrough_journal_binds_current_projection(
-    settings: MissionControlSettings,
-) -> None:
+def test_retired_walkthrough_is_absent(settings: MissionControlSettings) -> None:
     with TestClient(create_app(settings, control_plane=FakeControlPlane())) as client:
-        projection = client.get("/api/investor-walkthrough").json()
-        stale = client.post(
-            "/api/investor-walkthrough/sessions",
-            json={
-                "walkthrough_digest": "f" * 64,
-                "ready_steps": projection["ready_steps"],
-                "total_steps": 5,
-            },
-        )
-        started = client.post(
-            "/api/investor-walkthrough/sessions",
-            json={
-                "walkthrough_digest": projection["walkthrough_digest"],
-                "ready_steps": projection["ready_steps"],
-                "total_steps": 5,
-            },
-        )
-        session_id = started.json()["id"]
-        observed = client.post(
-            f"/api/investor-walkthrough/sessions/{session_id}/observations",
-            json={
-                "step_id": "workflow",
-                "kind": "question",
-                "elapsed_ms": 500,
-                "note": "Which record proves this workflow is current?",
-            },
-        )
-        finished = client.post(
-            f"/api/investor-walkthrough/sessions/{session_id}/finish",
-            json={
-                "status": "completed",
-                "elapsed_ms": 900,
-                "summary": "Unavailable records were disclosed.",
-            },
-        )
-        sessions = client.get("/api/investor-walkthrough/sessions").json()
-
-    assert stale.status_code == 409
-    assert started.status_code == 200
-    assert observed.json()["kind"] == "question"
-    assert finished.json()["status"] == "completed"
-    assert sessions["sessions"][0]["id"] == session_id
+        for path in ("/?walkthrough=1", "/static/app.js", "/static/styles.css"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert "walkthrough" not in response.text.lower()
+        assert all("investor-walkthrough" not in route.path for route in client.app.routes)
 
 
 def test_dashboard_reports_local_mission_control_presence(
@@ -562,13 +504,14 @@ def test_execution_workspace_is_environment_explicit_and_digest_safe(
     with TestClient(create_app(settings, control_plane=FakeControlPlane())) as client:
         html = client.get("/").text
         script = client.get("/static/app.js").text
+        demo = client.get("/static/demo.js").text
 
     for environment in ("shadow", "demo", "live"):
         assert f'data-execution-environment="{environment}"' in html
     assert "renderExecution" in script
     assert "machineInventory" in script
-    assert "vps1-execution" in script
-    assert "exec2-lagos" not in script
+    assert "vps1-execution" in demo
+    assert "exec2-lagos" not in script + demo
     assert "Date.parse(agent.last_heartbeat_at)" in script
     assert 'return agent.presence || "unknown"' in script
     assert "receipt_digest" in script
@@ -1423,3 +1366,21 @@ def test_chat_mandates_require_explicit_approval(settings: MissionControlSetting
         response = client.post(path, json=payload, headers={"X-Hermes-Intent": "founder-action"})
         assert response.json()["status"] == "active"
         assert approvals == [("pending", payload)]
+
+
+def test_interface_compression_keeps_events_and_api_separate(settings):
+    with TestClient(create_app(settings, control_plane=FakeControlPlane())) as client:
+        for path in ("/", "/static/app.js", "/static/styles.css", "/static/graph-explorer.js"):
+            response = client.get(path, headers={"Accept-Encoding": "gzip"})
+            assert response.status_code == 200
+            assert response.headers["content-encoding"] == "gzip"
+            assert "Accept-Encoding" in response.headers["vary"]
+            assert response.headers["cache-control"] == "no-store"
+            plain = client.get(path, headers={"Accept-Encoding": "gzip;q=0, identity"})
+            assert "content-encoding" not in plain.headers
+            assert plain.content == response.content
+        assert 'id="close-inspector"' in client.get("/").text
+        assert "content-encoding" not in client.get("/api/dashboard").headers
+        part = client.get("/static/app.js", headers={"Range": "bytes=0-1500"})
+        assert part.status_code == 206
+        assert "content-encoding" not in part.headers

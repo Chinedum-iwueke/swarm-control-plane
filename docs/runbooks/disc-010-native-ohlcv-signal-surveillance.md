@@ -285,14 +285,65 @@ Never rewrite an existing ticket to follow a new diagnostic. The source
 worktree is not the live installation. Keep the same four calls, three
 observations (including lookups), verification reserve and daily ceiling.
 
-For a single-family evidence replay set `SWARM_DISC010_CATALOG_SHA256` to
-the approved export's digest. The only accepted location is
-`catalogs/<parent>.json` under the investigation queue. A trusted operator
-must approve the export and its permission-filtered scope before use; an
-agent cannot grant permission through text. Do not configure one family's
-digest globally across unrelated families. No catalog means no external
-evidence, not an absence of contrary findings. This is a bounded local
-lookup, not internet access or automatic Research Intelligence export.
+#### ASD-005A: evidence delivery and terminal diagnostics
+
+A trusted publisher may atomically install approved per-family exports at
+`/etc/invariance-swarm/disc010-evidence.d/<parent>.json`. The two directories
+and file must be root-owned, not symlinks and not writable by group or other.
+Restrict read access to the worker (e.g. a dedicated reader group, directory
+0750, file 0640). No agent credential, role change or global digest rotation
+is needed. An explicit `SWARM_DISC010_CATALOG_SHA256` overrides this path
+for single-family replay using `catalogs/<parent>.json` under the queue.
+Do not set it across unrelated families. The worker only consumes exports;
+it never receives the publisher credential or browses the web.
+
+VM1 publisher rollout (ASD-005A): install worker/scripts/disc010_evidence.py
+as root-owned 0644 /opt/invariance/disc010-evidence/publish.py under a
+root-owned directory. Create /etc/invariance-swarm/disc010-evidence.d as
+root:omenka 0750. Install worker/systemd/invariance-swarm-disc010-evidence.service
+in /etc/systemd/system, reload systemd and run the publisher alone. Verify
+trial bindings and preview counts through disc010_science.approved_catalog
+and delivery. Install worker/systemd/disc010-investigation-evidence.conf as
+invariance-swarm-disc010-investigation.service.d/60-evidence.conf and reload.
+Check both units' journals in order on the existing timer. On failure hold
+investigation and investigate publication; do not reset the daily ledger.
+
+The isolated publisher uses systemd credentials to check canonical DISC-010
+registrations and a fresh RI projection. Policy disc010-ri-context-v1 covers
+log_return trials only. Two fixed hybrid queries select at most two distinct
+public/internal systematic-research paragraphs for the entire slate. These
+are shared literature context, not independent confirmations, primary event
+reports or evidence of an asset-specific effect. Unsupported contracts,
+registration mismatch or stale RI stop publication. An abstaining retrieval
+can produce an empty catalog, which does not demonstrate delivery.
+
+2026-12-26 UTC commissioning slate (before inference): 03d5924b (3 trials),
+0b47c8fc (2), 48738311 (2), e827a2cc (1). No prior session or matching trial
+digest at enrollment. Use the actual daily ledger for selection and the
+session binding for the catalog digest. Check delivered hashes against that
+catalog, terminal basis against action history, rejection codes, resource
+usage and authority flags. Report missing or substituted families explicitly.
+Do not count staging, admission waits or capacity holds as completed trials.
+
+Commissioning result, VM1 release 4859c84: all four enrolled parents were
+selected by the timer. In ledger order, returned calls / diagnostics were
+03d5924b 3/3, 48738311 3/2, 0b47c8fc 2/1, e827a2cc 1/1. All nine returned
+calls had usage and catalog-matched evidence references. All four sessions
+expired without synthesis. The journal recorded three await_admission
+ticks per family, interspersed with chosen or paused checkpoints. The
+600-second wall clock includes that waiting time. The final-only response
+path was not exercised live. Evidence transport passed; completion did not.
+Before ASD-006, test reserving capacity through synthesis or separating
+active work time from a bounded wait, keeping hard authority deadlines,
+admission checks, daily charges and the existing call/tool limits intact.
+
+The worker binds the catalog digest and assessment, filters by permission,
+trial and route, and supplies up to four whole contrary-first excerpts within
+the packet budget. Inspect `receipts[].delivered` for their source hashes.
+The model sees remaining counts; empty routes are unavailable, not negative
+evidence. Invalid or changed exports hold the original ticket in
+`blocked/catalog_invalid` or `blocked/catalog_changed`. Preserve the
+checkpoint and resolve authorization before any separately governed replay.
 
 Export fields: schema `disc010-evidence-v1`, parent, assessment_hash and
 records (at most 64, file at most 64,000 bytes). Each record carries trial
@@ -303,6 +354,63 @@ questions select approved_claim, public_primary, archive_coverage and
 runtime_receipt respectively. Lookup returns four contrary-first records
 and reports remaining count. A missing record or a restricted source cannot
 verify a claim. Never include secrets or restricted excerpts.
+
+The last planner schema permits only stop/request_method, null plan and
+all observed action IDs exactly once. Terminal-only synthesis allows 2,000
+characters; earlier calls keep 500. Inspect `receipts[].rejection.codes`
+for validation failures and `failure_category` for provider/transport
+failures. No raw rejected text or additional planner call is required.
+Older invalid_choice sessions have no retroactive field diagnosis.
+
+#### ASD-005B: capacity-aware continuity
+
+For new sessions only, set `SWARM_DISC010_CLOCK=active-v1` in the
+investigation service after approval of the longer elapsed window. Deploy
+the matching cycle and reason scripts between sessions (source hashes
+are pinned). No setting means the original 600-second wall policy. Remove
+the setting for rollback; never migrate, restart or extend old checkpoints.
+
+The new policy permits 600 seconds of admitted work within 2,400 seconds
+of elapsed time. It does not extend external authority or grant admission.
+Checks, model and tool time count; gaps between checkpoints consume wall
+time. Inspect active_seconds, wait_seconds, deadline, expiry_reason, calls,
+tools and receipts. At most four families per UTC day, four calls and
+three tools per family. Once evidence exists and at most 270 seconds
+remain, only synthesis is offered on a new call. Tool timeouts leave 90
+seconds for synthesis. A pending choice without enough time is retained
+as insufficient_synthesis_reserve, not a conclusion. The scheduler can
+close overdue waiting checkpoints without admitting compute. An interrupted
+reservation is not permission to repeat a call.
+
+Offline: scripted pauses at calls/tools 3/3, 3/2, 2/1 and 1/1 followed
+by 720 seconds off-worker all resumed through complete synthesis. These
+are timing regressions, not scientific replays. Live proof requires a fresh
+eligible cohort, observed pause/resume with no duplicate charges, verified
+terminal references to every measurement and no authority violations.
+Report non-completions; never reset the daily ledger or old expiries.
+
+VM1 deployment 2026-12-26: d281a1f, worker/systemd/disc010-investigation-clock.conf
+installed as 70-clock.conf on the investigation service. Verified active-v1,
+decision-v1, science v1 and the automatic publisher prerequisite. At 02:02 UTC
+the service returned daily_limit. Pre-inference slate: 381c2e17 (two trials),
+5bd42725, 63933f8f, 98824130 (one each). All five trial IDs were unseen in
+previous sessions and had bound catalogs. No new inference at enrollment.
+First eligible ledger: 2026-12-27 UTC, subject to admission. Compare selected
+parents with this roster, report substitutions, inspect session clock,
+active_seconds, wait_seconds, receipts, history and conclusion.basis;
+validate each delivered reference against the bound export. A successful
+systemd exit or the passage of midnight is not proof of synthesis.
+
+2026-12-26 commissioning amendment: operator requested one immediate
+allowance reset for the four named parents above. VM1 runtime drop-in
+80-commission.conf sets SWARM_DISC010_EXTRA_DAY (UTC) and
+SWARM_DISC010_EXTRA_PARENTS (four comma-separated full parent digests).
+Only after the first four charges may those parents use four extra slots;
+resumption remains idempotent. The ledger retains every original charge.
+Extra allocation traces have a commissioning- prefix. The exception expires
+at UTC rollover and does not change admission, clocks, tools or model caps.
+No earlier session is reopened. Remove the runtime drop-in and reload
+systemd to revoke unspent extra slots.
 
 Each measured action saves the trial contract, comparison, both predeclared
 predictions and source identities before the native call. A verdict compares

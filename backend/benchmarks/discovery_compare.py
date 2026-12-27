@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from time import monotonic
 
@@ -73,21 +74,84 @@ def write(path, body):
         json.dump(body, f, indent=2)
 
 
-def infer(path, prompt, shape):
-    binding = digest([MODEL, EFFORT, prompt, shape])
-    if path.exists():
-        result = read(path)
-        if result.get("binding") != binding or result.get("status") != "complete":
-            raise ValueError(f"Inspect prior reservation: {path.name}")
-        return result["answer"]
-    write(path, {"binding": binding, "status": "reserved"})
+def failure_category(stderr, events):
+    errors = " ".join(
+        str(e.get("message", e.get("error", "")))
+        for e in events
+        if e.get("type") in ("error", "turn.failed")
+    )
+    detail = (errors + " " + stderr).lower()
+    for category, markers in (
+        (
+            "authentication",
+            (
+                "unauthorized",
+                "invalid_api_key",
+                "token_expired",
+                "token has expired",
+                "refresh_token_reused",
+                "not logged in",
+                "invalid_grant",
+                "please log in",
+                "401 unauthorized",
+                '"status":401',
+            ),
+        ),
+        (
+            "capacity",
+            ("usage limit", "quota exceeded", "rate limit", "rate_limit_exceeded"),
+        ),
+        (
+            "runtime_incompatible",
+            (
+                "failed to load models cache",
+                "unknown feature",
+                "unexpected argument",
+                "missing field `base_instructions`",
+            ),
+        ),
+        (
+            "model_unavailable",
+            ("model_not_found", "model_not_in_accessible_catalog", "unsupported model"),
+        ),
+        ("schema", ("invalid_json_schema", "invalid schema")),
+        ("transport", ("connection", "timed out", "stream disconnected")),
+    ):
+        if any(marker in detail for marker in markers):
+            return category
+    return "process"
+
+
+def runtime():
+    binary = Path(
+        os.environ.get("SWARM_CODEX_BINARY", "/opt/invariance/codex-0.177.1/codex")
+    )
+    if (
+        not binary.is_absolute()
+        or not binary.is_file()
+        or not os.access(binary, os.X_OK)
+    ):
+        raise RuntimeError("runtime_missing")
+    return str(binary.resolve())
+
+
+def _execute(binary, model, effort, prompt, shape, timeout):
+    try:
+        return _invoke(binary, model, effort, prompt, shape, timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("timeout") from None
+    except (FileNotFoundError, PermissionError):
+        raise RuntimeError("runtime_missing") from None
+
+
+def _invoke(binary, model, effort, prompt, shape, timeout):
     with tempfile.TemporaryDirectory() as tmp:
         spec = Path(tmp) / "schema.json"
         write(spec, shape)
         start = monotonic()
         result = subprocess.run(
             [
-                "codex",
+                binary,
                 "exec",
                 "--ignore-user-config",
                 "--ephemeral",
@@ -98,6 +162,8 @@ def infer(path, prompt, shape):
                     for flag in [
                         "apps",
                         "plugins",
+                        "remote_plugin",
+                        "code_mode",
                         "image_generation",
                         "browser_use",
                         "computer_use",
@@ -113,10 +179,10 @@ def infer(path, prompt, shape):
                 "-c",
                 'web_search="disabled"',
                 "-c",
-                f'model_reasoning_effort="{EFFORT}"',
+                f'model_reasoning_effort="{effort}"',
                 "--skip-git-repo-check",
                 "--model",
-                MODEL,
+                model,
                 "--output-schema",
                 str(spec),
                 "--json",
@@ -126,21 +192,28 @@ def infer(path, prompt, shape):
             input=prompt,
             text=True,
             capture_output=True,
-            timeout=240,
+            timeout=timeout,
             check=False,
         )
-        events = [json.loads(line) for line in result.stdout.splitlines()]
-        if result.returncode or not events or events[-1]["type"] != "turn.completed":
-            print(
-                [e.get("message", "")[:220] for e in events if e["type"] == "error"][
-                    -1:
-                ]
-            )
-            raise RuntimeError("Incomplete inference: " + path.name)
+        try:
+            events = [json.loads(line) for line in result.stdout.splitlines()]
+        except ValueError:
+            raise RuntimeError(failure_category(result.stderr, [])) from None
+        if not all(isinstance(event, dict) for event in events):
+            raise RuntimeError("runtime_incompatible")
+        if (
+            result.returncode
+            or not events
+            or events[-1].get("type") != "turn.completed"
+        ):
+            raise RuntimeError(failure_category(result.stderr, events))
         items = [e["item"] for e in events if e["type"] == "item.completed"]
         for item in items:
             if item["type"] == "error" and item.get("message", "").startswith(
-                "Skill descriptions were shortened to fit the 2% skills context budget."
+                (
+                    "Skill descriptions were shortened to fit the 2% skills context budget.",
+                    "Code Mode is unavailable because code-mode host is disabled.",
+                )
             ):
                 continue
             if item["type"] not in ("reasoning", "agent_message"):
@@ -148,20 +221,67 @@ def infer(path, prompt, shape):
         answer = json.loads(
             [i["text"] for i in items if i["type"] == "agent_message"][-1]
         )
-        record = {
-            "status": "complete",
-            "binding": binding,
-            "answer": answer,
-            "model": MODEL,
-            "effort": EFFORT,
-            "seconds": round(monotonic() - start, 2),
-            "usage": events[-1]["usage"],
-        }
-        temp = path.with_suffix(".part")
-        write(temp, record)
-        temp.replace(path)
-        print(path.name, record["seconds"], flush=True)
-        return answer
+        return answer, events[-1]["usage"], round(monotonic() - start, 2)
+
+
+@lru_cache(maxsize=8)
+def preflight(binary, model, effort, home, binary_stamp, auth_stamp):
+    # Process-local cache: never reuse a probe after changing clients or login files.
+    answer, usage, _ = _execute(
+        binary,
+        model,
+        effort,
+        "No tools. Return status OK.",
+        schema(status={"type": "string", "enum": ["OK"]}),
+        60,
+    )
+    if answer != {"status": "OK"}:
+        raise RuntimeError("runtime_incompatible")
+    return usage
+
+
+def check_runtime():
+    binary = runtime()
+    home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve()
+    auth = home / "auth.json"
+    preflight(
+        binary,
+        MODEL,
+        EFFORT,
+        str(home),
+        Path(binary).stat().st_mtime_ns,
+        auth.stat().st_mtime_ns if auth.exists() else None,
+    )
+    return binary
+
+
+def infer(path, prompt, shape, *, replay_only=False):
+    binding = digest([MODEL, EFFORT, prompt, shape])
+    if path.exists():
+        result = read(path)
+        if result.get("binding") != binding or result.get("status") != "complete":
+            raise ValueError(f"Inspect prior reservation: {path.name}")
+        return result["answer"]
+    if replay_only:
+        raise ValueError(f"Missing replay receipt: {path.name}")
+    binary = check_runtime()
+    write(path, {"binding": binding, "status": "reserved", "binary": binary})
+    answer, usage, seconds = _execute(binary, MODEL, EFFORT, prompt, shape, 240)
+    record = {
+        "binary": binary,
+        "status": "complete",
+        "binding": binding,
+        "answer": answer,
+        "model": MODEL,
+        "effort": EFFORT,
+        "seconds": seconds,
+        "usage": usage,
+    }
+    temp = path.with_suffix(".part")
+    write(temp, record)
+    temp.replace(path)
+    print(path.name, record["seconds"], flush=True)
+    return answer
 
 
 def blind_cards(group, answers):

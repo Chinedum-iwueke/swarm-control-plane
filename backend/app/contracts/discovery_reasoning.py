@@ -71,6 +71,9 @@ def bind_reasoning(candidate, context):
         ) from exc
     if contrast.program not in PROGRAMS:
         raise ValueError("unknown discovery program")
+    investigation = context.get("research_intelligence", {}).get("investigation")
+    if investigation and investigation["program"] != contrast.program:
+        raise ValueError("investigation program mismatch")
     if contrast.primary_prediction == contrast.rival_prediction:
         raise ValueError("predictions must differ on the same observable")
     try:
@@ -118,6 +121,14 @@ def bind_reasoning(candidate, context):
     }
     if not cited:
         raise ValueError("candidate evidence outside supplied citations")
+    if investigation:
+        mechanism_ids = {
+            obj for window in investigation["roles"]["mechanism"]
+            for obj in investigation["window_objects"][window]
+        }
+        pairs = set(zip(candidate["evidence_object_ids"],candidate["evidence_digests"],strict=True))
+        if not pairs <= allowed or not any(obj in mechanism_ids for obj, _ in pairs):
+            raise ValueError("investigated candidate requires bound mechanism evidence")
     seen = set()
     for choice in contrast.decisions:
         if choice.classification == "retained_requirement":

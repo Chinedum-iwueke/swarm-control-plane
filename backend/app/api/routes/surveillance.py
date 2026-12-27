@@ -65,6 +65,14 @@ def poll(
     return poll_source(db, source_id, payload)
 
 
+@router.get("/funnel")
+def surveillance_funnel(db: Annotated[Session, Depends(get_db)],
+                        days: int = Query(7, ge=1, le=30),
+                        offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
+    from app.services.external_research import funnel
+    return funnel(db, days=days, offset=offset, limit=limit)
+
+
 @router.get("/candidates", response_model=list[SurveillancePublicationResponse])
 def candidates(
     db: Annotated[Session, Depends(get_db)],
@@ -82,7 +90,10 @@ def candidates(
 
 @router.get("/candidates/{publication_id}/replay")
 def replay(publication_id: UUID, db: Annotated[Session, Depends(get_db)]):
-    return replay_publication(db, publication_id)
+    from app.services.external_research import funnel
+    receipt = replay_publication(db, publication_id)
+    matches = funnel(db, publication_id=publication_id)["items"]
+    return {**receipt, "daily_trace": matches[0] if matches else None}
 
 
 @router.post(

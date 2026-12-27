@@ -135,3 +135,22 @@ database in an isolated one-off container. The Mac backup restored into
 a temporary package, matched the old manifest and imported successfully.
 Production stayed on the new release. No host reboot, physical Mac sleep
 test, live rollback or extended availability soak was performed.
+
+## Direct Mac access commissioned 2026-12-26
+
+On the configured Mac use http://127.0.0.1:8792/?view=work directly.
+The user LaunchAgent `local.mission-control.vm2-direct` starts at login.
+It runs `mission-control/vm2/mac-direct.py` installed as
+`~/.local/lib/mc-direct/relay.py` and opens SSH on demand. Keep the private
+network connected. Port 8792 is reserved for this service on that Mac.
+The manual connect script above is for other operator workstations.
+
+The dedicated Mac key `~/.ssh/mc-vm2-only` is restricted on VM2 to the
+Mac private address and a forced nc command for mission.sock. No shell
+or forwarding is permitted. Treat local access to 8792 as operator access.
+Check `~/.local/lib/mc-direct/errors.log` if the connection fails.
+To disable, unload the login agent with
+`launchctl bootout gui/$(id -u)/local.mission-control.vm2-direct`,
+move its plist out of ~/Library/LaunchAgents and terminate any remaining
+dedicated SSH master. For revocation remove only the corresponding
+mc-vm2-mac-only public key entry on VM2 and verify existing sessions ended.

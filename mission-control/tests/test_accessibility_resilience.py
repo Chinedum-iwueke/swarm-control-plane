@@ -40,3 +40,16 @@ def test_static_asset_performance_budgets() -> None:
 def test_no_service_worker_can_serve_stale_authority_state() -> None:
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "serviceWorker.register" not in script
+
+
+def test_shell_event_handlers_have_targets_and_features_stay_deferred():
+    import re
+
+    html = (STATIC / "index.html").read_text()
+    app = (STATIC / "app.js").read_text()
+    for target in re.findall(r'^document\.getElementById\("([^"]+)"\)\.addEventListener', app, re.M):
+        assert f'id="{target}"' in html, target
+    for feature in ("graph-explorer", "library-reader", "demo"):
+        assert f'import("./{feature}.js")' in app
+        assert f'/static/{feature}.js' not in html
+        assert (STATIC / f"{feature}.js").is_file()

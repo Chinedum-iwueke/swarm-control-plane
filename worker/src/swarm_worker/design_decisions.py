@@ -42,11 +42,30 @@ def bind_decisions(plan, decisions, evidence_digests, retained=None):
            for key, value in (retained or {}).get(section, {}).items()}
     if not values:
         raise ValueError("Design decisions need complete scientific documents")
-    seen, records = set(), []
+    # Report the whole coverage failure in one pass. Never echo arbitrary model
+    # strings into a diagnostic which can enter the next correction prompt.
+    seen, duplicates, unknown = set(), set(), []
+    for i, item in enumerate(decisions):
+        for j, path in enumerate(item["paths"]):
+            if path not in values:
+                unknown.append(f"decisions[{i}].paths[{j}]")
+            elif path in seen:
+                duplicates.add(path)
+            else:
+                seen.add(path)
+    defects = []
+    for label, items in (("duplicate", sorted(duplicates)), ("unknown", unknown),
+                         ("missing", sorted(set(values) - seen))):
+        if items:
+            extra = f" (+{len(items) - 5} more)" if len(items) > 5 else ""
+            defects.append(label + ": " + ", ".join(items[:5]) + extra)
+    if defects:
+        reason = ("Design decisions omit scientific definitions" if seen != set(values)
+                  else "Design decisions have duplicate or unknown definition paths")
+        raise ValueError(reason + "; " + "; ".join(defects))
+    records = []
     for item in decisions:
         paths = item["paths"]
-        if len(set(paths)) != len(paths) or any(p not in values or p in seen for p in paths):
-            raise ValueError("Design decisions have duplicate or unknown definition paths")
         if not set(item["evidence_digests"]).issubset(evidence_digests):
             raise ValueError("Design decision cites evidence outside supplied context")
         if item["classification"] == "empirical_assumption" and not item["evidence_digests"]:
@@ -54,10 +73,7 @@ def bind_decisions(plan, decisions, evidence_digests, retained=None):
         if item["classification"] == "retained_requirement" and any(
                 p not in old or digest(values[p]) != digest(old[p]) for p in paths):
             raise ValueError("A model cannot declare a new choice to be a retained requirement")
-        seen.update(paths)
         records.append({**deepcopy(item), "value_digests": {p: digest(values[p]) for p in paths}})
-    if seen != set(values):
-        raise ValueError("Design decisions omit scientific definitions: " + ", ".join(sorted(set(values)-seen)))
     result = dict(schema_version="prospective-design-decisions-v1", decisions=records,
         scientific_approval=False, execution_authority=False,
         revision_policy="Proposed choices require justification and fresh independent review within current authority. Frozen history and external requirements cannot be silently amended.")

@@ -31,10 +31,7 @@ from .agent_detail import project_agent_detail
 from .config import MissionControlSettings
 from .control_plane import ControlPlaneClient, ControlPlaneError
 from .freshness import build_snapshot_provenance
-from .investor_walkthrough import (
-    WalkthroughJournal,
-    project_investor_walkthrough,
-)
+from .assets import InterfaceCompression
 from .knowledge import KnowledgePolicyError, KnowledgeStore, LocalGraphQueryError
 from .models import (
     ApprovalDecision,
@@ -47,9 +44,6 @@ from .models import (
     ProposalDecision,
     ResearchCycleDecision,
     SurveillanceNomination,
-    WalkthroughObservation,
-    WalkthroughSessionCreate,
-    WalkthroughSessionFinish,
 )
 from .overview_events import (
     EVENT_SCHEMA_VERSION,
@@ -102,10 +96,6 @@ def create_app(
         ),
     )
     browser_event_session = secrets.token_urlsafe(32)
-    walkthrough_journal = WalkthroughJournal(
-        settings.data_root / "investor-walkthrough-sessions.json"
-    )
-
     work_slots = asyncio.Semaphore(settings.overview_event_max_subscribers)
     work_revision = None
 
@@ -150,6 +140,7 @@ def create_app(
         redoc_url=None,
         lifespan=lifespan,
     )
+    app.add_middleware(InterfaceCompression)
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"],
@@ -165,7 +156,6 @@ def create_app(
     app.state.control_plane = client
     app.state.knowledge = store
     app.state.overview_events = overview_events
-    app.state.walkthrough_journal = walkthrough_journal
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
     @app.exception_handler(ControlPlaneError)
@@ -353,83 +343,6 @@ def create_app(
     @app.get("/api/workflows")
     async def workflows(refresh: bool = False) -> dict:
         return project_workflows(await client.dashboard(refresh=refresh))
-
-    async def load_investor_walkthrough(*, refresh: bool = False) -> dict:
-        snapshot, venue_history = await asyncio.gather(
-            client.dashboard(refresh=refresh),
-            client.venue_event_history(environment="demo", venue="bybit"),
-        )
-        return project_investor_walkthrough(
-            snapshot,
-            project_workflows(snapshot),
-            venue_history,
-        )
-
-    @app.get("/api/investor-walkthrough")
-    async def investor_walkthrough(refresh: bool = False) -> dict:
-        return await load_investor_walkthrough(refresh=refresh)
-
-    @app.get("/api/investor-walkthrough/sessions")
-    async def investor_walkthrough_sessions(
-        limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    ) -> dict:
-        return {
-            "schema_version": "mission-control-investor-rehearsal-journal-v1",
-            "sessions": walkthrough_journal.recent(limit),
-        }
-
-    @app.post("/api/investor-walkthrough/sessions")
-    async def start_investor_walkthrough(
-        body: WalkthroughSessionCreate,
-    ) -> dict:
-        current = await load_investor_walkthrough()
-        if (
-            body.walkthrough_digest != current["walkthrough_digest"]
-            or body.ready_steps != current["ready_steps"]
-            or body.total_steps != current["total_steps"]
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail="The walkthrough evidence changed. Refresh before rehearsing.",
-            )
-        return walkthrough_journal.start(
-            body.walkthrough_digest,
-            body.ready_steps,
-            body.total_steps,
-        )
-
-    @app.post("/api/investor-walkthrough/sessions/{session_id}/observations")
-    async def record_investor_walkthrough_observation(
-        session_id: str,
-        body: WalkthroughObservation,
-    ) -> dict:
-        try:
-            return walkthrough_journal.observe(session_id, body.model_dump())
-        except KeyError as exc:
-            raise HTTPException(
-                status_code=404, detail="Rehearsal session not found."
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    @app.post("/api/investor-walkthrough/sessions/{session_id}/finish")
-    async def finish_investor_walkthrough(
-        session_id: str,
-        body: WalkthroughSessionFinish,
-    ) -> dict:
-        try:
-            return walkthrough_journal.finish(
-                session_id,
-                status=body.status,
-                elapsed_ms=body.elapsed_ms,
-                summary=body.summary,
-            )
-        except KeyError as exc:
-            raise HTTPException(
-                status_code=404, detail="Rehearsal session not found."
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/api/research/scientific-fidelity/adjudications")
     async def scientific_adjudication(request: Request) -> dict:

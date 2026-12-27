@@ -6,13 +6,16 @@
     "build:motion": "esbuild frontend/motion-icons.js --bundle --minify --format=iife --outfile=src/hermes_mission_control/static/vendor/motion-icons.js",
     "test:motion": "node frontend/institution-state.test.mjs",
     "build:graph": "esbuild frontend/knowledge-layout.js --bundle --minify --format=iife --outfile=src/hermes_mission_control/static/vendor/knowledge-layout.js",
-    "test:graph": "node frontend/knowledge-layout.test.mjs"
+    "test:graph": "node frontend/knowledge-layout.test.mjs",
+    "test:views": "node scripts/check-lazy-views.cjs",
+    "measure:work": "node scripts/measure-work.cjs"
   },
   "dependencies": {
     "d3-force": "3.0.1",
     "lucide": "0.468.0"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.58.2"
   }
 }

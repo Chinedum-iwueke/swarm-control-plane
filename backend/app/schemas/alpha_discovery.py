@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.contracts.discovery_investigation import Investigation
 from app.schemas.alpha_campaign import AlphaDatasetBinding
 
 _DIGEST = r"^[0-9a-f]{64}$"
@@ -155,7 +156,23 @@ class AcceptedRequirementsSuccessor(StrictModel):
     handoff_digest: str = Field(pattern=_DIGEST)
 
 
+class ExternalSeed(StrictModel):
+    kind: Literal["public_topic", "nomination"]
+    publication_id: uuid.UUID | None = None
+    approval_digest: str | None = Field(default=None, pattern=_DIGEST)
+
+    @model_validator(mode="after")
+    def bound(self):
+        required = self.kind == "nomination"
+        if (self.publication_id is not None) != required or (self.approval_digest is not None) != required:
+            raise ValueError("Only nominated publications require both routing bindings")
+        return self
+
+
 class AlphaResearchMandateCreate(StrictModel):
+    external_seed: ExternalSeed | None = Field(default=None, exclude_if=lambda v: v is None)
+    investigation: Investigation | None = Field(default=None, exclude_if=lambda value: value is None)
+    investigation_mode: Literal["adaptive_v1", "fixed"] = "adaptive_v1"
     accepted_requirements_successor: AcceptedRequirementsSuccessor | None = Field(
         default=None, exclude_if=lambda value: value is None)
     deadline_recovery_parent: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -199,6 +216,19 @@ class AlphaResearchMandateCreate(StrictModel):
 
     @model_validator(mode="after")
     def bounded_authority_window(self):
+        if self.external_seed and (
+            self.investigation or not self.discovery_enabled or self.investigation_mode != "adaptive_v1"
+            or self.budget.maximum_cycles != 1 or self.budget.maximum_parallel_campaigns != 1
+            or self.campaign_activation_policy != "explicit_founder"
+            or len(self.objective)>1000
+        ):
+            raise ValueError("External session requires a single adaptive cycle, explicit activation and at most two hours")
+        if self.investigation and (
+            self.objective != self.investigation.question or not self.discovery_enabled
+            or self.budget.maximum_cycles != 1 or self.campaign_activation_policy != "explicit_founder"
+            or self.deadline_recovery_parent or self.accepted_requirements_successor
+        ):
+            raise ValueError("Investigations require a matching single-cycle explicit discovery mandate")
         if self.accepted_requirements_successor and (
                 self.discovery_enabled or self.campaign_activation_policy != 'explicit_founder'
                 or self.deadline_recovery_parent or self.interrupted_reading_digest
@@ -222,6 +252,8 @@ class AlphaResearchMandateCreate(StrictModel):
         if any(item.tzinfo is None for item in values):
             raise ValueError("mandate and execution clocks must be timezone aware")
         duration = self.valid_until - self.valid_from
+        if self.external_seed and duration > timedelta(hours=2):
+            raise ValueError("External session exceeds two hours")
         maximum = timedelta(days=31 if self.mandate_kind == "canonical_monthly" else 7)
         if duration <= timedelta(0) or duration > maximum:
             if self.mandate_kind == "canonical_monthly":

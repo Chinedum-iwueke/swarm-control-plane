@@ -38,3 +38,16 @@ def test_retained_requirements_must_match_exactly():
     changed['scientific_requirements']['minimum_test_bars'] = 10
     with pytest.raises(ValueError):
         bind_decisions(changed, records, [], PLAN)
+
+
+def test_path_feedback_collects_all_defects_without_echoing_unknown_input():
+    records = deepcopy(DECISIONS) + deepcopy(DECISIONS)
+    records[0]['paths'][1] = 'untrusted model text'
+    records[1]['paths'].pop()
+    with pytest.raises(ValueError) as exc:
+        bind_decisions(PLAN, records, [])
+    detail = str(exc.value)
+    assert 'duplicate: scientific_requirements.minimum_test_bars' in detail
+    assert 'unknown: decisions[0].paths[1]' in detail
+    assert 'missing: scientific_specification.estimator' in detail
+    assert 'untrusted model text' not in detail

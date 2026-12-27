@@ -1,0 +1,42 @@
+{
+  "vm1": {
+    "alpha-capacity-executor@1": "vm1-alpha-research-executor-v2",
+    "alpha-capacity-executor@2": "vm1-alpha-research-executor-capacity-2",
+    "alpha-data-admission": "vm1-alpha-data-admission",
+    "alpha-reviewer@causality": "vm1-alpha-causality-reviewer",
+    "alpha-reviewer@method": "vm1-alpha-method-reviewer",
+    "alpha-reviewer@spec": "vm1-alpha-spec-reviewer",
+    "alpha-strategy-engineer": "vm1-alpha-strategy-engineer",
+    "alpha-strategy-engineer@2": "vm1-alpha-strategy-engineer",
+    "alpha-strategy-engineer@3": "vm1-alpha-strategy-engineer",
+    "alpha-strategy-engineer@4": "vm1-alpha-strategy-engineer",
+    "alpha-strategy-engineer@5": "vm1-alpha-strategy-engineer",
+    "alpha004-intelligence": "vm1-alpha004-research-intelligence-director",
+    "alpha004-representation": "vm1-alpha-data-representation-scientist",
+    "alpha004-researcher": "vm1-alpha004-senior-researcher",
+    "founder-planner": "vm1-founder-intake-planner",
+    "research-memory-steward": "vm1-research-memory-steward",
+    "research-worker": "vm1-research-runner",
+    "worker": "vm1-developer-coder",
+    "worker@2": "vm1-developer-coder",
+    "worker@3": "vm1-developer-coder",
+    "worker@4": "vm1-developer-coder",
+    "worker@5": "vm1-developer-coder",
+    "fleet-probe": "vm1-fleet-observer",
+    "alpha-autonomy-control": null,
+    "alpha-capacity-director": null,
+    "codex-auth-watcher": null
+  },
+  "vm2": {
+    "alpha-campaign-director": null,
+    "alpha-discovery-director": null,
+    "deployment-architect": "vm2-deployment-architect",
+    "derived-state-orchestrator": null,
+    "fleet-probe": "vm2-fleet-observer",
+    "infrastructure-broker": null,
+    "mission-supervisor": null,
+    "research-ingestion-recovery-steward": null,
+    "hermes-telegram-gateway": null
+  },
+  "vps1": {"fleet-probe": "vps1-execution-fleet-observer"}
+}

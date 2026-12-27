@@ -1,0 +1,9 @@
+[Unit]
+Description=Independent Mission Control monitoring and local alert delivery
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.local/bin/mc-monitor sample
+TimeoutStartSec=35
+NoNewPrivileges=yes

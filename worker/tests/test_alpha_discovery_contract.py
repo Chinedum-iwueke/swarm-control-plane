@@ -19,6 +19,52 @@ from swarm_worker.policy import AlphaDiscoveryContract, validate_task_policy
 from swarm_worker.workflows import WorkflowLoader
 
 
+@pytest.mark.parametrize("step", ["rival", "falsification", "assessment"])
+def test_investigation_schema_tracks_controller(step):
+    state = {"step": step, "windows": {"W1": ["id"]}}
+    if step != "rival":
+        state["program"] = "external"
+    context = {"investigation_round": state,
+               "method_design_policy": {"discovery_programs": ["external", "literature"]}}
+    brief = _schema("intelligence", context=context)["properties"]["research_brief"]
+    assert "investigation_program" in brief["required"]
+    assert {"evidence_access", "reading_samples"} <= set(brief["required"])
+    assert brief["properties"]["reading_samples"]["required"] == ["W1"]
+    if step != "rival":
+        assert brief["properties"]["investigation_program"]["enum"] == ["external"]
+    if step == "assessment":
+        assert brief["properties"]["assessment"]["properties"]["windows"]["required"] == ["W1"]
+        assert "investigation_query" not in brief["required"]
+        assert "passage_analysis" not in brief["required"]
+        state["reading_policy"] = "grounded-roles-v1"
+        grounded = _schema("intelligence", context=context)["properties"]["research_brief"]
+        assert "passage_analysis" in grounded["required"]
+        notes = grounded["properties"]["passage_analysis"]
+        assert notes["required"] == ["W1"]
+        assert notes["properties"]["W1"]["properties"]["supports"]["items"]["required"] == [
+            "role", "quote", "inference"]
+    else:
+        assert "investigation_query" in brief["required"]
+
+
+def test_scoped_delivery_retains_evidence_and_all_admitted_instruments():
+    context = {
+        "investigation_round": {"step":"rival"},
+        "datasets":[{"instruments":["ETHUSDT","ADAUSDT"]}],
+        "research_intelligence":{"citations":[{"text":"unchanged"}]},
+        "data_availability":{"panels":[{"instrument":s} for s in ["ETHUSDT","ADAUSDT","BTCUSDT"]]},
+        "lake_catalog":{"discovery_authority":False,"availability":[{"symbol":"ETHUSDT"},{"symbol":"BTCUSDT"}]},
+    }
+    contract = SimpleNamespace(stage="intelligence",context=context)
+    packet = _prompt_context(contract)
+    assert len(packet["data_availability"]["panels"])==2
+    assert len(context["data_availability"]["panels"])==3
+    assert packet["research_intelligence"]==context["research_intelligence"]
+    assert packet["lake_catalog"]["availability"]["rows"]==[["ETHUSDT"]]
+    context["lake_catalog"]["discovery_authority"]=True
+    assert len(_prompt_context(contract)["data_availability"]["panels"])==3
+
+
 def test_new_hypothesis_requires_prospective_contrast_only_for_new_designs():
     context = {"method_design_policy": {
         "discovery_reasoning_version": 1, "discovery_programs": ["literature"],
@@ -70,6 +116,13 @@ def test_new_discovery_handoff_preserves_availability_and_choice_policy():
         assert projected[key] == document['context'][key]
     plan = _schema('representation', context=projected)['properties']['representation_plans']['items']
     assert 'design_decisions' in plan['required']
+    paths = plan['properties']['design_decisions']['items']['properties']['paths']['items']['enum']
+    assert sorted(paths) == sorted(
+        f'{section}.{field}'
+        for section in ('scientific_requirements', 'scientific_specification')
+        for field in plan['properties'][section]['required']
+        if field not in ('schema_version', 'basis_digest')
+    )
     assert 'maxLength' not in plan['properties']['scientific_specification']['properties']['estimator']
     assert 'design_decisions' not in _schema('representation')['properties']['representation_plans']['items']['required']
 

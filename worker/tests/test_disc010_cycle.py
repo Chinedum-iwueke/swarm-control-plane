@@ -43,6 +43,26 @@ def test_daily_reservations_allow_resume_and_reset(tmp_path):
     assert worker.reserve(tmp_path, "e", 86400)
 
 
+def test_date_bound_commissioning_only_charges_named_slate(tmp_path, monkeypatch):
+    parents = [k * 64 for k in "abcd"]
+    original = list("1234")
+    for k in original:
+        assert worker.reserve(tmp_path, k, 100)
+    enqueue(tmp_path, "e" * 64, "needs_independent_review", 1)
+    target = enqueue(tmp_path, parents[0], "inconsistent_incremental_forecast", 2)
+    assert worker.allocate(tmp_path, 100, None)[1] == "daily_limit"
+    monkeypatch.setenv("SWARM_DISC010_EXTRA_DAY", "1970-01-01")
+    monkeypatch.setenv("SWARM_DISC010_EXTRA_PARENTS", ",".join(parents))
+    assert worker.allocate(tmp_path, 100, None)[0] == target
+    assert not worker.reserve(tmp_path, "e" * 64, 100)
+    for k in parents:
+        assert worker.reserve(tmp_path, k, 100)
+        assert worker.reserve(tmp_path, k, 100)
+    assert worker.daily(tmp_path, 100)[1] == original + parents
+    assert not worker.commissioning(86400)
+    assert not worker.reserve(tmp_path, "f" * 64, 100)
+
+
 def test_pending_screens_never_hide_backtests(tmp_path):
     path = tmp_path / "queue.sqlite"
     assert worker.pending_screens(path) is None
@@ -211,6 +231,35 @@ def test_cycle_reentry_and_resume_no_double_reservation(tmp_path, monkeypatch):
     assert worker.daily(tmp_path, worker.time.time())[1] == ["a"]
     (trace,) = (tmp_path / "allocations").glob("*.json")
     assert json.loads(trace.read_text())["selected"] == "a"
+
+
+def test_expired_without_admission_preserves_paid_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "QUEUE", tmp_path)
+    monkeypatch.setattr(worker, "available", lambda: False)
+    ticket = enqueue(tmp_path, "b" * 64, "needs_independent_review", 1)
+    binding = json.loads(ticket.read_text()) | {"diagnostic_hash": "d" * 64}
+    worker.atomic_json(ticket, binding)
+    path = tmp_path / "sessions" / ticket.name
+    state = {
+        "clock": "active-v1",
+        "binding": binding,
+        "started_at": 1,
+        "deadline": 2401,
+        "active_seconds": 51,
+        "calls": 1,
+        "status": "chosen",
+        "choice": {"action": "0:reverse_pair"},
+    }
+    worker.atomic_json(path, state)
+    monkeypatch.setattr(worker.time, "time", lambda: 2400)
+    assert worker.cycle() == "await_admission"
+    monkeypatch.setattr(worker.time, "time", lambda: 2500)
+    assert worker.cycle() == "expired"
+    saved = json.loads(path.read_text())
+    assert saved["choice"] == state["choice"] and saved["calls"] == 1
+    assert saved["wait_seconds"] == 2349 and saved["expiry_reason"] == "wall_limit"
+    assert worker.cycle() == "idle"
+    assert not (tmp_path / "daily").exists()
 
 
 def test_asd003_common_diagnostic_replay():

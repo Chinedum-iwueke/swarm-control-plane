@@ -1,0 +1,112 @@
+#!/usr/bin/python3 -I
+"""VM2 operator entrypoint. Only root-reviewed tickets can start renewal."""
+
+import fcntl
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+BASE = Path("/opt/mc-watch")
+QUEUE = Path("/var/lib/mc-renew")
+TICKETS = Path("/etc/mc-renew")
+
+
+def execute(action, slug, *args):
+    with (BASE / "renewal.py").open("rb") as source:
+        result = subprocess.run(
+            [
+                "/usr/bin/docker",
+                "exec",
+                "-i",
+                "swarm-api",
+                "python",
+                "-",
+                action,
+                slug,
+                *args,
+            ],
+            stdin=source,
+            capture_output=True,
+            check=False,
+            timeout=25,
+        )
+    if result.returncode:
+        error = result.stderr.decode(errors="replace").strip()
+        if re.fullmatch("[A-Za-z_ ]{1,60}", error):
+            print(error, file=sys.stderr)
+        raise RuntimeError("Denied or unavailable")
+    return json.loads(result.stdout)
+
+
+def process(action, slug):
+    if not re.fullmatch("[a-z0-9-]{1,100}", slug):
+        raise ValueError("Invalid service")
+    if action == "plan":
+        print(json.dumps(execute("plan", slug), sort_keys=True))
+        return
+    pending = QUEUE / (slug + ".pending")
+    failed = QUEUE / (slug + ".failed")
+    try:
+        if action == "apply":
+            if (
+                pending.exists()
+                or (QUEUE / "hold").exists()
+                or subprocess.run(
+                    ["/usr/bin/systemctl", "is-active", "--quiet", "mc-renew.timer"],
+                    check=False,
+                ).returncode
+            ):
+                raise RuntimeError("Pending or renewal not enabled")
+            path = TICKETS / (slug + ".json")
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd) as f:
+                meta = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(meta.st_mode)
+                    or meta.st_uid
+                    or meta.st_mode & 0o077
+                    or meta.st_size > 16384
+                ):
+                    raise RuntimeError("Invalid ticket ownership or permissions")
+                ticket = json.load(f)
+            pending.touch(exist_ok=False)
+            result = execute("apply", slug, json.dumps(ticket))
+        elif action == "settle" and pending.exists():
+            result = execute("settle", slug)
+            if result in ("confirmed", "rolled_back", "no_pending_renewal"):
+                pending.unlink()
+                if result != "confirmed":
+                    failed.touch()
+        else:
+            raise RuntimeError("Invalid operation")
+        print(slug, result, flush=True)
+    except Exception:
+        failed.touch()
+        raise
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0:
+        sys.exit("VM2 operator privileges required")
+    os.umask(0o077)
+    lock = (QUEUE / "lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if sys.argv[1:] == ["tick"]:
+        for entry in QUEUE.glob("*.pending"):
+            try:
+                process("settle", entry.stem)
+            except (
+                RuntimeError,
+                ValueError,
+                OSError,
+                subprocess.SubprocessError,
+            ) as exc:
+                print(entry.stem, type(exc).__name__, file=sys.stderr)
+    elif len(sys.argv) == 3 and sys.argv[1] in ("plan", "apply"):
+        process(sys.argv[1], sys.argv[2])
+    else:
+        sys.exit("Use plan SLUG or apply SLUG")

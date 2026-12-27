@@ -69,6 +69,7 @@ from app.contracts import discovery_reasoning
 from app.services.authority import resolve_authority
 from app.services.discovery_portfolio import register_portfolio
 from app.services.evidence import ORCHESTRATOR_ACCESS
+from app.services import discovery_investigation as investigation
 from app.services.graph import digest_document
 from app.services.quantitative_receipt import lake_inventory_summary
 from app.services.retrieval import hybrid_search
@@ -328,6 +329,9 @@ def renew_mandate(
     kind = f"canonical_{payload.cadence}"
     key = f"ALPHA004-{payload.cadence.upper()}-{moment:%Y%m%dT%H%M%S}"
     specification = deepcopy(source.specification)
+    if specification.get("investigation") or specification.get("external_seed"):
+        raise HTTPException(409, "A new objective requires fresh investigation evidence.")
+    specification.setdefault("investigation_mode", "adaptive_v1")
     specification.update(
         {
             "mandate_key": key,
@@ -641,6 +645,8 @@ def _discovery_retrieval_recovery(db, mandate) -> dict:
 
 
 def _discovery_queries(mandate, *, previous_queries=(), recovery=False) -> list[str]:
+    if mandate.specification.get("external_seed"):
+        return [mandate.objective[:1000]]
     columns = {
         column
         for binding in mandate.specification["dataset_bindings"]
@@ -691,6 +697,10 @@ def _discovery_queries(mandate, *, previous_queries=(), recovery=False) -> list[
 
 
 def _discovery_corpus(db, mandate) -> dict:
+    if getattr(mandate, "specification", {}).get("investigation"):
+        from app.services.discovery_investigation import replay_investigation
+
+        return replay_investigation(db, mandate, _navigation_excerpt)
     # Renewing a one-cycle mandate must not reset evidence exploration to the
     # same facets. Read only retained query receipts, never target outcomes.
     history = db.execute(
@@ -710,10 +720,12 @@ def _discovery_corpus(db, mandate) -> dict:
     citations = {}
     receipts = []
     corpus_digest = None
+    adaptive = getattr(mandate, "specification", {}).get("investigation_mode") == "adaptive_v1"
     try:
         for query in queries:
             retrieval = hybrid_search(
-                db, HybridRetrievalRequest(query=query, limit=6), ORCHESTRATOR_ACCESS
+                db, HybridRetrievalRequest(query=query, limit=6),
+                investigation.DISCOVERY_ACCESS if adaptive else ORCHESTRATOR_ACCESS
             )
             current_digest = retrieval["corpus_digest"]
             if corpus_digest is not None and corpus_digest != current_digest:
@@ -727,10 +739,16 @@ def _discovery_corpus(db, mandate) -> dict:
                     "corpus_digest": current_digest,
                 }
             )
-            navigation = [hit for hit in retrieval["hits"] if _navigation_excerpt(hit["text"])]
-            receipts[-1]["navigation_only_object_ids"] = [str(hit["object_id"]) for hit in navigation]
-            receipts[-1]["passage_selection_policy"] = "discovery-navigation-filter-v1"
-            support = [hit for hit in retrieval["hits"] if not _navigation_excerpt(hit["text"])]
+            if adaptive:
+                support, selection = investigation.select_passages(
+                    [] if retrieval["abstained"] else retrieval["hits"], citations.values(), _navigation_excerpt
+                )
+                receipts[-1].update(selection)
+            else:
+                navigation = [hit for hit in retrieval["hits"] if _navigation_excerpt(hit["text"])]
+                receipts[-1]["navigation_only_object_ids"] = [str(hit["object_id"]) for hit in navigation]
+                receipts[-1]["passage_selection_policy"] = "discovery-navigation-filter-v1"
+                support = [hit for hit in retrieval["hits"] if not _navigation_excerpt(hit["text"])]
             if recovery:
                 excluded = [hit for hit in support if not _recovery_passage_matches(hit["text"], query)
                             or _passage_fingerprint(hit["text"]) in prior_text | selected_text]
@@ -1697,6 +1715,8 @@ def recover_data_admission(
 def queue_founder_idea(
     db: Session, mandate: AlphaResearchMandate, payload: AlphaFounderResearchIdeaCreate
 ) -> AlphaFounderResearchIdea:
+    if getattr(mandate, "specification", {}).get("external_seed"):
+        raise HTTPException(409, "External investigation objective is already bound.")
     if getattr(mandate, 'specification', {}).get('discovery_enabled', True) is not True:
         raise HTTPException(409, 'This mandate does not authorize discovery; retain the idea outside execution until separately authorized.')
     if mandate.status not in {"active", "awaiting_approval"} or not (
@@ -1778,6 +1798,8 @@ def queue_founder_idea(
 def _next_founder_idea(
     db: Session, mandate: AlphaResearchMandate
 ) -> AlphaFounderResearchIdea | None:
+    if getattr(mandate, "specification", {}).get("external_seed"):
+        return None
     queued = db.scalar(
         select(AlphaFounderResearchIdea)
         .where(
@@ -1803,6 +1825,14 @@ def _new_cycle(
 ) -> AlphaDiscoveryCycle | None:
     if getattr(mandate, 'specification', {}).get('discovery_enabled', True) is not True:
         return None
+    external_seed = getattr(mandate, "specification", {}).get("external_seed")
+    if external_seed:
+        if founder_idea or prepared_context or mandate.cycle_count:
+            raise HTTPException(409, "External session cannot replace an existing cycle or objective.")
+        locked = db.scalar(select(AlphaResearchMandate).where(
+            AlphaResearchMandate.id == mandate.id).with_for_update().execution_options(populate_existing=True))
+        if not locked or locked.cycle_count or locked.status != "active" or locked.valid_until <= now():
+            return None
     ordinal = mandate.cycle_count + 1
     context = (
         prepared_context
@@ -1810,6 +1840,23 @@ def _new_cycle(
         else _bounded_context(db, mandate)
     )
     grounding = context.get("research_intelligence", {})
+    if external_seed:
+        from app.services.external_research import external_context
+        try:
+            context["external_session"] = external_context(db, mandate, context, now())
+        except HTTPException:
+            if not db.scalar(select(AlphaDiscoveryEvent.id).where(
+                AlphaDiscoveryEvent.mandate_id == mandate.id,
+                AlphaDiscoveryEvent.event_type == "external_nomination_unavailable").limit(1)):
+                _event(db, mandate, "external_nomination_unavailable", {"cycle_created": False})
+            return None
+        context["method_design_policy"]["discovery_programs"] = ["external"]
+    if founder_idea and grounding.get("investigation"):
+        raise HTTPException(409, "Investigation cannot replace founder or recovery grounding.")
+    if grounding.get("investigation"):
+        context["method_design_policy"]["discovery_programs"] = [
+            grounding["investigation"]["program"]
+        ]
     if grounding.get("abstained") or not grounding.get("citations"):
         grounding_digest = digest_document(grounding)
         existing = db.scalar(select(AlphaDiscoveryEvent.id).where(
@@ -1840,6 +1887,10 @@ def _new_cycle(
                 "novel, or testable with admitted data; otherwise formalize it as a candidate."
             ),
         }
+    if (mandate.specification.get("investigation_mode") == "adaptive_v1"
+            and not grounding.get("investigation")
+            and not (founder_idea and founder_idea.constraints.get("retained_candidate_recovery"))):
+        context = {**context, "investigation_round": investigation.start_investigation(context)}
     cycle_digest = digest_document(
         {
             "mandate_digest": mandate.mandate_digest,
@@ -3379,6 +3430,8 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         if mandate.status != "active":
             return
     cycle.heartbeat_at = moment
+    if cycle.status == "needs_attention" and cycle.next_action == "repair_discovery_evidence_access":
+        return
     pipeline_depth, active_campaigns = _question_pipeline_state(db, mandate)
     if cycle.campaign_id and cycle.status not in _TERMINAL_CYCLE:
         if _mandate_budget_exhausted(mandate) or _discovery_creation_paused(db):
@@ -3523,13 +3576,73 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         cycle.status = "needs_attention"
         cycle.next_action = "review_invalid_intelligence_output"
         return
-    brief = {k: v for k, v in brief.items() if k != "method_evidence_handoff"}
+    brief = {k: v for k, v in brief.items() if k not in {"method_evidence_handoff", "investigation_handoff"}}
     try:
         validate_recall(cycle.context, brief)
     except ValueError:
         cycle.status = "needs_attention"
         cycle.next_action = "review_invalid_prior_result_assessment"
         return
+    if cycle.context.get("investigation_round"):
+        if cycle.context.get("external_session"):
+            from app.services.external_research import external_context
+            try:
+                external_context(db, mandate, cycle.context, moment)
+            except HTTPException:
+                cycle.status = "needs_attention"
+                cycle.next_action = "revalidate_external_nomination"
+                _event(db, mandate, "external_nomination_unavailable", {"cycle_id": str(cycle.id)}, cycle)
+                return
+        if cycle.hypothesis_task_id is not None:
+            brief = cycle.research_brief
+        else:
+            try:
+                contract = intelligence.input_contract
+                if (contract["cycle_id"] != str(cycle.id)
+                        or contract["mandate_digest"] != mandate.mandate_digest
+                        or contract["stage"] != "intelligence"):
+                    raise ValueError("wrong investigation task")
+                following, receipt = investigation.advance(
+                    cycle.context, contract["context"], brief,
+                    lambda request: hybrid_search(db, request, investigation.DISCOVERY_ACCESS,
+                        activity_task_id=intelligence.id), _navigation_excerpt, intelligence.id)
+            except investigation.EvidenceUnavailable as exc:
+                cycle.status = "needs_attention"
+                cycle.next_action = "repair_discovery_evidence_access"
+                _event(db, mandate, "discovery_evidence_access_blocked", {
+                    "task_id": str(intelligence.id), "reason": str(exc),
+                    "step": contract["context"]["investigation_round"]["step"],
+                    "scientific_assessment": False, "search_dispatched": False}, cycle)
+                return
+            except (ValueError, HTTPException, KeyError, TypeError) as exc:
+                cycle.status = "needs_attention"
+                cycle.next_action = "resolve_discovery_investigation"
+                _event(db, mandate, "discovery_investigation_deferred", {
+                    "task_id": str(intelligence.id), "error_type": type(exc).__name__,
+                    "step": intelligence.input_contract.get("context", {}).get("investigation_round", {}).get("step"),
+                }, cycle)
+                return
+            if following is not None:
+                state = following["investigation_round"]
+                task = _task(db, mandate, cycle, "intelligence", following,
+                    task_number=f"A4-{str(mandate.id)[:8]}-{cycle.ordinal:03d}-I{len(state['queries'])+1}")
+                cycle.intelligence_task_id = task.id
+                cycle.next_action = "await_investigation_" + state["step"]
+                _event(db, mandate, "discovery_investigation_advanced", {
+                    "checkpoint_digest": digest_document(following),
+                    "search_count": len(state["queries"]),
+                    "session_key": following.get("external_session", {}).get("session_key"),
+                    "previous_task": str(intelligence.id), "task_id": str(task.id),
+                    "step": state["step"], "window_count": len(state["windows"])}, cycle)
+                return
+            brief = {**brief, "investigation_handoff": receipt}
+            cycle.research_brief = brief
+            _event(db, mandate, "discovery_investigation_assessed", {
+                "receipt_digest": receipt["receipt_digest"], "status": receipt["summary"]["status"],
+                "task_id": str(intelligence.id)}, cycle)
+            if receipt["summary"]["status"] == "insufficient":
+                _portfolio_and_campaign(db, mandate, cycle, [])
+                return
     saved = (getattr(cycle, "research_brief", None) or {}).get("method_evidence_handoff")
     if saved:
         brief = {**brief, "method_evidence_handoff": saved}

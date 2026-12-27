@@ -52,6 +52,25 @@ def proposal():
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
+def test_investigation_requires_matching_program_and_mechanism(program, proposal):
+    candidate, context = proposal
+    candidate["discovery_reasoning"]["program"] = program
+    study = {
+        "program": program,
+        "roles": {"mechanism": ["W1"]},
+        "window_objects": {"W1": ["passage"]},
+    }
+    context["research_intelligence"]["investigation"] = study
+    assert not bind_reasoning(candidate, context)["scientific_approval"]
+    study["window_objects"]["W1"] = ["other"]
+    with pytest.raises(ValueError, match="bound mechanism"):
+        bind_reasoning(candidate, context)
+    study["program"] = next(p for p in PROGRAMS if p != program)
+    with pytest.raises(ValueError, match="program mismatch"):
+        bind_reasoning(candidate, context)
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
 def test_every_program_binds_provisional_values_without_approval(program, proposal):
     candidate, context = proposal
     candidate["discovery_reasoning"]["program"] = program

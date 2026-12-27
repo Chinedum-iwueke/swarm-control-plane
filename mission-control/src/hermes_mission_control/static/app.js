@@ -3,13 +3,9 @@ const requestedView = new URLSearchParams(window.location.search).get("view");
 const allowedResearchModes = new Set(["ask", "explore", "library"]);
 const requestedResearchMode = new URLSearchParams(window.location.search).get("workspace");
 const requestedApproval = new URLSearchParams(window.location.search).get("approval");
-const requestedWalkthrough = new URLSearchParams(window.location.search).get("walkthrough") === "1";
 const requestedLibrarySource = new URLSearchParams(window.location.search).get("source");
 const requestedLibraryKind = new URLSearchParams(window.location.search).get("sourceKind");
 const requestedLibraryCitation = new URLSearchParams(window.location.search).get("cite");
-const GRAPH_CANVAS_WIDTH = 1200;
-const GRAPH_CANVAS_HEIGHT = 720;
-const GRAPH_LABELED_NODE_TYPES = new Set(["claim", "hypothesis", "research_candidate", "method"]);
 const state = {
   dashboard: null,
   activeView: allowedViews.has(requestedView) ? requestedView : "command",
@@ -80,14 +76,39 @@ const state = {
   venueEventsLoading: false,
   venueEventsError: null,
   venueEventsRequestId: 0,
-  investorWalkthrough: null,
-  walkthroughSession: null,
-  walkthroughStartedAt: null,
-  walkthroughCompletedSteps: new Set(),
-  walkthroughCurrentStepId: null,
-  requestedWalkthroughOpened: false,
 };
-restoreGraphViewState();
+// ES modules initialize once, including their controls and event listeners.
+async function openLibrarySource(...args) {
+  try {
+    const reader = await import("./library-reader.js");
+    return await reader.openLibrarySource(...args);
+  } catch (error) {
+    toast("Reader unavailable: " + error.message);
+  }
+}
+
+let graphRequest = 0;
+async function showGraph(rootId, refresh = false) {
+  const requestId = ++graphRequest;
+  try {
+    const graph = await import("./graph-explorer.js");
+    if (requestId !== graphRequest || state.researchMode !== "explore") return;
+    if (rootId) return await graph.queryGraphRoot(rootId);
+    if (!refresh && state.graphData) return graph.renderGraph(state.graphData);
+    await graph.loadGraph();
+  } catch (error) {
+    toast("Graph unavailable: " + error.message);
+  }
+}
+
+function loadGraph() {
+  if (state.activeView === "knowledge" && state.researchMode === "explore") return showGraph(null, true);
+  state.graphData = null;
+}
+
+function queryGraphRoot(id) {
+  return showGraph(id);
+}
 
 const intentHeaders = {
   "Content-Type": "application/json",
@@ -107,7 +128,6 @@ document.querySelectorAll(".open-intake-copy").forEach((button) => {
   button.addEventListener("click", () => openIntake(button.textContent.includes("mission") ? "mission" : "task"));
 });
 document.getElementById("open-intake").addEventListener("click", () => openIntake("task"));
-document.getElementById("open-investor-walkthrough").addEventListener("click", openInvestorWalkthrough);
 document.getElementById("refresh").addEventListener("click", loadDashboard);
 document.getElementById("refresh-activity").addEventListener("click", loadDashboard);
 document.getElementById("refresh-workflows").addEventListener("click", () => loadWorkflows({ refresh: true }));
@@ -129,17 +149,6 @@ document.getElementById("library-kind").addEventListener("change", () => {
   loadLibraryCatalog();
 });
 document.getElementById("refresh-library").addEventListener("click", loadLibraryCatalog);
-document.getElementById("library-reader-back").addEventListener("click", closeLibraryReader);
-document.getElementById("library-load-more").addEventListener("click", loadNextLibraryRange);
-document.getElementById("library-load-all").addEventListener("click", () => loadAllLibraryRanges());
-document.getElementById("library-find-form").addEventListener("submit", findInLibraryDocument);
-document.querySelectorAll("[data-library-unit]").forEach((button) => {
-  button.addEventListener("click", () => switchLibraryUnit(button.dataset.libraryUnit));
-});
-document.getElementById("refresh-graph").addEventListener("click", loadGraph);
-document.getElementById("graph-presentation").addEventListener("click", toggleGraphPresentation);
-document.getElementById("graph-presentation-exit").addEventListener("click", () => toggleGraphPresentation(false));
-document.getElementById("graph-find").addEventListener("input", scheduleGraphSearch);
 document.getElementById("execution-environments").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-execution-environment]");
   if (!button) return;
@@ -172,47 +181,6 @@ document.getElementById("mission-segments").addEventListener("click", (event) =>
   document.querySelectorAll("#mission-segments button").forEach((item) => item.classList.toggle("active", item === button));
   renderMissions();
 });
-document.querySelectorAll("[data-graph-view]").forEach((button) => {
-  button.addEventListener("click", () => {
-    state.graphView = button.dataset.graphView;
-    document.querySelectorAll("[data-graph-view]").forEach((item) => {
-      const active = item === button;
-      item.classList.toggle("active", active);
-      item.setAttribute("aria-pressed", String(active));
-    });
-    if (state.graphData) renderGraph(state.graphData);
-  });
-});
-document.getElementById("graph-query-form").addEventListener("submit", querySelectedGraphNode);
-document.getElementById("graph-path-form").addEventListener("submit", queryGraphPath);
-document.getElementById("graph-clear-path").addEventListener("click", clearGraphPath);
-document.getElementById("graph-scope").addEventListener("change", (event) => {
-  state.graphScope = event.target.value;
-  state.graphSelectedId = null;
-  state.graphPath = [];
-  saveGraphViewState();
-  loadGraph();
-});
-document.querySelectorAll("[data-graph-extent]").forEach((button) => {
-  button.addEventListener("click", () => {
-    state.graphExtent = button.dataset.graphExtent;
-    document.querySelectorAll("[data-graph-extent]").forEach((item) => {
-      const active = item === button;
-      item.classList.toggle("active", active);
-      item.setAttribute("aria-pressed", String(active));
-    });
-    saveGraphViewState();
-    if (state.graphExtent === "global") loadGraph();
-    else if (state.graphSelectedId) queryGraphRoot(state.graphSelectedId);
-  });
-});
-["graph-project", "graph-as-of", "graph-direction", "graph-depth", "graph-predicate", "graph-object-type"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", () => {
-    saveGraphViewState();
-    if (state.graphExtent === "global" && state.graphScope === "canonical") loadGraph();
-    else if (id === "graph-object-type" && state.graphData) renderGraph(state.graphData);
-  });
-});
 document.querySelectorAll("[data-research-mode]").forEach((button) => {
   button.addEventListener("click", () => setResearchMode(button.dataset.researchMode));
   button.addEventListener("keydown", (event) => navigateResearchTabs(event, button));
@@ -244,7 +212,6 @@ document.querySelectorAll("[data-approval-view]").forEach((button) => button.add
   renderApprovals();
 }));
 
-document.getElementById("walkthrough-finding-form").addEventListener("submit", submitWalkthroughFinding);
 document.querySelectorAll("[data-close-dialog]").forEach((button) => {
   button.addEventListener("click", () => button.closest("dialog")?.close());
 });
@@ -560,213 +527,11 @@ function navigate(view, { resetScroll = true } = {}) {
   if (view === "command") url.searchParams.delete("view");
   else url.searchParams.set("view", view);
   window.history.replaceState({}, "", url);
+  renderActiveView();
   if (resetScroll) window.scrollTo({ top: 0, behavior: "smooth" });
   if (view === "work" && !state.demo) loadConversations();
-  if (view === "workflows" && !state.workflows) loadWorkflows();
-  if (view === "autonomy") {
-    if (!state.workflows) loadWorkflows();
-    else renderAutonomy();
-  }
+  if (["workflows", "autonomy", "command"].includes(view) && state.dashboard) void loadWorkflows({ silent: true });
   if (view === "execution" && !state.venueEvents) loadVenueEvents();
-  if (view === "research") window.loadCandidateBlockers?.();
-}
-
-async function openInvestorWalkthrough() {
-  const coach = document.getElementById("walkthrough-coach");
-  coach.hidden = false;
-  document.getElementById("walkthrough-coach-body").innerHTML = '<div class="walkthrough-loading" role="status">Loading canonical walkthrough evidence…</div>';
-  if (state.demo) {
-    state.investorWalkthrough = demoWalkthroughBoundary();
-    renderInvestorWalkthrough();
-    return;
-  }
-  try {
-    state.investorWalkthrough = await request("/api/investor-walkthrough?refresh=true");
-    renderInvestorWalkthrough();
-  } catch (error) {
-    document.getElementById("walkthrough-coach-body").innerHTML = `<div class="walkthrough-error" role="alert"><strong>Walkthrough evidence unavailable</strong><p>${escapeHtml(error.message)}</p><button class="secondary" type="button" data-walkthrough-retry>Retry</button><button class="text-button" type="button" data-walkthrough-close>Close</button></div>`;
-    document.querySelector("[data-walkthrough-retry]").onclick = openInvestorWalkthrough;
-    document.querySelector("[data-walkthrough-close]").onclick = closeInvestorWalkthrough;
-  }
-}
-
-function demoWalkthroughBoundary() {
-  return {
-    schema_version: "mission-control-investor-walkthrough-v1",
-    status: "demonstration_only",
-    ready_steps: 0,
-    total_steps: 5,
-    steps: [],
-    claim_boundary: "Demonstration mode contains illustrative UI data and cannot be used as investor rehearsal evidence. Reconnect to the canonical control plane.",
-  };
-}
-
-function renderInvestorWalkthrough() {
-  const projection = state.investorWalkthrough;
-  const body = document.getElementById("walkthrough-coach-body");
-  if (!projection) return;
-  if (projection.status === "demonstration_only") {
-    body.innerHTML = `<div class="walkthrough-heading"><div><p class="section-kicker">Investor walkthrough</p><h2>Canonical evidence required</h2></div><button class="icon-button" type="button" data-walkthrough-close aria-label="Close walkthrough" title="Close">×</button></div><p>${escapeHtml(projection.claim_boundary)}</p><button class="command" type="button" data-walkthrough-reconnect>Reconnect to control plane</button>`;
-    body.querySelector("[data-walkthrough-close]").onclick = closeInvestorWalkthrough;
-    body.querySelector("[data-walkthrough-reconnect]").onclick = () => { window.location.href = window.location.pathname; };
-    return;
-  }
-  if (!state.walkthroughSession) {
-    const steps = projection.steps || [];
-    body.innerHTML = `<div class="walkthrough-heading"><div><p class="section-kicker">Investor walkthrough</p><h2>Evidence-backed system tour</h2></div><button class="icon-button" type="button" data-walkthrough-close aria-label="Close walkthrough" title="Close">×</button></div>
-      <div class="walkthrough-readiness ${projection.status}"><strong>${projection.ready_steps}/${projection.total_steps} steps ready</strong><span>${projection.status === "ready" ? "A complete canonical path is available." : "Missing steps will be disclosed, never simulated."}</span></div>
-      <ol class="walkthrough-preview">${steps.map((step) => `<li class="${step.status}"><span>${step.ordinal}</span><div><strong>${escapeHtml(step.title)}</strong><small>${step.status === "ready" ? `${step.evidence.length} evidence ${step.evidence.length === 1 ? "record" : "records"}` : escapeHtml(step.unavailable_reason)}</small></div></li>`).join("")}</ol>
-      <p class="walkthrough-boundary">${escapeHtml(projection.claim_boundary)}</p>
-      <button class="command" type="button" data-walkthrough-start>Start bounded rehearsal</button>`;
-    body.querySelector("[data-walkthrough-close]").onclick = closeInvestorWalkthrough;
-    body.querySelector("[data-walkthrough-start]").onclick = startInvestorWalkthrough;
-    return;
-  }
-  const steps = projection.steps || [];
-  const current = steps.find((step) => step.id === state.walkthroughCurrentStepId)
-    || steps.find((step) => !state.walkthroughCompletedSteps.has(step.id));
-  if (!current) {
-    finishInvestorWalkthrough();
-    return;
-  }
-  state.walkthroughCurrentStepId = current.id;
-  const completed = state.walkthroughCompletedSteps.size;
-  const unavailable = current.status === "unavailable";
-  body.innerHTML = `<div class="walkthrough-heading"><div><p class="section-kicker">Bounded rehearsal</p><h2>Step ${current.ordinal} of ${projection.total_steps}</h2></div><button class="icon-button" type="button" data-walkthrough-close aria-label="Hide walkthrough" title="Hide">×</button></div>
-    <div class="walkthrough-progress" aria-label="${completed} of ${projection.total_steps} steps completed"><span style="width:${Math.round(completed / projection.total_steps * 100)}%"></span></div>
-    <section class="walkthrough-current ${current.status}"><span class="walkthrough-step-number">${current.ordinal}</span><div><h3>${escapeHtml(current.title)}</h3><p>${escapeHtml(current.prompt)}</p></div></section>
-    ${unavailable ? `<div class="walkthrough-disclosure" role="status"><strong>Canonical step unavailable</strong><span>${escapeHtml(current.unavailable_reason)}</span></div>` : `<p class="walkthrough-evidence-count">${current.evidence.length} canonical evidence ${current.evidence.length === 1 ? "record" : "records"} linked</p>`}
-    <div class="walkthrough-actions"><button class="secondary" type="button" data-walkthrough-open ${unavailable ? "disabled" : ""}>Open evidence</button><button class="command" type="button" data-walkthrough-complete>${unavailable ? "Acknowledge unavailable" : "Step understood"}</button></div>
-    <div class="walkthrough-footer"><button class="text-button" type="button" data-walkthrough-finding>Record a finding</button><button class="text-button" type="button" data-walkthrough-end>End rehearsal</button></div>`;
-  body.querySelector("[data-walkthrough-close]").onclick = closeInvestorWalkthrough;
-  body.querySelector("[data-walkthrough-open]").onclick = () => openWalkthroughStep(current);
-  body.querySelector("[data-walkthrough-complete]").onclick = () => completeWalkthroughStep(current);
-  body.querySelector("[data-walkthrough-finding]").onclick = () => openWalkthroughFinding(current.id);
-  body.querySelector("[data-walkthrough-end]").onclick = () => finishInvestorWalkthrough("abandoned");
-}
-
-async function startInvestorWalkthrough() {
-  const projection = state.investorWalkthrough;
-  try {
-    state.walkthroughSession = await request("/api/investor-walkthrough/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        walkthrough_digest: projection.walkthrough_digest,
-        ready_steps: projection.ready_steps,
-        total_steps: projection.total_steps,
-      }),
-    });
-    state.walkthroughStartedAt = performance.now();
-    state.walkthroughCompletedSteps = new Set();
-    state.walkthroughCurrentStepId = projection.steps[0]?.id || null;
-    renderInvestorWalkthrough();
-  } catch (error) {
-    toast(error.message);
-    await openInvestorWalkthrough();
-  }
-}
-
-async function recordWalkthroughObservation(stepId, kind, note = null) {
-  if (!state.walkthroughSession) return;
-  await request(`/api/investor-walkthrough/sessions/${encodeURIComponent(state.walkthroughSession.id)}/observations`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ step_id: stepId, kind, elapsed_ms: walkthroughElapsed(), note }),
-  });
-}
-
-async function openWalkthroughStep(step) {
-  try {
-    await recordWalkthroughObservation(step.id, "opened");
-  } catch (error) {
-    toast(`Rehearsal timing was not retained: ${error.message}`);
-  }
-  if (step.id === "command") {
-    navigate("command");
-  } else if (step.id === "workflow") {
-    if (!state.workflows) await loadWorkflows();
-    openWorkflow(step.entity_id);
-  } else if (step.id === "agent") {
-    navigate("agents");
-    await openAgent(step.entity_id);
-  } else if (step.id === "backtest") {
-    navigate("research");
-    openBacktest(step.entity_id);
-  } else if (step.id === "venue") {
-    navigate("execution");
-    state.executionEnvironment = "demo";
-    document.querySelectorAll("[data-execution-environment]").forEach((button) => {
-      const active = button.dataset.executionEnvironment === "demo";
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-pressed", String(active));
-    });
-    await loadVenueEvents();
-    openVenueEvent(step.entity_id);
-  }
-}
-
-async function completeWalkthroughStep(step) {
-  try {
-    await recordWalkthroughObservation(step.id, "completed", step.status === "unavailable" ? step.unavailable_reason : null);
-    state.walkthroughCompletedSteps.add(step.id);
-    const next = state.investorWalkthrough.steps.find((item) => !state.walkthroughCompletedSteps.has(item.id));
-    state.walkthroughCurrentStepId = next?.id || null;
-    renderInvestorWalkthrough();
-  } catch (error) {
-    toast(error.message);
-  }
-}
-
-function openWalkthroughFinding(stepId) {
-  const dialog = document.getElementById("walkthrough-finding-dialog");
-  const form = document.getElementById("walkthrough-finding-form");
-  form.reset();
-  form.elements.step_id.value = stepId;
-  dialog.showModal();
-  window.setTimeout(() => form.elements.kind.focus(), 0);
-}
-
-async function submitWalkthroughFinding(event) {
-  event.preventDefault();
-  const form = new FormData(event.target);
-  try {
-    await recordWalkthroughObservation(form.get("step_id"), form.get("kind"), String(form.get("note")).trim());
-    document.getElementById("walkthrough-finding-dialog").close();
-    toast("Rehearsal finding retained.");
-  } catch (error) {
-    toast(error.message);
-  }
-}
-
-async function finishInvestorWalkthrough(status = "completed") {
-  if (!state.walkthroughSession) return;
-  try {
-    await request(`/api/investor-walkthrough/sessions/${encodeURIComponent(state.walkthroughSession.id)}/finish`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status,
-        elapsed_ms: walkthroughElapsed(),
-        summary: status === "completed" ? `${state.walkthroughCompletedSteps.size} walkthrough steps reviewed.` : "Rehearsal ended before every step was reviewed.",
-      }),
-    });
-    toast(status === "completed" ? "Investor rehearsal retained." : "Partial rehearsal retained.");
-    state.walkthroughSession = null;
-    state.walkthroughStartedAt = null;
-    state.walkthroughCompletedSteps = new Set();
-    closeInvestorWalkthrough();
-  } catch (error) {
-    toast(error.message);
-  }
-}
-
-function walkthroughElapsed() {
-  return Math.max(0, Math.round(performance.now() - (state.walkthroughStartedAt || performance.now())));
-}
-
-function closeInvestorWalkthrough() {
-  document.getElementById("walkthrough-coach").hidden = true;
 }
 
 const composer = document.getElementById("conversation-message");
@@ -899,7 +664,9 @@ async function loadConversations() {
   if (state.demo) return;
   const version = ++listVersion;
   try {
-    const items = await request("/api/conversations");
+    const pending = initialThreads;
+    initialThreads = null;
+    const items = (pending && await pending) || await request("/api/conversations");
     if (version !== listVersion) return;
     state.conversations = items;
     if (!composingNew && !items.some((item) => item.id === state.activeConversationId)) {
@@ -1307,7 +1074,6 @@ async function transitionConversation(action) {
 
 function setResearchMode(mode, { focus = false } = {}) {
   if (!allowedResearchModes.has(mode)) return;
-  const previousMode = state.researchMode;
   state.researchMode = mode;
   document.querySelectorAll("[data-research-mode]").forEach((button) => {
     const active = button.dataset.researchMode === mode;
@@ -1324,7 +1090,7 @@ function setResearchMode(mode, { focus = false } = {}) {
   if (mode === "ask") url.searchParams.delete("workspace");
   else url.searchParams.set("workspace", mode);
   window.history.replaceState({}, "", url);
-  if (mode === "explore" && state.graphData && previousMode !== mode) renderGraph(state.graphData);
+  if (mode === "explore") void showGraph();
   if (mode === "library" && !state.libraryCatalog) loadLibraryCatalog();
 }
 
@@ -1371,7 +1137,7 @@ async function loadDashboard({ silent = false, incremental = false } = {}) {
       document.getElementById("health-dot").classList.remove("ok");
     }
     const base = incremental && state.dashboard?.projection_version;
-    const response = state.demo ? demoDashboard() : await request(base
+    const response = state.demo ? (await import("./demo.js")).demoDashboard() : await request(base
       ? "/api/dashboard?since=" + encodeURIComponent(base)
       : (state.dashboard ? "/api/dashboard?refresh=true" : "/api/dashboard"), {cache:"no-store"});
     try {
@@ -1382,18 +1148,14 @@ async function loadDashboard({ silent = false, incremental = false } = {}) {
     state.dashboardFetchedAt = Date.now();
     state.dashboardRefreshError = null;
     window.InstitutionMotion?.observe(state.dashboard);
-    if (state.demo) loadDemoConversation();
+    if (state.demo) (await import("./demo.js")).loadDemoConversation();
     renderConnectionStatus();
     document.getElementById("demo-banner").hidden = !state.demo;
-    if (silent) renderActiveView();
-    else renderAll();
-    if (!incremental || state.activeView === "workflows") await loadWorkflows({ silent: true });
-    if (!state.demo && !state.graphData) await loadGraph();
-    else if (state.demo && !state.graphData) renderGraph(state.dashboard.graph);
     if (!silent) navigate(state.activeView, { resetScroll: false });
-    if (requestedWalkthrough && !state.requestedWalkthroughOpened) {
-      state.requestedWalkthroughOpened = true;
-      await openInvestorWalkthrough();
+    else renderActiveView({ background: true });
+    if (requestedApproval && !state.requestedApprovalOpened) renderApprovals();
+    if (silent && ["command", "workflows", "autonomy"].includes(state.activeView) && (!incremental || state.activeView === "workflows")) {
+      void loadWorkflows({ silent: true });
     }
     if (!state.demo) startOverviewEvents();
   } catch (error) {
@@ -1490,36 +1252,36 @@ function stopOverviewEvents() {
   state.overviewReconnectTimer = null;
 }
 
-function renderAll() {
-  renderCommand();
-  renderAutonomy();
-  renderActivity();
-  renderWorkflows();
-  renderMissions();
-  renderTasks();
-  renderProposals();
-  renderApprovals();
-  renderAgents();
-  renderInfrastructure();
-  renderExecution();
-  renderResearch();
-  renderNotes();
-  renderArtifacts();
-  renderResearchWorkspaceStatus();
-  renderResearchContext();
-  setResearchMode(state.researchMode);
+// Keep global badges current without building every hidden table on each event.
+function renderActiveView({ background = false } = {}) {
+  const data = state.dashboard;
+  if (!data) return;
+  const view = state.activeView;
+  const active = data.operation_summary?.active_total ?? (data.operations || []).filter(
+    item => ["queued", "waiting_approval", "running", "blocked", "stalled"].includes(item.state)
+  ).length;
+  document.getElementById("activity-count").textContent = active;
+  document.getElementById("activity-active-count").textContent = `${active} active`;
+  document.getElementById("activity-status").classList.toggle("has-work", active > 0);
+  document.getElementById("approval-count").textContent = (data.approvals || []).filter(item => item.status === "pending").length;
+  document.getElementById("proposal-count").textContent = (data.proposals || []).filter(item => item.status === "proposed").length;
+  document.getElementById("note-count").textContent = (data.operational_notes || []).filter(item => item.status !== "resolved").length;
   renderSnapshotAge();
-}
-
-function renderActiveView() {
-  if (!state.dashboard) return;
-  if (state.activeView === "command") {
-    renderCommand();
-    renderActivity();
-  } else if (state.activeView === "autonomy") renderAutonomy();
-  else if (state.activeView === "activity") renderActivity();
-  else if (state.activeView === "workflows") renderWorkflows();
-  renderSnapshotAge();
+  if (background && !["command", "autonomy", "activity", "workflows"].includes(view)) return;
+  const renderers = {
+    command: renderCommand, autonomy: renderAutonomy, activity: renderActivity,
+    workflows: renderWorkflows, missions: renderMissions, tasks: renderTasks,
+    proposals: renderProposals, approvals: renderApprovals, agents: renderAgents,
+    infrastructure: renderInfrastructure, execution: renderExecution,
+    research: renderResearch, notes: renderNotes, evidence: renderArtifacts,
+  };
+  renderers[view]?.();
+  if (view === "knowledge") {
+    renderResearch({ knowledgeOnly: true });
+    renderResearchWorkspaceStatus();
+    renderResearchContext();
+    setResearchMode(state.researchMode);
+  }
 }
 
 function renderActivity() {
@@ -1528,10 +1290,6 @@ function renderActivity() {
   const activeStates = new Set(["queued", "waiting_approval", "running", "blocked", "stalled"]);
   const active = operations.filter((item) => activeStates.has(item.state));
   const recent = operations.filter((item) => !activeStates.has(item.state)).slice(0, 50);
-  const activeCount = Number(summary.active_total ?? active.length);
-  document.getElementById("activity-count").textContent = activeCount;
-  document.getElementById("activity-active-count").textContent = `${activeCount} active`;
-  document.getElementById("activity-status").classList.toggle("has-work", activeCount > 0);
   document.getElementById("activity-live-label").textContent = `${active.length} ${active.length === 1 ? "operation" : "operations"}`;
   document.getElementById("activity-summary").innerHTML = [
     metric(active.filter((item) => item.state === "running").length, "Running", "Fresh execution heartbeats"),
@@ -1545,6 +1303,9 @@ function renderActivity() {
   document.getElementById("activity-recent").innerHTML = recent.length
     ? recent.map(operationRow).join("")
     : empty("No terminal operation receipts yet.");
+  document.querySelectorAll("#activity [data-operation-id]").forEach((row) => {
+    row.onclick = () => openOperation(row.dataset.operationId);
+  });
 }
 
 function operationRow(operation) {
@@ -1566,7 +1327,6 @@ function operationRow(operation) {
 
 function renderNotes() {
   const notes = state.dashboard?.operational_notes || [];
-  document.getElementById("note-count").textContent = notes.filter((item) => item.status !== "resolved").length;
   document.getElementById("note-list").innerHTML = notes.length ? notes.map((note) => `
     <article class="proposal-row" data-note-id="${note.id}">
       <div class="proposal-main">
@@ -1630,6 +1390,16 @@ async function transitionNote(note, action) {
   await loadDashboard();
 }
 
+function renderCommandFlow(data) {
+  document.getElementById("active-execution").innerHTML = renderWorkflowFlow(state.workflows, data);
+  document.querySelectorAll("#command [data-operation-id]").forEach((button) => {
+    button.onclick = () => openOperation(button.dataset.operationId);
+  });
+  document.querySelectorAll("#command [data-workflow-id]").forEach((button) => {
+    button.onclick = () => openWorkflow(button.dataset.workflowId);
+  });
+}
+
 function renderCommand() {
   const data = state.dashboard;
   const tasks = data.tasks || [];
@@ -1652,13 +1422,7 @@ function renderCommand() {
 
   document.getElementById("machine-strip").innerHTML = machineCells(machines);
   document.getElementById("mission-pulse").innerHTML = missionPulse(tasks);
-  document.getElementById("active-execution").innerHTML = renderWorkflowFlow(state.workflows, data);
-  document.querySelectorAll("[data-operation-id]").forEach((button) => {
-    button.onclick = () => openOperation(button.dataset.operationId);
-  });
-  document.querySelectorAll("[data-workflow-id]").forEach((button) => {
-    button.onclick = () => openWorkflow(button.dataset.workflowId);
-  });
+  renderCommandFlow(data);
   document.getElementById("fleet-summary").innerHTML = fleetRows(machines);
   renderVenueSummary(data.execution_telemetry);
   document.getElementById("recent-proof").innerHTML = proofRows(tasks, data.artifacts || []);
@@ -1671,13 +1435,13 @@ async function loadWorkflows({ refresh = false, silent = false } = {}) {
   if (state.workflowLoading) return;
   state.workflowLoading = true;
   try {
-    state.workflows = state.demo ? demoWorkflowProjection() : await request(`/api/workflows${refresh ? "?refresh=true" : ""}`);
+    state.workflows = state.demo ? (await import("./demo.js")).demoWorkflowProjection() : await request(`/api/workflows${refresh ? "?refresh=true" : ""}`);
     const items = state.workflows?.items || [];
     if (!items.some((item) => item.instance_id === state.selectedWorkflowId)) {
       state.selectedWorkflowId = items[0]?.instance_id || null;
     }
     if (!silent || state.activeView === "workflows") renderWorkflows();
-    if (state.activeView === "command") renderCommand();
+    if (state.activeView === "command" && state.dashboard) renderCommandFlow(state.dashboard);
     if (state.activeView === "autonomy") renderAutonomy();
   } catch (error) {
     if (!silent) toast(error.message);
@@ -2007,8 +1771,6 @@ function renderAttention() {
     items.push({ severity: "info", title: task.title, detail: `Queued · ${relativeTime(task.updated_at)}`, task });
   });
   document.getElementById("attention-count").textContent = items.length;
-  document.getElementById("approval-count").textContent = (data.approvals || []).filter((item) => item.status === "pending").length;
-  document.getElementById("proposal-count").textContent = (data.proposals || []).filter((item) => item.status === "proposed").length;
   document.getElementById("attention-list").innerHTML = items.length ? items.map((item, index) => `
     <button class="attention-item ${item.severity}" data-attention="${index}">
       <span class="attention-bar"></span>
@@ -2551,7 +2313,7 @@ async function loadVenueEvents() {
   renderExecutionEventHistory();
   try {
     if (state.demo) {
-      state.venueEvents = demoVenueEventHistory();
+      state.venueEvents = (await import("./demo.js")).demoVenueEventHistory();
     } else {
       const query = environment === "all" ? "" : `?environment=${encodeURIComponent(environment)}`;
       state.venueEvents = await request(`/api/execution/events${query}`);
@@ -3094,10 +2856,12 @@ function renderProposalMandatePanel(preferredMandateId = null) {
   }
 }
 
-function renderResearch() {
-  renderBacktests();
-  if (!state.demo) loadBacktests();
-  window.loadCandidateBlockers?.();
+function renderResearch({ knowledgeOnly = false } = {}) {
+  if (!knowledgeOnly) {
+    renderBacktests();
+    if (!state.demo) loadBacktests();
+    window.loadCandidateBlockers?.();
+  }
   if (!state.dashboard) return;
   const tasks = (state.dashboard.tasks || []).filter((task) => task.task_type === "research_experiment");
   const cycles = state.dashboard.research_cycles || [];
@@ -3168,6 +2932,7 @@ function renderResearch() {
       await loadDashboard();
     };
   });
+  if (knowledgeOnly) return;
   const lifecycleSubjects = new Map();
   lifecycleItems.forEach((item) => {
     const key = `${item.subject_type}:${item.subject_id}`;
@@ -3335,6 +3100,7 @@ function renderResearch() {
       const replay = await request(`/api/research/surveillance/${element.dataset.surveillanceId}/replay`);
       openInspector("Surveillance provenance", replay.external_id, `
         <div class="inspector-section"><p class="section-kicker">Citation replay</p><h3>${escapeHtml(replay.publication_status)}</h3><p>${replay.exact_replay ? "Fetch receipt and publication identity are available." : "Fetch receipt is unavailable; candidate cannot advance."}</p><div class="entity-meta"><span class="mono">${escapeHtml(replay.content_digest)}</span><span>${escapeHtml(replay.canonical_url)}</span></div></div>
+        ${replay.daily_trace ? `<div class="inspector-section"><p class="section-kicker">Daily research</p><h3>${escapeHtml(humanize(replay.daily_trace.status))}</h3><p>${escapeHtml(replay.daily_trace.owner)} · ${Number(replay.daily_trace.age_hours)}h since ingestion</p><div class="mono">${replay.daily_trace.daily_cycle_ids.map(escapeHtml).join(", ")}</div></div>` : ""}
         <div id="daily-nomination"></div>`);
       const candidate = surveillanceCandidates.find((item) => item.id === element.dataset.surveillanceId);
       const panel = document.getElementById("daily-nomination");
@@ -3868,7 +3634,7 @@ function renderResearchWorkspaceStatus() {
   const blocked = state.dashboard?.blocked_artifacts || {};
   const graphReady = Boolean(graph.projection_version);
   element.innerHTML = `
-    <div><span>Projection</span><strong>${escapeHtml(graph.projection_version || "Unavailable")}</strong><small>${graphReady ? "Current bounded read model" : "Graph evidence unavailable"}</small></div>
+    <div><span>Projection</span><strong>${escapeHtml(graph.projection_version || (state.graphData ? "Unavailable" : "Not loaded"))}</strong><small>${graphReady ? "Bounded read model" : state.graphData ? "Graph evidence unavailable" : "Open Explore to load"}</small></div>
     <div><span>Visible graph</span><strong>${(graph.nodes || []).length.toLocaleString()} / ${(graph.edges || []).length.toLocaleString()}</strong><small>Nodes / relationships</small></div>
     <div><span>Qualified domains</span><strong>${domains.length.toLocaleString()}</strong><small>Authorized research curricula</small></div>
     <div><span>Ingestion attention</span><strong>${Number(blocked.total || 0).toLocaleString()}</strong><small>Blocked or quarantined artifacts</small></div>`;
@@ -4024,27 +3790,6 @@ function openCopilotSource(source) {
   });
 }
 
-async function loadGraph() {
-  try {
-    if (state.demo) {
-      renderGraph(state.dashboard?.graph || { nodes: [], edges: [], scope: "demonstration" });
-      return;
-    }
-    state.graphExtent = "global";
-    const graph = state.graphScope === "canonical"
-      ? await request("/api/knowledge/graph/landscape", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(graphLandscapeFilters()),
-      })
-      : await request("/api/knowledge/graph?scope=private&limit=100");
-    renderGraph(graph);
-    saveGraphViewState();
-  } catch (error) {
-    document.getElementById("graph").innerHTML = empty(`Knowledge graph unavailable: ${error.message}`);
-  }
-}
-
 async function loadLibraryCatalog() {
   const container = document.getElementById("library-catalog");
   if (!container) return;
@@ -4110,1062 +3855,6 @@ function renderLibraryPagination(pagination) {
       loadLibraryCatalog();
     };
   });
-}
-
-async function openLibrarySource(kind, id, { citation = null, updateUrl = true } = {}) {
-  const data = state.libraryCatalog || {};
-  const item = kind === "canonical"
-    ? (data.canonical || []).find((source) => String(source.id) === String(id))
-    : (data.private || []).find((source) => String(source.id) === String(id));
-  state.libraryListScroll = document.getElementById("library-catalog").scrollTop;
-  document.getElementById("library-browser").hidden = true;
-  const reader = document.getElementById("library-reader");
-  reader.hidden = false;
-  document.getElementById("library-reader-title").textContent = item?.title || "Loading source…";
-  document.getElementById("library-reader-status").innerHTML = '<span class="reader-loading">Loading authorized content…</span>';
-  document.getElementById("library-document").innerHTML = '<p class="stage-empty">Resolving source lineage and first text range…</p>';
-  if (updateUrl) updateLibrarySourceUrl(kind, id, citation);
-  if (state.demo) {
-    renderUnavailableDemoSource(item, kind, id);
-    return;
-  }
-  state.libraryReader = { kind, id, item, unit: "line", ranges: [], outline: [], find: "", loading: false };
-  try {
-    await fetchLibraryRangeAt(1, { reset: true });
-    renderLibraryReader();
-    if (citation) await jumpToLibraryCitation(citation);
-    document.getElementById("library-reader-title").focus?.();
-  } catch (error) {
-    document.getElementById("library-reader-status").innerHTML = '<span class="quality-label uncertain">Unavailable</span>';
-    document.getElementById("library-document").innerHTML = empty(`Source content unavailable: ${error.message}`);
-  }
-}
-
-function sourceContentUrl(reader, start) {
-  const parameters = new URLSearchParams({ start: String(start), limit: String(reader.unit === "page" ? 5 : 200) });
-  if (reader.kind === "canonical") parameters.set("unit", reader.unit);
-  return `/api/knowledge/sources/${reader.kind}/${encodeURIComponent(reader.id)}/content?${parameters}`;
-}
-
-async function fetchLibraryRangeAt(start, options = {}) {
-  const reader = state.libraryReader;
-  if (!reader || reader.loading) return null;
-  reader.loading = true;
-  try {
-    const response = await request(sourceContentUrl(reader, start));
-    if (options.reset) reader.ranges = [];
-    reader.ranges.push(response);
-    reader.outline = response.outline || reader.outline;
-    reader.source = response;
-    return response;
-  } finally {
-    reader.loading = false;
-  }
-}
-
-async function loadNextLibraryRange() {
-  const next = state.libraryReader?.ranges.at(-1)?.range?.next_start;
-  if (!next) return;
-  document.getElementById("library-load-more").disabled = true;
-  try {
-    await fetchLibraryRangeAt(next);
-    renderLibraryReader();
-  } finally {
-    document.getElementById("library-load-more").disabled = false;
-  }
-}
-
-async function loadAllLibraryRanges() {
-  const reader = state.libraryReader;
-  if (!reader) return;
-  const button = document.getElementById("library-load-all");
-  button.disabled = true;
-  const seen = new Set(reader.ranges.map((range) => range.range.start));
-  try {
-    while (reader.ranges.at(-1)?.range?.next_start) {
-      const next = reader.ranges.at(-1).range.next_start;
-      if (seen.has(next)) throw new Error("Source pagination repeated a range boundary.");
-      seen.add(next);
-      button.textContent = `Loading from ${reader.unit === "page" ? "page" : "line"} ${next}…`;
-      await fetchLibraryRangeAt(next);
-    }
-    renderLibraryReader();
-  } finally {
-    button.disabled = false;
-    button.textContent = "Load all available text";
-  }
-}
-
-function renderLibraryReader() {
-  const reader = state.libraryReader;
-  if (!reader?.source) return;
-  const source = reader.source;
-  document.getElementById("library-reader-title").textContent = source.title;
-  document.getElementById("library-reader-kicker").textContent = source.source_kind === "canonical" ? "Canonical research source" : "Private local source";
-  document.getElementById("library-reader-subtitle").textContent = `${source.source_metadata.project || source.source_metadata.origin || "Local index"} · version ${source.version} · ${shortHash(source.source_digest)}`;
-  const quality = source.lineage.quality || "unknown";
-  document.getElementById("library-reader-status").innerHTML = `<span class="quality-label ${escapeHtml(quality)}">${escapeHtml(humanize(quality))}</span><span>${source.source_kind === "canonical" ? "Extracted text" : "Native text"}</span>`;
-  document.querySelectorAll("[data-library-unit]").forEach((button) => {
-    const active = button.dataset.libraryUnit === reader.unit;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-pressed", String(active));
-    button.disabled = source.source_kind === "private" && button.dataset.libraryUnit === "page";
-  });
-  renderLibraryDocument();
-  renderLibraryOutline();
-  renderLibraryProvenance();
-  const last = reader.ranges.at(-1)?.range;
-  document.getElementById("library-load-more").hidden = !last?.next_start;
-  document.getElementById("library-load-all").hidden = !last?.next_start;
-  document.getElementById("library-range-status").textContent = last ? `${humanize(last.unit)} ${reader.ranges[0].range.start}–${last.end} of ${last.total}${last.truncated_by_size ? " · response size bounded" : ""}` : "";
-}
-
-function renderLibraryDocument() {
-  const reader = state.libraryReader;
-  const documentBody = document.getElementById("library-document");
-  if (!reader?.ranges.length) return;
-  if (reader.unit === "page") {
-    documentBody.innerHTML = reader.ranges.map((range) => `<section class="source-page" id="source-P${range.range.start}" tabindex="-1"><header><strong>Extracted page range ${range.range.start}–${range.range.end}</strong><button class="text-button" type="button" data-copy-citation="${escapeHtml(range.citation)}">Copy citation</button></header><pre>${highlightLibraryText(range.content, reader.find)}</pre><p class="source-extraction-boundary">Extracted text. This is not an image of the original page.</p></section>`).join("");
-  } else {
-    const lines = [];
-    reader.ranges.forEach((range) => range.content.split("\n").forEach((text, index) => lines.push({ number: range.range.start + index, text, citation: range.citation })));
-    documentBody.innerHTML = `<div class="source-lines">${lines.map((line) => `<div class="source-line" id="source-L${line.number}" data-source-line="${line.number}"><a href="#source-L${line.number}" class="source-line-number" aria-label="Line ${line.number}" data-line-citation="L${line.number}">${line.number}</a><span>${highlightLibraryText(line.text, reader.find) || "&nbsp;"}</span></div>`).join("")}</div>`;
-  }
-  documentBody.querySelectorAll("[data-copy-citation]").forEach((button) => button.onclick = () => copyLibraryCitation(button.dataset.copyCitation));
-  documentBody.querySelectorAll("[data-line-citation]").forEach((link) => link.onclick = (event) => {
-    event.preventDefault();
-    updateLibrarySourceUrl(reader.kind, reader.id, link.dataset.lineCitation);
-    copyLibraryCitation(`${reader.source.citation.split("#")[0]}#${link.dataset.lineCitation}`);
-  });
-}
-
-function renderLibraryOutline() {
-  const outline = document.getElementById("library-outline");
-  const items = state.libraryReader?.outline || [];
-  outline.innerHTML = items.length ? items.map((item) => `<button type="button" style="--outline-indent:${Math.max(0, Number(item.level || 1) - 1) * 8}px" data-outline-unit="${escapeHtml(item.unit)}" data-outline-position="${Number(item.position)}"><span>${escapeHtml(item.label)}</span><small>${escapeHtml(item.unit)} ${Number(item.position)}</small></button>`).join("") : '<p class="muted">No structural outline was extracted.</p>';
-  outline.querySelectorAll("[data-outline-position]").forEach((button) => button.onclick = () => jumpToLibraryPosition(button.dataset.outlineUnit, Number(button.dataset.outlinePosition)));
-}
-
-function renderLibraryProvenance() {
-  const source = state.libraryReader.source;
-  const lineage = source.lineage || {};
-  const assets = source.original_assets || [];
-  const pageAsset = assets.map((asset) => ({ ...asset, safeUrl: authorizedLibraryAssetUrl(asset) })).find((asset) => asset.safeUrl);
-  document.getElementById("library-provenance").innerHTML = `<section><p class="section-kicker">Source record</p><dl><dt>Access</dt><dd>${escapeHtml(source.access_class || "unknown")}</dd><dt>Version</dt><dd>${escapeHtml(source.version)}</dd><dt>Source digest</dt><dd class="mono">${escapeHtml(source.source_digest)}</dd><dt>Text digest</dt><dd class="mono">${escapeHtml(source.content_digest)}</dd></dl></section><section><p class="section-kicker">Extraction</p><dl><dt>Parser</dt><dd>${escapeHtml((lineage.parsers || [lineage.parser]).filter(Boolean).join(", ") || "Not recorded")}</dd><dt>Quality</dt><dd>${escapeHtml(humanize(lineage.quality || "unknown"))}</dd><dt>Confidence</dt><dd>${lineage.minimum_confidence == null ? "Not recorded" : `${Math.round(lineage.minimum_confidence * 100)}–${Math.round(lineage.maximum_confidence * 100)}%`}</dd></dl>${(lineage.uncertainties || []).map((item) => `<p class="source-uncertainty">${escapeHtml(humanize(item))}</p>`).join("")}</section><section><p class="section-kicker">Original asset</p>${pageAsset ? `<figure class="source-page-asset"><img src="${escapeHtml(pageAsset.safeUrl)}" alt="Authorized original source page" loading="lazy"><figcaption>Authorized original page asset. Compare it with the extracted text in the reading pane.</figcaption></figure>` : '<p class="source-asset-unavailable"><strong>Original page unavailable</strong><span>The reading pane shows stored or extracted text only. It is not a facsimile of the source.</span></p>'}</section>${source.source_kind === "canonical" ? '<button id="library-explore-source" class="secondary" type="button">Explore source relationships</button>' : '<p class="local-only-boundary">Local-only content remains on this Mission Control host.</p>'}`;
-  const explore = document.getElementById("library-explore-source");
-  if (explore) explore.onclick = async () => {
-    const id = state.libraryReader.id;
-    closeLibraryReader();
-    setResearchMode("explore");
-    await queryGraphRoot(id);
-  };
-}
-
-function authorizedLibraryAssetUrl(asset) {
-  if (asset?.availability !== "authorized_page_asset" || !asset.url) return null;
-  try {
-    const url = new URL(asset.url, window.location.origin);
-    if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/knowledge/assets/")) return null;
-    return `${url.pathname}${url.search}`;
-  } catch (_) {
-    return null;
-  }
-}
-
-async function switchLibraryUnit(unit) {
-  const reader = state.libraryReader;
-  if (!reader || reader.unit === unit || (reader.kind === "private" && unit === "page")) return;
-  reader.unit = unit;
-  reader.find = "";
-  document.getElementById("library-find").value = "";
-  document.getElementById("library-document").innerHTML = '<p class="stage-empty">Loading range…</p>';
-  await fetchLibraryRangeAt(1, { reset: true });
-  renderLibraryReader();
-}
-
-async function jumpToLibraryPosition(unit, position) {
-  const reader = state.libraryReader;
-  if (!reader) return;
-  if (reader.unit !== unit) {
-    reader.unit = unit;
-    await fetchLibraryRangeAt(position, { reset: true });
-    renderLibraryReader();
-  } else if (!document.getElementById(`source-${unit === "page" ? "P" : "L"}${position}`)) {
-    await fetchLibraryRangeAt(position, { reset: true });
-    renderLibraryReader();
-  }
-  const marker = unit === "page" ? "P" : "L";
-  document.getElementById(`source-${marker}${position}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  updateLibrarySourceUrl(reader.kind, reader.id, `${marker}${position}`);
-}
-
-async function jumpToLibraryCitation(citation) {
-  const match = /^([LP])(\d+)$/.exec(citation || "");
-  if (match) await jumpToLibraryPosition(match[1] === "P" ? "page" : "line", Number(match[2]));
-}
-
-async function findInLibraryDocument(event) {
-  event.preventDefault();
-  const query = document.getElementById("library-find").value.trim();
-  if (!state.libraryReader || !query) return;
-  if (state.libraryReader.unit !== "line") await switchLibraryUnit("line");
-  if (state.libraryReader.ranges[0]?.range?.start !== 1) {
-    await fetchLibraryRangeAt(1, { reset: true });
-  }
-  state.libraryReader.find = query;
-  await loadAllLibraryRanges();
-  renderLibraryDocument();
-  const matches = [...document.querySelectorAll(".source-line")].filter((line) => line.textContent.toLowerCase().includes(query.toLowerCase()));
-  document.getElementById("library-find-status").textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}`;
-  matches[0]?.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
-function highlightLibraryText(value, query) {
-  if (!query) return escapeHtml(value);
-  const lower = String(value).toLowerCase();
-  const needle = query.toLowerCase();
-  let cursor = 0;
-  let output = "";
-  while (needle && lower.indexOf(needle, cursor) !== -1) {
-    const index = lower.indexOf(needle, cursor);
-    output += escapeHtml(String(value).slice(cursor, index));
-    output += `<mark>${escapeHtml(String(value).slice(index, index + needle.length))}</mark>`;
-    cursor = index + needle.length;
-  }
-  return output + escapeHtml(String(value).slice(cursor));
-}
-
-async function copyLibraryCitation(citation) {
-  try {
-    await navigator.clipboard.writeText(citation);
-    toast("Citation copied.");
-  } catch (_) {
-    toast(citation);
-  }
-}
-
-function updateLibrarySourceUrl(kind, id, citation = null) {
-  const url = new URL(window.location.href);
-  url.searchParams.set("view", "knowledge");
-  url.searchParams.set("workspace", "library");
-  url.searchParams.set("sourceKind", kind);
-  url.searchParams.set("source", id);
-  if (citation) url.searchParams.set("cite", citation);
-  else url.searchParams.delete("cite");
-  window.history.replaceState({}, "", url);
-}
-
-function closeLibraryReader() {
-  const selectedId = state.libraryReader?.id;
-  state.libraryReader = null;
-  document.getElementById("library-reader").hidden = true;
-  document.getElementById("library-browser").hidden = false;
-  const url = new URL(window.location.href);
-  ["sourceKind", "source", "cite"].forEach((key) => url.searchParams.delete(key));
-  window.history.replaceState({}, "", url);
-  window.requestAnimationFrame(() => {
-    const catalog = document.getElementById("library-catalog");
-    catalog.scrollTop = state.libraryListScroll;
-    catalog.querySelector(`[data-library-id="${CSS.escape(String(selectedId || ""))}"]`)?.focus();
-  });
-}
-
-function renderUnavailableDemoSource(item, kind, id) {
-  state.libraryReader = { kind, id, item, unit: "line", ranges: [], outline: [], find: "" };
-  document.getElementById("library-reader-title").textContent = item?.title || "Demonstration source";
-  document.getElementById("library-reader-status").innerHTML = '<span class="quality-label uncertain">Demonstration only</span>';
-  document.getElementById("library-document").innerHTML = empty("Synthetic catalog entries have no source text and cannot be presented as evidence.");
-  document.getElementById("library-outline").innerHTML = '<p class="muted">No canonical outline.</p>';
-  document.getElementById("library-provenance").innerHTML = '<p class="source-asset-unavailable"><strong>Evidence unavailable</strong><span>Leave demonstration mode to read authorized source content.</span></p>';
-  document.getElementById("library-load-more").hidden = true;
-  document.getElementById("library-load-all").hidden = true;
-}
-
-function renderGraph(graph) {
-  state.graphData = graph;
-  renderResearchWorkspaceStatus();
-  syncGraphControls();
-  document.querySelectorAll("[data-graph-view]").forEach((item) => {
-    const active = item.dataset.graphView === state.graphView;
-    item.classList.toggle("active", active);
-    item.setAttribute("aria-pressed", String(active));
-  });
-  const selectedType = document.getElementById("graph-object-type").value;
-  const nodes = (graph.nodes || []).filter((node) => !selectedType || String(node.object_type || node.kind) === selectedType).slice(0, 100);
-  const nodeMap = new Map(nodes.map((node) => [String(node.id), node]));
-  const edges = (graph.edges || []).filter((edge) => nodeMap.has(String(edge.source)) && nodeMap.has(String(edge.target))).slice(0, 240);
-  if (!nodes.length) {
-    renderGraphLandscapeSummary(graph, [], []);
-    document.getElementById("graph").innerHTML = empty("Build the canonical graph projection to explore research lineage.");
-    return;
-  }
-  if (!nodeMap.has(String(state.graphSelectedId))) state.graphSelectedId = String(nodes[0].id);
-  if (state.graphFocusId && !nodeMap.has(String(state.graphFocusId))) state.graphFocusId = null;
-  const selected = nodeMap.get(String(state.graphSelectedId));
-  const focus = graphFocusSets(edges, state.graphFocusId, state.graphFocusDepth);
-  document.getElementById("graph-expand").disabled = !selected;
-  const positions = graphPositions(nodes, edges);
-  renderGraphLandscapeSummary(graph, nodes, edges);
-  const visibleTypes = [...new Set(nodes.map((node) => String(node.object_type || node.kind || "evidence")))];
-  const visual = `
-    <div class="graph-canvas-shell">
-      <div class="graph-canvas-toolbar" role="group" aria-label="Graph zoom controls">
-        <button type="button" class="icon-button" data-graph-fullscreen aria-label="Expand knowledge graph" title="Expand knowledge graph">${window.missionIcon('Maximize')}</button>
-        <button type="button" class="icon-button" data-graph-motion aria-label="Toggle graph presentation motion" title="Toggle graph presentation motion">${window.missionIcon('Play')}</button>
-        <span class="graph-motion-label" hidden>Presentation motion · not live research</span>
-        <button type="button" class="icon-button" data-graph-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
-        <button type="button" class="icon-button" data-graph-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
-        <button type="button" class="icon-button graph-fit" data-graph-zoom="fit" aria-label="Fit graph" title="Fit graph">Fit</button>
-        <button type="button" class="icon-button graph-fit" data-graph-zoom="selection" aria-label="Fit selected evidence" title="Fit selected evidence">Selection</button>
-      </div>
-      <svg id="knowledge-graph-svg" class="knowledge-graph-svg" width="${GRAPH_CANVAS_WIDTH}" height="${GRAPH_CANVAS_HEIGHT}" viewBox="0 0 ${GRAPH_CANVAS_WIDTH} ${GRAPH_CANVAS_HEIGHT}" role="application" aria-labelledby="graph-svg-title graph-svg-desc" aria-label="Interactive evidence graph. Drag nodes to arrange, drag the background to pan, and scroll to zoom.">
-        <title id="graph-svg-title">Canonical research relationship graph</title>
-        <desc id="graph-svg-desc">${nodes.length} evidence nodes and ${edges.length} visible relationships. Use the Relationships view for a keyboard-first adjacency list.</desc>
-        <defs><marker id="graph-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs>
-        <g id="graph-viewport" transform="translate(${state.graphTransform.x} ${state.graphTransform.y}) scale(${state.graphTransform.scale})">
-          <g class="graph-links">${edges.map((edge) => graphEdgeSvg(edge, positions, graphEdgeInFocusedPath(edge), focus)).join("")}</g>
-          <g class="graph-nodes">${nodes.map((node, index) => graphNodeSvg(node, positions.get(String(node.id)), index, String(node.id) === String(state.graphSelectedId), state.graphPath.includes(String(node.id)), focus)).join("")}</g>
-        </g>
-      </svg>
-      <div class="graph-legend">${visibleTypes.slice(0, 9).map((type) => `<span><i class="legend-shape ${escapeHtml(type)}"></i>${escapeHtml(humanize(type))}</span>`).join("")}${edges.some((edge) => edge.predicate === "supports") ? '<span><i class="legend-line supports"></i>Supports</span>' : ""}${edges.some((edge) => edge.predicate === "contradicts") ? '<span><i class="legend-line contradicts"></i>Contradicts</span>' : ""}</div>
-    </div>`;
-  const relationships = `
-    <div class="graph-adjacency" role="list" aria-label="Visible graph relationships">
-      ${edges.length ? edges.map((edge) => graphRelationshipRow(edge, nodeMap, graphEdgeInFocusedPath(edge), focus)).join("") : empty("The selected bounded view contains no explicit relationships.")}
-    </div>`;
-  document.getElementById("graph").innerHTML = `
-    <div class="projection-meta"><span>${escapeHtml(state.graphExtent === "global" ? "Knowledge landscape" : "Local focus")}</span><span>${escapeHtml(state.graphScope)} boundary</span><span>${escapeHtml(graph.projection_version || "local-knowledge-v1")}</span><span>${nodes.length.toLocaleString()} visible nodes</span><span>${edges.length.toLocaleString()} relationships</span><span class="mono">${escapeHtml(shortHash(graph.query_digest || graph.corpus_digest || ""))}</span>${graph.truncated ? `<span>${escapeHtml(graphTruncationLabel(graph))}</span>` : ""}<span>${graph.built_at || graph.generated_at ? `Published ${escapeHtml(relativeTime(graph.built_at || graph.generated_at))}` : "Projection time unavailable"}</span></div>
-    <div class="graph-workspace">
-      <div class="graph-primary">${state.graphView === "visual" ? visual : relationships}</div>
-      ${graphSelectionPanel(selected, edges, nodeMap)}
-    </div>`;
-  bindGraphInteractions(nodeMap);
-  window.InstitutionMotion?.graphControls();
-  arrangeGraphLabels();
-  populateGraphPathControls(nodes);
-  renderGraphFindResults();
-  saveGraphViewState();
-  hydrateGraphSelection(selected);
-}
-
-function graphLandscapeFilters() {
-  const project = document.getElementById("graph-project")?.value || null;
-  const objectType = document.getElementById("graph-object-type")?.value || null;
-  const predicate = document.getElementById("graph-predicate")?.value || null;
-  const asOfValue = document.getElementById("graph-as-of")?.value || null;
-  return {
-    project,
-    object_types: objectType ? [objectType] : [],
-    predicates: predicate && predicate !== "mentions" ? [predicate] : [],
-    as_of: asOfValue ? new Date(asOfValue).toISOString() : null,
-    max_nodes: 100,
-    max_edges: 240,
-  };
-}
-
-function graphTruncationLabel(graph) {
-  const reasons = graph.truncation_reasons || graph.truncation?.reasons || [];
-  return reasons.length ? `Bounded: ${reasons.map(humanize).join(", ")}` : "Bounded at query limit";
-}
-
-function renderGraphLandscapeSummary(graph, visibleNodes, visibleEdges) {
-  const element = document.getElementById("graph-landscape-summary");
-  if (!element) return;
-  if (state.graphExtent !== "global" || state.graphScope !== "canonical" || !graph.selection) {
-    element.hidden = true;
-    element.innerHTML = "";
-    return;
-  }
-  const facets = graph.node_facets || [];
-  const selectedType = document.getElementById("graph-object-type").value;
-  const corpusNodes = Number(graph.corpus_node_count || visibleNodes.length);
-  const corpusEdges = Number(graph.corpus_edge_count || visibleEdges.length);
-  const corpusLabel = state.demo ? "Demonstration corpus" : "Institutional corpus";
-  element.hidden = false;
-  element.innerHTML = `
-    <div class="landscape-measure"><span>${corpusLabel}</span><strong>${corpusNodes.toLocaleString()}</strong><small>${state.demo ? "synthetic objects" : "canonical objects"}</small></div>
-    <div class="landscape-measure"><span>Recorded relations</span><strong>${corpusEdges.toLocaleString()}</strong><small>projected edges</small></div>
-    <div class="landscape-measure"><span>Representative view</span><strong>${visibleNodes.length} / ${visibleEdges.length}</strong><small>nodes / relations</small></div>
-    <div class="landscape-facets" role="group" aria-label="Filter landscape by evidence category">
-      <button type="button" class="landscape-facet${selectedType ? "" : " active"}" data-landscape-type="" aria-pressed="${String(!selectedType)}"><span>All visible</span><strong>${(graph.nodes || []).length}</strong></button>
-      ${facets.filter((facet) => (graph.nodes || []).some((node) => String(node.object_type || node.kind) === String(facet.value))).map((facet) => `<button type="button" class="landscape-facet${selectedType === facet.value ? " active" : ""}" data-landscape-type="${escapeHtml(facet.value)}" aria-pressed="${String(selectedType === facet.value)}"><span>${escapeHtml(humanize(facet.value))}</span><strong>${Number(facet.count).toLocaleString()}</strong></button>`).join("")}
-    </div>
-    <p class="landscape-disclosure">${state.demo ? "Synthetic demonstration view. No displayed object is canonical evidence." : `Representative sample, not corpus completeness. Selection is ${escapeHtml(humanize(graph.selection.strategy || "bounded"))}; filters and access policy are applied by the canonical evidence service.`}</p>`;
-  element.querySelectorAll("[data-landscape-type]").forEach((button) => {
-    button.addEventListener("click", () => {
-      document.getElementById("graph-object-type").value = button.dataset.landscapeType;
-      state.graphObjectType = button.dataset.landscapeType;
-      saveGraphViewState();
-      loadGraph();
-    });
-  });
-}
-
-function restoreGraphViewState() {
-  try {
-    const saved = JSON.parse(window.localStorage.getItem("hermes.graph-view.v1") || "{}");
-    if (["canonical", "private"].includes(saved.scope)) state.graphScope = saved.scope;
-    if (["global", "local"].includes(saved.extent)) state.graphExtent = saved.extent;
-    if (["visual", "list"].includes(saved.view)) state.graphView = saved.view;
-    if (["incoming", "outgoing", "both"].includes(saved.direction)) state.graphDirection = saved.direction;
-    if ([1, 2, 3].includes(Number(saved.depth))) state.graphDepth = Number(saved.depth);
-    state.graphPredicate = String(saved.predicate || "");
-    state.graphObjectType = String(saved.objectType || "");
-    state.graphSelectedId = saved.selectedId ? String(saved.selectedId) : null;
-    state.graphProject = String(saved.project || "");
-    state.graphAsOf = String(saved.asOf || "");
-    if (saved.transform && [saved.transform.scale, saved.transform.x, saved.transform.y].every(Number.isFinite)) {
-      state.graphTransform = saved.transform;
-    }
-  } catch (_) {
-    window.localStorage.removeItem("hermes.graph-view.v1");
-  }
-}
-
-function saveGraphViewState() {
-  const payload = {
-    scope: state.graphScope,
-    extent: state.graphExtent,
-    view: state.graphView,
-    direction: document.getElementById("graph-direction")?.value || state.graphDirection || "both",
-    depth: Number(document.getElementById("graph-depth")?.value || state.graphDepth || 2),
-    predicate: document.getElementById("graph-predicate")?.value || "",
-    objectType: document.getElementById("graph-object-type")?.value || "",
-    project: document.getElementById("graph-project")?.value || "",
-    asOf: document.getElementById("graph-as-of")?.value || "",
-    selectedId: state.graphSelectedId,
-    transform: state.graphTransform,
-  };
-  window.localStorage.setItem("hermes.graph-view.v1", JSON.stringify(payload));
-}
-
-function syncGraphControls() {
-  document.getElementById("graph-scope").value = state.graphScope;
-  if (state.graphDirection) document.getElementById("graph-direction").value = state.graphDirection;
-  if (state.graphDepth) document.getElementById("graph-depth").value = String(state.graphDepth);
-  if (state.graphPredicate != null) document.getElementById("graph-predicate").value = state.graphPredicate;
-  if (state.graphObjectType != null) document.getElementById("graph-object-type").value = state.graphObjectType;
-  if (state.graphProject != null) document.getElementById("graph-project").value = state.graphProject;
-  if (state.graphAsOf != null) document.getElementById("graph-as-of").value = state.graphAsOf;
-  const mentions = document.querySelector('#graph-predicate option[value="mentions"]');
-  mentions.disabled = state.graphScope !== "private";
-  if (state.graphScope !== "private" && document.getElementById("graph-predicate").value === "mentions") document.getElementById("graph-predicate").value = "";
-  document.querySelectorAll("[data-graph-extent]").forEach((item) => {
-    const active = item.dataset.graphExtent === state.graphExtent;
-    item.classList.toggle("active", active);
-    item.setAttribute("aria-pressed", String(active));
-  });
-  document.getElementById("graph-boundary").textContent = state.demo
-    ? "Synthetic demonstration relationships only. No item in this map is canonical evidence."
-    : state.graphScope === "canonical"
-    ? "Canonical control-plane evidence only. Views are capped at 100 nodes and never mix access boundaries."
-    : "Private Mac-local notes only. Opaque identities never cross into the canonical graph.";
-}
-
-function populateGraphPathControls(nodes) {
-  const options = nodes.map((node) => `<option value="${escapeHtml(node.id)}">${escapeHtml(truncate(node.label || node.name || node.id, 64))}</option>`).join("");
-  const source = document.getElementById("graph-path-source");
-  const target = document.getElementById("graph-path-target");
-  const priorSource = source.value || state.graphSelectedId || "";
-  const priorTarget = target.value;
-  source.innerHTML = `<option value="">Select source</option>${options}`;
-  target.innerHTML = `<option value="">Select target</option>${options}`;
-  if (nodes.some((node) => String(node.id) === String(priorSource))) source.value = priorSource;
-  if (nodes.some((node) => String(node.id) === String(priorTarget))) target.value = priorTarget;
-}
-
-function graphEdgeInFocusedPath(edge) {
-  if (state.graphPath.length < 2) return false;
-  for (let index = 0; index < state.graphPath.length - 1; index += 1) {
-    const left = state.graphPath[index];
-    const right = state.graphPath[index + 1];
-    if ((String(edge.source) === left && String(edge.target) === right) || (String(edge.source) === right && String(edge.target) === left)) return true;
-  }
-  return false;
-}
-
-function graphFocusSets(edges, focusId, maxDepth = 1) {
-  const nodes = new Set(focusId ? [String(focusId)] : []);
-  const expanded = new Set();
-  const relations = new Set();
-  if (!focusId) return { active: false, nodes, relations };
-  let frontier = new Set([String(focusId)]);
-  for (let depth = 0; depth < Math.max(1, Math.min(5, maxDepth)); depth += 1) {
-    const next = new Set();
-    edges.forEach((edge) => {
-      const source = String(edge.source);
-      const target = String(edge.target);
-      if (!frontier.has(source) && !frontier.has(target)) return;
-      nodes.add(source);
-      nodes.add(target);
-      next.add(source);
-      next.add(target);
-      relations.add(String(edge.id || `${edge.source}:${edge.target}:${edge.predicate}`));
-    });
-    frontier.forEach((id) => expanded.add(id));
-    frontier = new Set([...next].filter((id) => !expanded.has(id)));
-    if (!frontier.size) break;
-  }
-  return { active: true, nodes, relations, depth: maxDepth };
-}
-
-function clearGraphPath() {
-  state.graphPath = [];
-  document.getElementById("graph-path-status").textContent = "Path focus cleared.";
-  document.getElementById("graph-clear-path").hidden = true;
-  if (state.graphData) renderGraph(state.graphData);
-}
-
-async function queryGraphPath(event) {
-  event.preventDefault();
-  const source = document.getElementById("graph-path-source").value;
-  const target = document.getElementById("graph-path-target").value;
-  const status = document.getElementById("graph-path-status");
-  if (!source || !target || source === target) {
-    status.textContent = "Choose two different visible records.";
-    return;
-  }
-  status.textContent = "Tracing explicit relations…";
-  try {
-    const predicate = document.getElementById("graph-predicate").value;
-    const objectType = document.getElementById("graph-object-type").value;
-    const graph = await request("/api/knowledge/graph/query", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        scope: state.graphScope, root_ids: [source], target_id: target, mode: "paths",
-        predicates: predicate ? [predicate] : [], object_types: objectType ? [objectType] : [],
-        direction: document.getElementById("graph-direction").value,
-        max_depth: Math.max(2, Number(document.getElementById("graph-depth").value)), max_nodes: 100, page_size: 100,
-      }),
-    });
-    state.graphExtent = "local";
-    state.graphPath = (graph.paths?.[0] || []).map(String);
-    state.graphSelectedId = source;
-    state.graphTransform = { scale: 1, x: 0, y: 0 };
-    renderGraph(graph);
-    status.textContent = state.graphPath.length ? `Path found across ${state.graphPath.length - 1} relation${state.graphPath.length === 2 ? "" : "s"}.` : "No explicit path exists inside the selected direction, filters, depth, and access boundary.";
-    document.getElementById("graph-clear-path").hidden = !state.graphPath.length;
-  } catch (error) {
-    status.textContent = `Path query unavailable: ${error.message}`;
-  }
-}
-
-function openGraphEdgeInspector(edge, nodeMap) {
-  const source = nodeMap.get(String(edge.source));
-  const target = nodeMap.get(String(edge.target));
-  const provenance = edge.provenance_object_id || edge.provenance_id;
-  const semantics = graphRelationSemantics(edge.predicate || edge.relation);
-  openInspector("Relationship evidence", humanize(edge.predicate || edge.relation || "related"), `<section class="detail-section"><h3>Directed recorded relation</h3><p class="edge-statement"><strong>${escapeHtml(source?.label || source?.name || edge.source)}</strong><span>${escapeHtml(humanize(edge.predicate || edge.relation || "related"))} →</span><strong>${escapeHtml(target?.label || target?.name || edge.target)}</strong></p><p class="relation-semantics ${escapeHtml(edge.predicate || edge.relation || "related")}">${escapeHtml(semantics)}</p><dl class="detail-grid"><dt>Boundary</dt><dd>${escapeHtml(state.graphScope)}</dd><dt>Access</dt><dd>${statusBadge(edge.access_class || "private")}</dd><dt>Valid from</dt><dd>${escapeHtml(edge.valid_from || "Unbounded")}</dd><dt>Valid until</dt><dd>${escapeHtml(edge.valid_until || "Current")}</dd><dt>Record digest</dt><dd class="mono">${escapeHtml(edge.record_digest || "Unavailable")}</dd><dt>Provenance</dt><dd class="mono">${escapeHtml(provenance || "Unavailable")}</dd></dl></section>${provenance && state.graphScope === "canonical" ? `<div class="inspector-actions"><button class="secondary" id="replay-edge-provenance" type="button">Replay exact citation</button><button class="secondary" id="inspect-edge-provenance" type="button">Inspect provenance record</button></div><div id="edge-provenance-result" class="edge-provenance-result"><span class="muted">Loading provenance excerpt…</span></div>` : '<p class="local-only-boundary">Private relationship evidence remains local to this Mission Control host.</p>'}`);
-  if (provenance && state.graphScope === "canonical") hydrateEdgeProvenance(provenance);
-  const replay = document.getElementById("replay-edge-provenance");
-  if (replay) replay.onclick = async () => {
-    replay.disabled = true;
-    try {
-      const result = await request(`/api/research/copilot/citations/${encodeURIComponent(provenance)}`);
-      document.getElementById("edge-provenance-result").innerHTML = `<pre class="citation-replay">${escapeHtml(JSON.stringify(result, null, 2))}</pre>`;
-    } catch (error) {
-      document.getElementById("edge-provenance-result").innerHTML = empty(error.message);
-    } finally {
-      replay.disabled = false;
-    }
-  };
-  const inspect = document.getElementById("inspect-edge-provenance");
-  if (inspect) inspect.onclick = async () => {
-    const detail = await graphEvidenceDetail(provenance);
-    openGraphEvidenceRecord(detail);
-  };
-}
-
-function graphRelationSemantics(predicate) {
-  if (predicate === "supports") return "The source record contains evidence recorded in favor of the target proposition. This is not proof or endorsement.";
-  if (predicate === "contradicts") return "The source record contains evidence recorded against the target proposition. The conflict remains preserved for review.";
-  return `Direction is source → target. ${humanize(predicate || "related")} is an explicitly registered canonical edge.`;
-}
-
-async function graphEvidenceDetail(objectId) {
-  const id = String(objectId);
-  let detail = state.graphEvidenceCache.get(id);
-  if (!detail) {
-    detail = await request(`/api/knowledge/evidence/${encodeURIComponent(id)}`);
-    state.graphEvidenceCache.set(id, detail);
-  }
-  return detail;
-}
-
-function graphEvidenceExcerpt(detail) {
-  const payload = detail?.record?.payload || {};
-  return payload.excerpt || payload.normalized_content || payload.proposition || payload.research_question || payload.summary || payload.title || payload.name || payload.decision || "No bounded excerpt is recorded on this provenance object.";
-}
-
-async function hydrateEdgeProvenance(provenance) {
-  const target = document.getElementById("edge-provenance-result");
-  if (!target) return;
-  try {
-    const detail = await graphEvidenceDetail(provenance);
-    if (!document.getElementById("edge-provenance-result")) return;
-    target.innerHTML = `<p class="section-kicker">Recorded provenance excerpt</p><p class="replay-excerpt">${escapeHtml(truncate(graphEvidenceExcerpt(detail), 900))}</p><span class="mono">${escapeHtml(detail.record?.content_digest || "Digest unavailable")}</span>`;
-  } catch (error) {
-    target.innerHTML = `<span class="muted">Provenance unavailable: ${escapeHtml(error.message)}</span>`;
-  }
-}
-
-function openGraphEvidenceRecord(detail) {
-  const record = detail?.record || {};
-  openInspector("Canonical provenance", record.object_type ? humanize(record.object_type) : "Evidence record", `<section class="detail-section"><h3>Recorded excerpt</h3><p class="replay-excerpt">${escapeHtml(truncate(graphEvidenceExcerpt(detail), 1600))}</p></section><dl class="detail-grid"><dt>Object</dt><dd class="mono">${escapeHtml(record.id || "Unavailable")}</dd><dt>Digest</dt><dd class="mono">${escapeHtml(record.content_digest || "Unavailable")}</dd><dt>Authority</dt><dd>${escapeHtml(record.authority_class || "Unavailable")}</dd><dt>Project</dt><dd>${escapeHtml(record.project || "Unavailable")}</dd></dl>`);
-}
-
-function graphPositions(nodes, edges) {
-  const ids = nodes.map((node) => String(node.id));
-  const signature = `${state.graphData?.corpus_digest || "local"}::${ids.join("|")}::${edges.map((edge) => `${edge.source}>${edge.target}:${edge.predicate || edge.relation}`).join("|")}`;
-  if (signature === state.graphLayoutSignature && state.graphLayout.size) return state.graphLayout;
-  if (!window.InvarianceGraphLayout) throw new Error("Pinned graph layout runtime is unavailable.");
-  const positions = window.InvarianceGraphLayout.layout(nodes, edges, signature);
-  state.graphLayoutSignature = signature;
-  state.graphLayout = positions;
-  return positions;
-}
-
-function graphNodeSvg(node, position, index, selected, inPath = false, focus = { active: false, nodes: new Set() }) {
-  const type = String(node.object_type || node.kind || "evidence");
-  const label = String(node.label || node.name || node.id);
-  const shape = type === "claim" || type === "dataset" ? `<rect x="-10" y="-10" width="20" height="20" rx="2"></rect>` : type === "result" || type === "decision" ? `<path d="M 0 -12 L 12 0 L 0 12 L -12 0 Z"></path>` : `<circle r="10"></circle>`;
-  const dimmed = focus.active && !focus.nodes.has(String(node.id));
-  const showLabel = GRAPH_LABELED_NODE_TYPES.has(type) || index < 10 || selected || inPath || (focus.active && !dimmed);
-  const labelLines = graphNodeLabelLines(label);
-  const labelSvg = `<g class="graph-node-caption" data-label-priority="${selected ? 3 : inPath ? 2 : showLabel ? 1 : 0}"><line class="graph-caption-tether" x1="11" y1="0" x2="17" y2="0"></line><text class="graph-node-label" text-anchor="start" x="20" y="${labelLines.length > 1 ? -3 : 4}">${labelLines.map((line, lineIndex) => `<tspan x="20" dy="${lineIndex === 0 ? 0 : 14}">${escapeHtml(line)}</tspan>`).join("")}</text></g>`;
-  return `<g class="graph-node-svg type-${escapeHtml(type)}${selected ? " selected" : ""}${inPath ? " path-focus" : ""}${dimmed ? " dimmed" : ""}" transform="translate(${position.x} ${position.y})" data-graph-node="${escapeHtml(node.id)}" tabindex="0" role="button" aria-pressed="${selected}" aria-label="${escapeHtml(label)}, ${escapeHtml(type)}${inPath ? ", on focused path" : ""}${dimmed ? ", outside evidence focus" : ""}"><title>${escapeHtml(label)} · ${escapeHtml(humanize(type))}</title>${shape}${labelSvg}</g>`;
-}
-
-function arrangeGraphLabels() {
-  const nodes = [...document.querySelectorAll(".graph-node-svg")];
-  if (!nodes.length) return;
-  const overlaps = (a, b) => a.left < b.right + 4 && a.right + 4 > b.left && a.top < b.bottom + 4 && a.bottom + 4 > b.top;
-  const shapes = nodes.map((node) => node.querySelector(":scope > circle, :scope > rect, :scope > path").getBoundingClientRect());
-  const labels = nodes.map((node, index) => {
-    if (!node.dataset.labelOrder) node.dataset.labelOrder = String(index + 1);
-    const caption = node.querySelector(".graph-node-caption");
-    caption.classList.remove("label-occluded");
-    return { node, caption, index, priority: Number(caption.dataset.labelPriority), bounds: caption.querySelector("text").getBoundingClientRect() };
-  }).sort((a, b) => b.priority - a.priority || a.index - b.index);
-  const occupied = [];
-  for (const label of labels) {
-    const collides = () => occupied.some((bounds) => overlaps(label.bounds, bounds)) || shapes.some((bounds, index) => index !== label.index && overlaps(label.bounds, bounds));
-    let collision = collides();
-    if (collision && label.priority !== 3) {
-      const text = label.caption.querySelector("text");
-      const left = text.getAttribute("x") !== "-20";
-      text.setAttribute("x", left ? "-20" : "20");
-      text.style.textAnchor = left ? "end" : "start";
-      text.querySelectorAll("tspan").forEach((span) => span.setAttribute("x", left ? "-20" : "20"));
-      label.caption.querySelector("line").setAttribute("x1", left ? "-11" : "11");
-      label.caption.querySelector("line").setAttribute("x2", left ? "-17" : "17");
-      label.bounds = text.getBoundingClientRect();
-      collision = collides();
-    }
-    const visible = label.priority === 3 || (label.priority > 0 && !label.node.classList.contains("dimmed") && !collision);
-    label.caption.classList.toggle("label-occluded", !visible);
-    if (visible) occupied.push(label.bounds);
-    // Keep the inspected title above neighboring nodes without changing layout.
-    const raise = () => {
-      const focused = document.activeElement === label.node;
-      if (label.node.parentNode.lastElementChild !== label.node) {
-        label.node.parentNode.appendChild(label.node);
-        if (focused) label.node.focus({ preventScroll: true });
-      }
-    };
-    label.node.onpointerenter = label.node.onfocus = raise;
-  }
-}
-
-function graphNodeLabelLines(label) {
-  const words = String(label).trim().split(/\s+/);
-  const lines = [];
-  for (const word of words) {
-    const candidate = lines.length ? `${lines.at(-1)} ${word}` : word;
-    if (candidate.length <= 30 && lines.length) lines[lines.length - 1] = candidate;
-    else if (lines.length < 2) lines.push(truncate(word, 30));
-    else break;
-  }
-  if (!lines.length) return [truncate(String(label), 30)];
-  const represented = lines.join(" ");
-  if (represented.length < String(label).trim().length) lines[lines.length - 1] = `${truncate(lines.at(-1), 27)}…`;
-  return lines;
-}
-
-function graphEdgeSvg(edge, positions, inPath = false, focus = { active: false, relations: new Set() }) {
-  const source = positions.get(String(edge.source));
-  const target = positions.get(String(edge.target));
-  const id = String(edge.id || `${edge.source}:${edge.target}:${edge.predicate}`);
-  const focused = focus.active && focus.relations.has(id);
-  const label = humanize(edge.predicate || edge.relation || "related");
-  return `<g class="graph-edge-group${focus.active && !focused ? " dimmed" : ""}${focused || inPath ? " label-visible" : ""}"><line class="graph-link predicate-${escapeHtml(edge.predicate || edge.relation || "related")}${inPath ? " path-focus" : ""}${focused ? " evidence-focus" : ""}" data-graph-edge="${escapeHtml(id)}" data-edge-source="${escapeHtml(edge.source)}" data-edge-target="${escapeHtml(edge.target)}" x1="${source.x}" y1="${source.y}" x2="${target.x}" y2="${target.y}" marker-end="url(#graph-arrow)" tabindex="0" role="button" aria-label="Inspect directed ${escapeHtml(label)} relationship"><title>${escapeHtml(label)} · source to target</title></line>${!focus.active || focused ? `<text class="graph-edge-label" data-edge-label-source="${escapeHtml(edge.source)}" data-edge-label-target="${escapeHtml(edge.target)}" x="${(source.x + target.x) / 2}" y="${(source.y + target.y) / 2 - 5}">${escapeHtml(label)} →</text>` : ""}</g>`;
-}
-
-function graphRelationshipRow(edge, nodeMap, inPath = false, focus = { active: false, relations: new Set() }) {
-  const source = nodeMap.get(String(edge.source));
-  const target = nodeMap.get(String(edge.target));
-  const id = String(edge.id || `${edge.source}:${edge.target}:${edge.predicate}`);
-  return `<div class="graph-relationship${inPath ? " path-focus" : ""}${focus.active && !focus.relations.has(id) ? " dimmed" : ""}" role="listitem"><button type="button" data-graph-node="${escapeHtml(source.id)}">${escapeHtml(source.label || source.name)}</button><button class="relationship-predicate ${escapeHtml(edge.predicate || edge.relation)}" type="button" data-graph-edge="${escapeHtml(id)}" aria-label="Inspect ${escapeHtml(humanize(edge.predicate || edge.relation))} relationship">${escapeHtml(humanize(edge.predicate || edge.relation))}</button><button type="button" data-graph-node="${escapeHtml(target.id)}">${escapeHtml(target.label || target.name)}</button></div>`;
-}
-
-function graphSelectionPanel(node, edges, nodeMap) {
-  const related = edges.filter((edge) => String(edge.source) === String(node.id) || String(edge.target) === String(node.id));
-  const recordClass = state.demo ? "Synthetic demonstration" : state.graphScope === "canonical" ? "Canonical evidence object" : "Private local projection";
-  const supporting = related.filter((edge) => edge.predicate === "supports").length;
-  const opposing = related.filter((edge) => edge.predicate === "contradicts").length;
-  return `<aside class="graph-selection" aria-label="Selected graph node">
-    <p class="section-kicker">Selected evidence</p><h3>${escapeHtml(node.label || node.name)}</h3>
-    <dl class="detail-grid"><dt>Record</dt><dd>${escapeHtml(recordClass)}</dd><dt>Type</dt><dd>${escapeHtml(node.object_type || node.kind)}</dd><dt>Project</dt><dd>${escapeHtml(node.project || "Local knowledge")}</dd><dt>Access</dt><dd>${statusBadge(state.demo ? "demo" : node.access_class || "private")}</dd><dt>Digest</dt><dd class="mono">${escapeHtml(shortHash(node.content_digest || "Unavailable"))}</dd><dt>Visible links</dt><dd>${related.length.toLocaleString()}</dd><dt>Evidence</dt><dd>${supporting} supporting / ${opposing} opposing</dd></dl>
-    <div class="graph-selection-actions"><button class="secondary" type="button" data-graph-focus="${escapeHtml(node.id)}" aria-pressed="${String(String(state.graphFocusId) === String(node.id))}">${String(state.graphFocusId) === String(node.id) ? "Clear focus" : "Focus evidence"}</button>${String(state.graphFocusId) === String(node.id) ? `<button class="secondary" type="button" data-graph-focus-expand="${escapeHtml(node.id)}" ${state.graphFocusDepth >= 5 ? "disabled" : ""}>Expand focus · ${state.graphFocusDepth} hop${state.graphFocusDepth === 1 ? "" : "s"}</button>` : ""}<button class="secondary" type="button" data-graph-replay="${escapeHtml(node.id)}">${(node.object_type || node.kind) === "episode" ? "Replay episode" : "Replay evidence"}</button><button class="text-button" type="button" data-graph-neighbors="${escapeHtml(node.id)}">Query wider neighborhood</button></div>
-    <div class="graph-guided-navigation" role="group" aria-label="Guided neighborhood navigation"><button type="button" class="text-button" data-graph-guide="previous">← Previous</button><span>${related.length} recorded adjacent relation${related.length === 1 ? "" : "s"}</span><button type="button" class="text-button" data-graph-guide="next">Next →</button></div>
-    <div id="graph-selection-hydration" class="graph-selection-hydration"><span class="muted">Loading canonical record…</span></div>
-    <div class="selection-neighbors">${related.slice(0, 6).map((edge) => { const other = nodeMap.get(String(edge.source) === String(node.id) ? String(edge.target) : String(edge.source)); return `<button type="button" data-graph-node="${escapeHtml(other.id)}"><span>${escapeHtml(humanize(edge.predicate || edge.relation))}</span>${escapeHtml(other.label || other.name)}</button>`; }).join("") || `<span class="muted">No visible neighbors.</span>`}</div>
-  </aside>`;
-}
-
-async function hydrateGraphSelection(node) {
-  const target = document.getElementById("graph-selection-hydration");
-  if (!target || !node || state.demo || state.graphScope !== "canonical") {
-    if (target) target.innerHTML = "";
-    return;
-  }
-  const id = String(node.id);
-  try {
-    let detail = state.graphEvidenceCache.get(id);
-    if (!detail) {
-      detail = await graphEvidenceDetail(id);
-    }
-    if (String(state.graphSelectedId) !== id || !document.getElementById("graph-selection-hydration")) return;
-    const payload = detail.record?.payload || {};
-    const ancestors = detail.lineage?.ancestors?.length || 0;
-    const descendants = detail.lineage?.descendants?.length || 0;
-    const summary = payload.research_question || payload.proposition || payload.name || payload.decision || payload.title || payload.summary;
-    target.innerHTML = `<div class="hydrated-record"><p class="section-kicker">Canonical record</p>${summary ? `<p>${escapeHtml(summary)}</p>` : ""}<dl class="detail-grid"><dt>Authority</dt><dd>${escapeHtml(detail.record?.authority_class || "Unavailable")}</dd><dt>Version</dt><dd>${escapeHtml(detail.record?.content_version || "Unavailable")}</dd><dt>Lineage</dt><dd>${ancestors} ancestors / ${descendants} descendants</dd><dt>Created</dt><dd>${escapeHtml(detail.record?.created_at ? relativeTime(detail.record.created_at) : "Unavailable")}</dd></dl></div>`;
-  } catch (error) {
-    if (String(state.graphSelectedId) === id) target.innerHTML = `<span class="muted">Canonical detail unavailable: ${escapeHtml(error.message)}</span>`;
-  }
-}
-
-function bindGraphInteractions(nodeMap) {
-  const root = document.getElementById("graph");
-  root.onclick = (event) => {
-    const zoom = event.target.closest("[data-graph-zoom]");
-    if (zoom) {
-      if (zoom.dataset.graphZoom === "fit") state.graphTransform = { scale: 1, x: 0, y: 0 };
-      else if (zoom.dataset.graphZoom === "selection") fitGraphSelection();
-      else state.graphTransform.scale = Math.max(.45, Math.min(2.8, state.graphTransform.scale * (zoom.dataset.graphZoom === "in" ? 1.2 : .8)));
-      return renderGraph(state.graphData);
-    }
-    const focus = event.target.closest("[data-graph-focus]");
-    if (focus) {
-      const clearing = String(state.graphFocusId) === String(focus.dataset.graphFocus);
-      state.graphFocusId = clearing ? null : focus.dataset.graphFocus;
-      state.graphFocusDepth = 1;
-      return renderGraph(state.graphData);
-    }
-    const focusExpand = event.target.closest("[data-graph-focus-expand]");
-    if (focusExpand) {
-      state.graphFocusDepth = Math.min(5, state.graphFocusDepth + 1);
-      return renderGraph(state.graphData);
-    }
-    const guide = event.target.closest("[data-graph-guide]");
-    if (guide) return navigateGraphNeighborhood(guide.dataset.graphGuide, nodeMap);
-    const replay = event.target.closest("[data-graph-replay]");
-    if (replay) return replayGraphEvidence(nodeMap.get(replay.dataset.graphReplay));
-    const neighbors = event.target.closest("[data-graph-neighbors]");
-    if (neighbors) return queryGraphRoot(neighbors.dataset.graphNeighbors);
-    const edgeElement = event.target.closest("[data-graph-edge]");
-    if (edgeElement) {
-      const edge = (state.graphData?.edges || []).find((item) => String(item.id || `${item.source}:${item.target}:${item.predicate}`) === String(edgeElement.dataset.graphEdge));
-      if (edge) return openGraphEdgeInspector(edge, nodeMap);
-    }
-    if (state.graphDragging) return;
-    const element = event.target.closest("[data-graph-node]");
-    if (!element) return;
-    const node = nodeMap.get(String(element.dataset.graphNode));
-    if (!node) return;
-    state.graphSelectedId = String(node.id);
-    addResearchContext({ id: node.id, label: node.label || node.name, type: node.object_type || node.kind, digest: node.content_digest });
-    renderGraph(state.graphData);
-  };
-  root.onkeydown = (event) => {
-    const edgeElement = event.target.closest("[data-graph-edge]");
-    if (edgeElement && ["Enter", " "].includes(event.key)) {
-      event.preventDefault();
-      edgeElement.click();
-      return;
-    }
-    const element = event.target.closest("[data-graph-node]");
-    if (!element) return;
-    if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(event.key)) {
-      event.preventDefault();
-      const nodes = [...root.querySelectorAll("[data-graph-node]")].sort((a, b) => Number(a.dataset.labelOrder || 0) - Number(b.dataset.labelOrder || 0));
-      const index = nodes.indexOf(element);
-      const step = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : -1;
-      nodes[(index + step + nodes.length) % nodes.length]?.focus();
-      return;
-    }
-    if (!["Enter", " "].includes(event.key)) return;
-    event.preventDefault();
-    const node = nodeMap.get(String(element.dataset.graphNode));
-    if (!node) return;
-    state.graphSelectedId = String(node.id);
-    addResearchContext({ id: node.id, label: node.label || node.name, type: node.object_type || node.kind, digest: node.content_digest });
-    renderGraph(state.graphData);
-  };
-
-  const svg = document.getElementById("knowledge-graph-svg");
-  if (!svg) return;
-  let gesture = null;
-  const graphPoint = (event) => {
-    const bounds = svg.getBoundingClientRect();
-    const screenX = (event.clientX - bounds.left) / bounds.width * GRAPH_CANVAS_WIDTH;
-    const screenY = (event.clientY - bounds.top) / bounds.height * GRAPH_CANVAS_HEIGHT;
-    return { x: (screenX - state.graphTransform.x) / state.graphTransform.scale, y: (screenY - state.graphTransform.y) / state.graphTransform.scale, screenX, screenY };
-  };
-  svg.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    const node = event.target.closest(".graph-node-svg");
-    gesture = { kind: node ? "node" : "pan", id: node?.dataset.graphNode, x: event.clientX, y: event.clientY, start: graphPoint(event), moved: false };
-    svg.setPointerCapture(event.pointerId);
-  });
-  svg.addEventListener("pointermove", (event) => {
-    if (!gesture) return;
-    const dx = event.clientX - gesture.x;
-    const dy = event.clientY - gesture.y;
-    if (Math.abs(dx) + Math.abs(dy) > 4) gesture.moved = true;
-    if (!gesture.moved) return;
-    if (gesture.kind === "node") {
-      const point = graphPoint(event);
-      state.graphLayout.set(String(gesture.id), { x: point.x, y: point.y });
-      updateGraphSvgPositions();
-    } else {
-      const bounds = svg.getBoundingClientRect();
-      state.graphTransform.x += dx / bounds.width * GRAPH_CANVAS_WIDTH;
-      state.graphTransform.y += dy / bounds.height * GRAPH_CANVAS_HEIGHT;
-      gesture.x = event.clientX;
-      gesture.y = event.clientY;
-      document.getElementById("graph-viewport").setAttribute("transform", `translate(${state.graphTransform.x} ${state.graphTransform.y}) scale(${state.graphTransform.scale})`);
-      saveGraphViewState();
-    }
-  });
-  svg.addEventListener("pointerup", (event) => {
-    if (!gesture) return;
-    if (gesture.moved) {
-      state.graphDragging = true;
-      renderGraph(state.graphData);
-      window.setTimeout(() => { state.graphDragging = false; }, 0);
-    }
-    gesture = null;
-    if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
-  });
-  svg.addEventListener("pointercancel", () => { gesture = null; });
-  svg.addEventListener("wheel", (event) => {
-    event.preventDefault();
-    const point = graphPoint(event);
-    const oldScale = state.graphTransform.scale;
-    const newScale = Math.max(.45, Math.min(2.8, oldScale * (event.deltaY < 0 ? 1.12 : .89)));
-    state.graphTransform.x = point.screenX - point.x * newScale;
-    state.graphTransform.y = point.screenY - point.y * newScale;
-    state.graphTransform.scale = newScale;
-    document.getElementById("graph-viewport").setAttribute("transform", `translate(${state.graphTransform.x} ${state.graphTransform.y}) scale(${newScale})`);
-    saveGraphViewState();
-  }, { passive: false });
-}
-
-function navigateGraphNeighborhood(direction, nodeMap) {
-  const edges = state.graphData?.edges || [];
-  const related = edges.filter((edge) => String(edge.source) === String(state.graphSelectedId) || String(edge.target) === String(state.graphSelectedId));
-  if (!related.length) return;
-  const edge = direction === "previous" ? related.at(-1) : related[0];
-  const otherId = String(edge.source) === String(state.graphSelectedId) ? String(edge.target) : String(edge.source);
-  if (!nodeMap.has(otherId)) return;
-  state.graphSelectedId = otherId;
-  renderGraph(state.graphData);
-  fitGraphSelection();
-}
-
-function fitGraphSelection() {
-  const position = state.graphLayout.get(String(state.graphSelectedId));
-  if (!position) return;
-  state.graphTransform = { scale: 1.55, x: GRAPH_CANVAS_WIDTH / 2 - position.x * 1.55, y: GRAPH_CANVAS_HEIGHT / 2 - position.y * 1.55 };
-  saveGraphViewState();
-}
-
-function toggleGraphPresentation(force) {
-  state.graphPresentation = typeof force === "boolean" ? force : !state.graphPresentation;
-  if (state.graphPresentation && !state.graphFocusId) {
-    state.graphFocusId = state.graphSelectedId;
-    state.graphFocusDepth = 1;
-  }
-  document.body.classList.toggle("graph-presentation", state.graphPresentation);
-  document.getElementById("graph-presentation").setAttribute("aria-pressed", String(state.graphPresentation));
-  document.getElementById("graph-presentation").textContent = state.graphPresentation ? "Exit" : "Present";
-  document.getElementById("graph-presentation-banner").hidden = !state.graphPresentation;
-  document.getElementById("graph-presentation-demo").hidden = !(state.graphPresentation && state.demo);
-  if (state.graphPresentation) {
-    fitGraphSelection();
-  }
-  if (state.graphData) renderGraph(state.graphData);
-}
-
-function updateGraphSvgPositions() {
-  document.querySelectorAll(".graph-node-svg[data-graph-node]").forEach((element) => {
-    const position = state.graphLayout.get(String(element.dataset.graphNode));
-    if (position) element.setAttribute("transform", `translate(${position.x} ${position.y})`);
-  });
-  document.querySelectorAll(".graph-link[data-edge-source]").forEach((element) => {
-    const source = state.graphLayout.get(String(element.dataset.edgeSource));
-    const target = state.graphLayout.get(String(element.dataset.edgeTarget));
-    if (!source || !target) return;
-    element.setAttribute("x1", source.x);
-    element.setAttribute("y1", source.y);
-    element.setAttribute("x2", target.x);
-    element.setAttribute("y2", target.y);
-  });
-  document.querySelectorAll(".graph-edge-label[data-edge-label-source]").forEach((element) => {
-    const source = state.graphLayout.get(String(element.dataset.edgeLabelSource));
-    const target = state.graphLayout.get(String(element.dataset.edgeLabelTarget));
-    if (!source || !target) return;
-    element.setAttribute("x", (source.x + target.x) / 2);
-    element.setAttribute("y", (source.y + target.y) / 2 - 5);
-  });
-  arrangeGraphLabels();
-}
-
-function scheduleGraphSearch() {
-  window.clearTimeout(state.graphSearchTimer);
-  renderGraphFindResults();
-  const query = document.getElementById("graph-find").value.trim();
-  if (query.length < 2 || state.demo || state.graphScope !== "canonical") {
-    state.graphSearchHits = [];
-    return;
-  }
-  state.graphSearchTimer = window.setTimeout(async () => {
-    try {
-      const project = document.getElementById("graph-project")?.value || "";
-      const parameters = new URLSearchParams({ q: query, limit: "8" });
-      if (project) parameters.set("project", project);
-      const response = await request(`/api/knowledge/hybrid-search?${parameters}`);
-      if (document.getElementById("graph-find").value.trim() !== query) return;
-      state.graphSearchHits = response.hits || [];
-      renderGraphFindResults();
-    } catch (error) {
-      document.getElementById("graph-find-count").textContent = `Search unavailable: ${error.message}`;
-    }
-  }, 220);
-}
-
-function renderGraphFindResults() {
-  const input = document.getElementById("graph-find");
-  const results = document.getElementById("graph-find-results");
-  if (!input || !results) return;
-  const query = input.value.trim().toLowerCase();
-  const nodes = state.graphData?.nodes || [];
-  const local = query ? nodes.filter((node) => `${node.label || node.name || ""} ${node.object_type || node.kind || ""}`.toLowerCase().includes(query)).slice(0, 8) : [];
-  const localIds = new Set(local.map((node) => String(node.id)));
-  const remote = query ? state.graphSearchHits.filter((hit) => !localIds.has(String(hit.object_id))).slice(0, Math.max(0, 8 - local.length)) : [];
-  document.getElementById("graph-find-count").textContent = query ? `${local.length + remote.length} match${local.length + remote.length === 1 ? "" : "es"} · visible + corpus` : "";
-  results.innerHTML = local.map((node) => `<button class="graph-find-result" type="button" role="option" data-graph-find-id="${escapeHtml(node.id)}"><strong>${escapeHtml(node.label || node.name)}</strong><span>${escapeHtml(humanize(node.object_type || node.kind || "evidence"))} · visible</span></button>`).join("") + remote.map((hit) => `<button class="graph-find-result" type="button" role="option" data-graph-search-id="${escapeHtml(hit.object_id)}"><strong>${escapeHtml(truncate(hit.text || hit.object_id, 72))}</strong><span>${escapeHtml(humanize(hit.scientific_type || "evidence"))} · corpus</span></button>`).join("");
-  results.querySelectorAll("[data-graph-find-id]").forEach((button) => {
-    button.onclick = () => {
-      const node = nodes.find((item) => String(item.id) === String(button.dataset.graphFindId));
-      if (!node) return;
-      state.graphSelectedId = String(node.id);
-      addResearchContext({ id: node.id, label: node.label || node.name, type: node.object_type || node.kind, digest: node.content_digest });
-      renderGraph(state.graphData);
-      results.innerHTML = "";
-    };
-  });
-  results.querySelectorAll("[data-graph-search-id]").forEach((button) => {
-    button.onclick = () => queryGraphRoot(button.dataset.graphSearchId);
-  });
-}
-
-async function replayGraphEvidence(node) {
-  if (state.graphScope === "private") {
-    openInspector("Private graph evidence", node.label || node.name, `<section class="detail-section"><h3>Local evidence identity</h3><dl class="detail-grid"><dt>Type</dt><dd>${escapeHtml(node.object_type || node.kind || "private evidence")}</dd><dt>Access</dt><dd>${statusBadge("private")}</dd><dt>Digest</dt><dd class="mono">${escapeHtml(node.content_digest || "Unavailable")}</dd></dl></section><p class="local-only-boundary">Private graph content remains on this Mission Control host. Open the matching source from the Library to inspect its stored text.</p>`);
-    return;
-  }
-  if ((node.object_type || node.kind) === "episode") {
-    return replayGraphEpisode(node);
-  }
-  openInspector("Canonical graph evidence", node.label || node.name, `<div id="graph-replay-result" class="empty-state">Replaying canonical evidence…</div>`);
-  try {
-    const replay = await request(`/api/research/copilot/citations/${encodeURIComponent(node.id)}`);
-    document.getElementById("graph-replay-result").innerHTML = `<pre class="citation-replay">${escapeHtml(JSON.stringify(replay, null, 2))}</pre>`;
-  } catch (error) {
-    document.getElementById("graph-replay-result").innerHTML = empty(error.message);
-  }
-}
-
-async function replayGraphEpisode(node) {
-  openInspector("Episode replay", node.label || node.name, `<div id="graph-replay-result" class="empty-state">Joining explicit episode records…</div>`);
-  try {
-    const replay = await request(`/api/knowledge/episodes/${encodeURIComponent(node.id)}/replay`);
-    const task = replay.task;
-    const manifests = replay.context_manifests || [];
-    const events = replay.task_events || [];
-    const receipts = replay.receipts || [];
-    document.getElementById("graph-replay-result").innerHTML = `<div class="episode-replay">
-      <p class="episode-replay-policy">Recorded events only. No inferred causal narrative.</p>
-      <section><p class="section-kicker">Episode and task</p><dl class="detail-grid"><dt>Episode</dt><dd class="mono">${escapeHtml(replay.episode_id)}</dd><dt>Digest</dt><dd class="mono">${escapeHtml(replay.episode_digest)}</dd><dt>Task</dt><dd>${task ? escapeHtml(`${task.task_number} · ${task.title}`) : "No explicit task identifier"}</dd><dt>Status</dt><dd>${task ? statusBadge(taskDisplayStatus(task)) : "Not applicable"}</dd><dt>Boundary</dt><dd>${replay.bounded ? `Bounded: ${escapeHtml(replay.truncation_reasons.join(", "))}` : "Complete within projection limits"}</dd></dl></section>
-      <section><p class="section-kicker">Context manifests</p>${manifests.length ? manifests.map((item) => `<article class="episode-record"><strong>Attempt ${item.attempt_number} · ${escapeHtml(item.purpose)}</strong><span>${item.item_count} items · ${escapeHtml(item.status)}</span><code>${escapeHtml(item.manifest_digest)}</code></article>`).join("") : '<p class="muted">No explicit context manifest is recorded.</p>'}</section>
-      <section><p class="section-kicker">Task events</p><ol class="episode-timeline">${events.map((item) => `<li><time>${escapeHtml(formatDate(item.created_at))}</time><strong>${escapeHtml(humanize(item.event_type))}</strong><span>${escapeHtml(item.message)}</span><small>Attempt ${item.attempt_number}</small></li>`).join("") || '<li class="muted">No task events recorded.</li>'}</ol></section>
-      <section><p class="section-kicker">Receipt navigation</p>${receipts.length ? receipts.map((item) => `<article class="episode-receipt"><div><strong>${item.registered ? "Registered receipt" : "Recorded reference"}</strong><span>${escapeHtml(item.source)}</span></div><code>${escapeHtml(item.receipt_digest || item.receipt_id || item.receipt_path || "Reference unavailable")}</code>${item.receipt_id ? `<button class="secondary" type="button" data-receipt-id="${escapeHtml(item.receipt_id)}">Open receipt</button>` : ""}</article>`).join("") : '<p class="muted">No explicit receipt references were recorded.</p>'}</section>
-    </div>`;
-    document.querySelectorAll("[data-receipt-id]").forEach((button) => {
-      button.onclick = async () => {
-        button.disabled = true;
-        try {
-          const receipt = await request(`/api/knowledge/receipts/${encodeURIComponent(button.dataset.receiptId)}`);
-          openInspector("Quantitative receipt", receipt.milestone || button.dataset.receiptId, `<dl class="detail-grid"><dt>Receipt</dt><dd class="mono">${escapeHtml(receipt.id)}</dd><dt>Digest</dt><dd class="mono">${escapeHtml(receipt.receipt_digest)}</dd><dt>Producer</dt><dd>${escapeHtml(receipt.producer)}</dd><dt>Commit</dt><dd class="mono">${escapeHtml(receipt.source_commit)}</dd><dt>Dataset</dt><dd class="mono">${escapeHtml(receipt.dataset_digest)}</dd></dl><pre class="citation-replay">${escapeHtml(JSON.stringify(receipt.receipt, null, 2))}</pre>`);
-        } catch (error) {
-          toast(error.message);
-        } finally {
-          button.disabled = false;
-        }
-      };
-    });
-  } catch (error) {
-    document.getElementById("graph-replay-result").innerHTML = empty(error.message);
-  }
-}
-
-async function querySelectedGraphNode(event) {
-  event.preventDefault();
-  if (!state.graphSelectedId) return;
-  await queryGraphRoot(state.graphSelectedId);
-}
-
-async function queryGraphRoot(rootId) {
-  const button = document.getElementById("graph-expand");
-  button.disabled = true;
-  document.getElementById("graph").classList.add("loading");
-  try {
-    const predicate = document.getElementById("graph-predicate").value;
-    const objectType = document.getElementById("graph-object-type").value;
-    const graph = await request("/api/knowledge/graph/query", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        scope: state.graphScope, root_ids: [rootId], mode: "neighborhood", predicates: predicate ? [predicate] : [], object_types: objectType ? [objectType] : [],
-        direction: document.getElementById("graph-direction").value,
-        max_depth: Number(document.getElementById("graph-depth").value), max_nodes: 100, page_size: 100,
-      }),
-    });
-    state.graphExtent = "local";
-    state.graphPath = [];
-    state.graphSelectedId = rootId;
-    state.graphTransform = { scale: 1, x: 0, y: 0 };
-    renderGraph(graph);
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    document.getElementById("graph").classList.remove("loading");
-    button.disabled = !state.graphSelectedId;
-  }
 }
 
 function renderSearchResults(results) {
@@ -5414,299 +4103,6 @@ function renderConnectionStatus() {
   dot.classList.toggle("ok", freshness === "current");
 }
 
-function loadDemoConversation() {
-  const now = new Date().toISOString();
-  const conversation = {
-    id: "conversation-demo",
-    short_id: "c7a32fb91e20",
-    title: "BTC weekend liquidity research",
-    project: "bulletproof_bt",
-    status: "ready_for_review",
-    revision: 4,
-    specification_digest: "7dc489f42d1f0dfa45821c76bad2ae17473cad80534f32e2a1d4a8c31c64e9b6",
-    current_specification: {
-      summary: "Test whether weekend liquidity changes short-horizon momentum net of costs.",
-      unresolved_fields: [],
-      resolved_defaults: [{ field: "base_ref", value: "main", basis: "repository default" }],
-    },
-    messages: [
-      { role: "founder", channel: "telegram", content: "Test whether BTC weekend liquidity changes short-horizon momentum after costs.", created_at: now },
-      { role: "assistant", channel: "telegram", content: "I retained the hypothesis and selected bounded research defaults. The specification is ready for review.", created_at: now },
-      { role: "founder", channel: "mission-control", content: "Use the conservative cost tier and retain every negative result.", created_at: now },
-    ],
-  };
-  const task = { ...state.dashboard.tasks[0], conversation_revision: 4, created_at: now };
-  const proposal = { ...state.dashboard.proposals[0], conversation_id: conversation.id, conversation_revision: 4 };
-  const artifact = state.dashboard.artifacts?.[0];
-  state.conversations = [conversation];
-  state.activeConversationId = conversation.id;
-  state.conversationWorkspace = {
-    conversation,
-    events: [{ event_type: "conversation_created", resulting_status: "collecting", revision: 1, created_at: now }],
-    proposals: [proposal],
-    tasks: [{ task, events: [{ event_type: "task_created", message: "Task created from reviewed founder specification.", created_at: now }] }],
-    approvals: [],
-    artifacts: artifact ? [artifact] : [],
-  };
-  renderConversations();
-}
-
-function demoWorkflowProjection() {
-  const operations = state.dashboard?.operations || [];
-  return {
-    schema_version: "mission-control-workflow-projection-v1",
-    items: operations.map((operation) => ({
-      instance_id: `operation:${operation.id}`,
-      instance_kind: "operation",
-      workflow: { name: operation.kind, version: null },
-      state: operation.state,
-      stale: operation.state === "stalled",
-      title: operation.title,
-      project: operation.project,
-      owner: { type: operation.owner_type, id: operation.owner_id },
-      machine: operation.machine,
-      stages: [{ name: operation.phase, state: operation.state }],
-      current_leaf: ["running", "queued", "waiting_approval", "blocked", "stalled"].includes(operation.state) ? {
-        kind: "operation", id: operation.id, state: operation.state, phase: operation.phase, heartbeat_at: operation.heartbeat_at,
-      } : null,
-      native_backtest: null,
-      entry_evidence: { digest: operation.input_digest, source_event_ids: [] },
-      exit_evidence: { digest: operation.record_digest, source_event_ids: [] },
-      source_event_ids: [],
-      blockers: operation.error_summary ? [operation.error_summary] : [],
-      retries: { retryable: Boolean(operation.retryable), attempt: null, max_attempts: null },
-      terminal_outcome: ["succeeded", "failed", "cancelled"].includes(operation.state) ? operation.state : null,
-      updated_at: operation.updated_at || operation.heartbeat_at,
-    })),
-  };
-}
-
-function demoVenueEventHistory() {
-  const base = Date.now() - 38_000;
-  const digest = (character) => character.repeat(64);
-  const evidence = (eventCharacter) => ({
-    replay_id: "c2107e96-4c87-4ca0-a09e-d1bb244cf338",
-    replay_path: "/v1/execution/replays/c2107e96-4c87-4ca0-a09e-d1bb244cf338",
-    receipt_id: "db0bb60f-60f8-49ad-ac26-3a25ce34894f",
-    receipt_path: "/v1/research/quantitative-receipts/db0bb60f-60f8-49ad-ac26-3a25ce34894f",
-    receipt_digest: digest("d"), projection_digest: digest("b"), event_digest: digest(eventCharacter), raw_reference_digest: digest("a"),
-  });
-  const common = { venue: "bybit", environment: "demo", account_pseudonym: "bybit-demo-71f2", instrument_id: "bybit:linear:BTCUSDT", stream: "private-orders", correction_of: null, reconciliation_id: null };
-  const make = (sequence, event_type, source_kind, payload, ids = {}) => ({
-    ...common, event_id: `demo-event-${sequence}`, event_type, source_kind, payload, ...ids,
-    exchange_time: new Date(base + sequence * 4_000).toISOString(), observed_time: new Date(base + sequence * 4_000 + 84 + sequence * 7).toISOString(), sequence, cursor: String(sequence), evidence: evidence(String(sequence)),
-  });
-  const allEvents = [
-    make(1, "signal_decision", "decision", { decision_domain: "signal", verdict: "enter", symbol: "BTCUSDT" }, { correlation_id: "demo-trace-024", client_order_id: null, venue_order_id: null, execution_id: null }),
-    make(2, "risk_decision", "decision", { decision_domain: "risk", verdict: "allow", bounded_notional: "5.00" }, { correlation_id: "demo-trace-024", client_order_id: null, venue_order_id: null, execution_id: null }),
-    make(3, "oms_command", "intent", { action: "submit", side: "buy", quantity: "0.001" }, { correlation_id: "demo-trace-024", client_order_id: "mc-demo-024", venue_order_id: null, execution_id: null }),
-    make(4, "venue_acknowledgement", "order", { status: "new", side: "buy", quantity: "0.001" }, { correlation_id: "demo-trace-024", client_order_id: "mc-demo-024", venue_order_id: "venue-8f210", execution_id: null }),
-    make(5, "fill", "fill", { fill_status: "partial", side: "buy", quantity: "0.0004", price: "66420.5" }, { correlation_id: "demo-trace-024", client_order_id: "mc-demo-024", venue_order_id: "venue-8f210", execution_id: "exec-a31" }),
-    make(6, "fill", "fill", { fill_status: "filled", side: "buy", quantity: "0.0006", price: "66421.0" }, { correlation_id: "demo-trace-024", client_order_id: "mc-demo-024", venue_order_id: "venue-8f210", execution_id: "exec-a32" }),
-    make(7, "position", "position", { quantity: "0.001", entry_price: "66420.8" }, { correlation_id: "demo-trace-024", client_order_id: "mc-demo-024", venue_order_id: "venue-8f210", execution_id: null }),
-    { ...make(8, "reconciliation", "reconciliation", { positions: { "bybit:linear:BTCUSDT": "0.001" }, cash: { USDT: "99.92" } }, { correlation_id: "demo-trace-024", client_order_id: "mc-demo-024", venue_order_id: "venue-8f210", execution_id: null }), reconciliation_id: "demo-recon-024" },
-  ];
-  const events = state.executionEnvironment === "all" || state.executionEnvironment === "demo" ? allEvents : [];
-  return {
-    schema_version: "mission-control-venue-event-history-v1", generated_at: new Date().toISOString(), environment: state.executionEnvironment === "all" ? null : state.executionEnvironment, venue: null, replay_id: null, events,
-    counts: { events: events.length, replays: events.length ? 1 : 0, complete_replays: events.length ? 1 : 0, legacy_summary_only_replays: 0, duplicates_suppressed: 1 },
-    replay_coverage: events.length ? [{ replay_id: evidence("1").replay_id, venue: "bybit", environment: "demo", account_pseudonym: common.account_pseudonym, coverage: "complete", event_count: allEvents.length, duplicates_suppressed: 1, source_receipt_digest: evidence("1").receipt_digest, reason: null }] : [],
-    claim_boundary: "Demonstration-only immutable replay. No live capital or order authority.",
-  };
-}
-
-function demoDashboard() {
-  const now = new Date().toISOString();
-  const task = {
-    id: "4e2feecf-3dbc-4946-9bbf-1613ddf211ce",
-    task_number: "M8-RESEARCH-20260730T125144329740Z",
-    project: "bulletproof_bt",
-    task_type: "research_experiment",
-    title: "M8 synthetic momentum research pilot",
-    objective: "Execute and independently audit one predeclared synthetic research hypothesis.",
-    status: "succeeded",
-    risk_level: 1,
-    attempt_count: 1,
-    max_attempts: 1,
-    updated_at: now,
-    input_contract: { repository: "bulletproof_bt", workflow: "research-experiment", base_ref: "main", hypothesis: "lagged-return-momentum", dataset: "synthetic-regime-v1", seed: 20260730 },
-    result: {
-      success: true,
-      workflow: "research-experiment",
-      base_commit: "10b8870ad5e80b6dab6e7362ad1d4033302266db",
-      summary: {
-        program_id: "M8-SYNTHETIC-MOMENTUM",
-        hypothesis_id: "M8-H1-LAGGED-MOMENTUM",
-        verdict: "accepted",
-        production_eligible: false,
-        audit_passed: true,
-        evidence_sha256: "a68317817f2b39c760f1c4743050ad6a5d5719b51db543c5b0eb9983b4d398c8",
-        out_of_sample: { annualized_sharpe: 6.24037808, maximum_drawdown: 0.02786945, trades: 121, observations: 420 },
-      },
-    },
-  };
-  return {
-    health: { status: "ok" },
-    tasks: [
-      task,
-      { id: "infra-1", task_number: "VM2-RESTART-20260730", project: "swarm-control-plane", task_type: "infrastructure_operation", title: "Approved controlled VM2 API restart", objective: "Restart only the control-plane API with pre/post checks.", status: "succeeded", risk_level: 3, attempt_count: 1, max_attempts: 1, updated_at: now, input_contract: { operation: "restart-control-plane-api" }, result: { success: true, workflow: "vm2-infrastructure" } },
-      { id: "mission-1", task_number: "M9-PLANNER-001", project: "swarm-control-plane", task_type: "founder_request", title: "Design the next autonomous planning milestone", objective: "Prepare M9 for founder review.", status: "queued", risk_level: 0, attempt_count: 0, max_attempts: 1, updated_at: now, input_contract: { request_kind: "mission" }, result: {} },
-      { id: "code-1", task_number: "M6-ENGINEERING-004", project: "swarm-control-plane", task_type: "engineering_mission", title: "Validate infrastructure evidence registration", objective: "Add bounded artifact evidence.", status: "succeeded", risk_level: 1, attempt_count: 1, max_attempts: 1, updated_at: now, input_contract: { workflow: "engineering-mission" }, result: { success: true, workflow: "engineering-mission", base_commit: "510883dcd35bdc81ebfe9ed3c2559ab47f042109" } },
-      { id: "failed-1", task_number: "M8-RESEARCH-DISCOVERY", project: "bulletproof_bt", task_type: "research_experiment", title: "M8 validation-boundary discovery", objective: "Run the first supervised pilot.", status: "failed", risk_level: 1, attempt_count: 1, max_attempts: 1, updated_at: new Date(Date.now() - 3600000).toISOString(), input_contract: { workflow: "research-experiment" }, result: {} },
-    ],
-    agents: [
-      { id: "agent-eng", slug: "vm1-developer-coder", display_name: "VM1 Engineering Worker", machine: "vm1-developer", role: "Restricted engineering", status: "online", is_enabled: true, risk_ceiling: 1, capabilities: ["git", "python", "testing", "backtesting"] },
-      { id: "23c62000-1fad-48bb-8ce5-3f4cb26f3779", slug: "vm1-research-runner", display_name: "VM1 Research Runner", machine: "vm1-developer", role: "Restricted research", status: "online", is_enabled: true, risk_ceiling: 1, capabilities: ["git", "python", "backtesting", "research-audit"] },
-      { id: "agent-infra", slug: "vm2-infrastructure-operator", display_name: "VM2 Infrastructure Operator", machine: "vm2-deployment", role: "Approved infrastructure runbooks", status: "online", is_enabled: true, risk_ceiling: 3, capabilities: ["infrastructure-observation", "service-health", "controlled-restart"] },
-      { id: "agent-vps1", slug: "vps1-execution-fleet-observer", display_name: "VPS1 Execution Fleet Observer", machine: "vps1-execution", role: "Read-only venue-host observability", status: "online", is_enabled: true, risk_ceiling: 0, capabilities: ["fleet-observation", "resource-health", "service-health"] },
-      { id: "agent-mac", slug: "mac-founder-control", display_name: "Mac Founder Control", machine: "mac-founder", role: "Founder command surface", status: "online", is_enabled: true, risk_ceiling: 0, capabilities: ["founder-intake", "knowledge-search"] },
-    ],
-    approvals: [
-      { id: "approval-demo", status: "pending", risk_level: 3, created_at: now, plan_digest: "bc50ba1014ff33e68defbba9a1c727e2513d782fa1473547834d62cba1c16879", scope: { project: "swarm-control-plane", task_type: "infrastructure_operation" } },
-    ],
-    approval_center: {
-      generated_at: now,
-      counts: { pending: 1, actionable: 1, blocked: 0, decided: 0 },
-      items: [{
-        approval: { id: "approval-demo", task_id: "infra-1", status: "pending", risk_level: 3, created_at: now, updated_at: now, plan_digest: "bc50ba1014ff33e68defbba9a1c727e2513d782fa1473547834d62cba1c16879", scope: { project: "swarm-control-plane", task_type: "infrastructure_operation" }, requested_by: "founder-operator", decided_by: null, decision_reason: null, issued_at: null, expires_at: null, consumed_at: null },
-        task: { id: "infra-1", task_number: "VM2-RESTART-20260730", title: "Approved controlled VM2 API restart", objective: "Restart only the control-plane API with pre/post checks.", project: "swarm-control-plane", task_type: "infrastructure_operation", status: "pending_approval", risk_level: 3, plan_digest: "bc50ba1014ff33e68defbba9a1c727e2513d782fa1473547834d62cba1c16879", input_contract: { operation: "restart-control-plane-api" }, acceptance_criteria: ["Preflight and post-checks remain healthy."], expected_outputs: ["infrastructure evidence"], required_capabilities: ["controlled-restart"], allowed_machines: ["vm2-deployment"], max_attempts: 1 },
-        review_digest: "4f197ff22b523dd4a79cf9fe4c7f8c8bbeb580160b1a8f0d3879eb3b4a08b855",
-        current: true, executable: true, actionable: true, blocked_by: [], changed_fields: [], prerequisites: [], mission: null,
-        authority_policy: { version: "1.0.0", manifest_digest: "a".repeat(64) }, notification: { state: "pending" }, notification_duplicates: 0, events: [],
-        claim_boundary: "The approval authorizes one bounded task lease and grants no broader execution or capital authority.",
-      }],
-    },
-    proposals: [
-      {
-        id: "proposal-demo",
-        source_task_id: "mission-1",
-        planner_agent_id: "agent-planner",
-        status: "proposed",
-        proposal_digest: "d24a51f4db52eb5365ac17534a2189d4d353350292efd17048e12a9c64f75561",
-        created_at: now,
-        proposal: {
-          schema_version: 1,
-          summary: "Plan a bounded Mission Control agent-profile enhancement",
-          interpretation: "Expose each active role package as the authoritative task and permission envelope, then validate the dashboard without deploying production changes.",
-          recommended_action: "create_task",
-          assumptions: ["The signed deployment registry remains the permission source of truth."],
-          clarification_questions: [],
-          target_role: "Restricted VM1 engineering worker",
-          target_role_reason: "The change is isolated engineering work in swarm-control-plane.",
-          safety_constraints: ["No primary checkout writes.", "No remote repository write.", "Founder review precedes task creation."],
-          proposed_task: {
-            project: "swarm-control-plane",
-            task_type: "engineering_mission",
-            title: "Expand Mission Control agent profiles",
-            objective: "Implement and validate complete role and permission inspection.",
-            priority: 70,
-            risk_level: 1,
-            input_contract: { repository: "swarm-control-plane", workflow: "engineering-mission", base_ref: "main" },
-            expected_outputs: ["patch", "validation logs"],
-            acceptance_criteria: ["Every agent profile shows its effective signed permissions."],
-            approval_policy: { kind: "automatic", risk: 1 },
-            approval_required: false,
-            required_capabilities: ["git", "python", "testing"],
-            allowed_machines: ["vm1-developer"],
-            max_attempts: 1,
-          },
-        },
-      },
-    ],
-    package_deployments: [
-      demoDeployment("agent-eng", "vm1-engineering-worker", "Restricted VM1 engineering worker", ["code_validation", "engineering_mission"], ["code-validation", "engineering-mission"], ["swarm-control-plane", "bulletproof_bt", "invariance_research"], 1, ["workspace"]),
-      demoDeployment("23c62000-1fad-48bb-8ce5-3f4cb26f3779", "vm1-research-runner", "Restricted VM1 reproducible research runner", ["research_experiment"], ["research-experiment"], ["bulletproof_bt"], 1, ["workspace"]),
-      demoDeployment("agent-infra", "vm2-infrastructure-operator", "Restricted VM2 infrastructure observer and controlled operator", ["infrastructure_observation", "infrastructure_operation"], ["infrastructure-observer", "controlled-restart"], ["swarm-control-plane"], 3, ["infrastructure-workspace"]),
-    ],
-    operation_summary: { counts: { running: 1, waiting_approval: 1, succeeded: 4, failed: 1 }, active_total: 2, terminal_total: 5 },
-    fleet_health: {
-      generated_at: now,
-      machines: [
-        { machine: "vm1-developer", status: "healthy", last_observed_at: now, metrics: { cpu_utilization_percent: 12, memory_available_percent: 64, disk_used_percent: 42, cpu_pressure_avg10: 0, io_pressure_avg10: 0 }, incidents: [] },
-        { machine: "vm2-deployment", status: "healthy", last_observed_at: now, metrics: { cpu_utilization_percent: 18, memory_available_percent: 71, disk_used_percent: 28, cpu_pressure_avg10: 0, io_pressure_avg10: 0, control_plane_backup_verified: true, control_plane_backup_failed: false, control_plane_backup_age_seconds: 3600 }, incidents: [] },
-        { machine: "vps1-execution", status: "healthy", last_observed_at: now, metrics: { cpu_utilization_percent: 3, memory_available_percent: 88, disk_used_percent: 6, cpu_pressure_avg10: 0, io_pressure_avg10: 0 }, incidents: [] },
-      ],
-    },
-    operations: [
-      { id: "op-rebuild", operation_key: "graph-rebuild:demo", kind: "knowledge_graph_rebuild", title: "Rebuild canonical knowledge graph", project: "systematic-research", machine: "vm2-deployment", owner_type: "service", owner_id: "swarm-api", state: "running", phase: "project-edges", progress_mode: "determinate", progress_current: 684210, progress_total: 1368759, progress_unit: "edges", heartbeat_at: now, started_at: new Date(Date.now() - 16 * 60_000).toISOString(), completed_at: null, cancellable: false, retryable: false, error_summary: null, links: {}, detail: {}, input_digest: null, record_digest: "b".repeat(64), created_at: now, updated_at: now },
-      { id: "op-approval", operation_key: "task:demo-approval", kind: "infrastructure_operation", title: "Rotate the application database certificate", project: "invariance-research", machine: "vm2-deployment", owner_type: "task", owner_id: "demo-approval", state: "waiting_approval", phase: "approval", progress_mode: "indeterminate", progress_current: null, progress_total: null, progress_unit: null, heartbeat_at: now, started_at: null, completed_at: null, cancellable: false, retryable: false, error_summary: null, links: {}, detail: {}, input_digest: "c".repeat(64), record_digest: "d".repeat(64), created_at: now, updated_at: now },
-      { id: "op-complete", operation_key: "task:demo-complete", kind: "research_experiment", title: "Validate the bounded BTC momentum hypothesis", project: "bulletproof_bt", machine: "vm1-developer", owner_type: "task", owner_id: "demo-complete", state: "succeeded", phase: "complete", progress_mode: "determinate", progress_current: 1, progress_total: 1, progress_unit: "task", heartbeat_at: now, started_at: new Date(Date.now() - 25 * 60_000).toISOString(), completed_at: now, cancellable: false, retryable: false, error_summary: null, links: {}, detail: {}, input_digest: "e".repeat(64), record_digest: "f".repeat(64), created_at: now, updated_at: now },
-    ],
-    execution_telemetry: {
-      generated_at: now,
-      environment: null,
-      counts: { current: 1, stale: 0, degraded: 0 },
-      claim_boundary: "Canonical replay evidence only. Displayed venue state grants no capital, allocation, promotion, or order authority.",
-      venues: [{
-        id: "replay-demo", receipt_digest: "8".repeat(64), projection_digest: "9".repeat(64), schema_digest: "7".repeat(64),
-        venue: "bybit", environment: "demo", account_pseudonym: "acct-demo-7", observed_at: now, status: "current",
-        projection: {
-          event_count: 9, duplicate_event_count: 1, stale: false, sequence_gaps: [], reconciliation_discrepancies: [],
-          event_head_digest: "6".repeat(64), fees: "0.10", funding: "-0.02", incidents: [],
-          orders: [{ client_order_id: "o1", status: "filled", side: "buy", quantity: "1" }],
-          fills: [{ execution_id: "f1", client_order_id: "o1", side: "buy", quantity: "1", price: "100" }],
-          positions: [{ instrument_id: "bybit:linear:BTCUSDT", quantity: "0", entry_price: "0" }],
-          cash: [{ asset: "USDT", balance: "1009.88" }],
-          trade_episodes: [{ instrument_id: "bybit:linear:BTCUSDT", opened_at: now, closed_at: now, side: "long", quantity: "1", entry_price: "100", exit_price: "110", gross_pnl: "10", status: "closed" }],
-        },
-      }],
-    },
-    artifacts: [
-      { id: "artifact-evidence", task_id: task.id, attempt_number: 1, artifact_type: "result", name: "research-evidence.json", size_bytes: 1917, sha256: "a68317817f2b39c760f1c4743050ad6a5d5719b51db543c5b0eb9983b4d398c8", source_commit: task.result.base_commit, workflow: "research-experiment", workflow_version: "1.0.0", verification_status: "verified", location: "workspace-local" },
-      { id: "artifact-audit", task_id: task.id, attempt_number: 1, artifact_type: "evidence", name: "research-audit.json", size_bytes: 818, sha256: "3c34b883b29be9214640e66e8103051e334f1cabd7570a2ffcf3d29b698c8b88", source_commit: task.result.base_commit, workflow: "research-experiment", workflow_version: "1.0.0", verification_status: "verified", location: "workspace-local" },
-      { id: "artifact-report", task_id: task.id, attempt_number: 1, artifact_type: "report", name: "research-report.md", size_bytes: 876, sha256: "7743669b2813b5acf4cdb081f3ca0e578251139fee58cfe2c088000ef5c90fc1", source_commit: task.result.base_commit, workflow: "research-experiment", workflow_version: "1.0.0", verification_status: "verified", location: "workspace-local" },
-    ],
-    control_scopes: [],
-    knowledge: { sources: 2, chunks: 209, entities: 7, edges: 5 },
-    graph: {
-      projection_version: "demonstration-knowledge-landscape-v1",
-      corpus_node_count: 6,
-      corpus_edge_count: 5,
-      node_facets: [
-        { value: "source", count: 1 }, { value: "claim", count: 1 }, { value: "dataset", count: 1 },
-        { value: "run", count: 1 }, { value: "review", count: 1 }, { value: "result", count: 1 },
-      ],
-      selection: { strategy: "representative-landscape-v1", semantic_node_count: 5, source_node_count: 1, edition_node_count: 0, other_node_count: 0, visible_node_limit: 100, visible_edge_limit: 240 },
-      nodes: [
-        { id: 1, name: "Market microstructure study", kind: "source" },
-        { id: 2, name: "Liquidity predicts short-horizon reversal", kind: "claim" },
-        { id: 3, name: "Point-in-time perpetual bars", kind: "dataset" },
-        { id: 4, name: "Bounded walk-forward run", kind: "run" },
-        { id: 5, name: "Independent leakage review", kind: "review" },
-        { id: 6, name: "Negative result retained", kind: "result" },
-      ],
-      edges: [
-        { source: 2, target: 1, relation: "derived_from" },
-        { source: 4, target: 2, relation: "derived_from" },
-        { source: 4, target: 3, relation: "uses_dataset" },
-        { source: 5, target: 4, relation: "reviews" },
-        { source: 6, target: 4, relation: "produced_result" },
-      ],
-    },
-  };
-}
-
-function demoDeployment(agentId, name, role, taskTypes, workflows, repositories, riskCeiling, writableRoots) {
-  return {
-    deployment: { agent_id: agentId, is_active: true },
-    package: {
-      name,
-      version: "1.0.0",
-      source_commit: "309b48d5d412282a3e5f12ec7c2889f7adbffe23",
-      manifest_digest: "a".repeat(64),
-      manifest: {
-        role,
-        task_types: taskTypes,
-        workflows: workflows.map((workflow) => ({ name: workflow })),
-        allowed_machines: [agentId === "agent-infra" ? "vm2-deployment" : agentId === "agent-vps1" ? "vps1-execution" : "vm1-developer"],
-        risk_ceiling: riskCeiling,
-        permission_profile: { name: name.replaceAll("vm1-", "restricted-"), network_access: "control-plane", privileged_operations: false, writable_roots: writableRoots },
-        repository_profile: { repositories, primary_checkout_write: false, remote_write: false },
-      },
-    },
-  };
-}
-
 updateClock();
 window.setInterval(updateClock, 30000);
 window.setInterval(() => {
@@ -5737,4 +4133,10 @@ document.addEventListener("visibilitychange", () => {
     stopWorkStream();
   }
 });
-loadDashboard();
+
+// Start independent reads together. Consume this response only on the initial
+// Work navigation. Subsequent refreshes always ask the server for current data.
+let initialThreads = state.activeView === "work" && !state.demo
+  ? request("/api/conversations").catch(() => null)
+  : null;
+loadDashboard().finally(() => { initialThreads = null; });

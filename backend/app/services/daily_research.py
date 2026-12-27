@@ -156,6 +156,16 @@ def _current_routes(project, now):
     )
 
 
+def valid_nomination(publication, event):
+    return (
+        event.decision == "propose_question"
+        and event.proposal.get("publication_digest") == publication.content_digest
+        and event.proposal.get("execution_authority") is False
+        and bool(publication.routing.get("proposed_question"))
+        and event.proposal.get("proposed_question") == publication.routing["proposed_question"]
+    )
+
+
 def _check_nomination(db, cycle):
     selection = cycle.digest.get("selection", {})
     if selection.get("mode") != "approved_research_intelligence":
@@ -347,14 +357,7 @@ def reconcile_programs(
                 continue
             considered_publication_ids.add(publication_id)
             # A more recent monitor/dismiss supersedes an earlier proposal.
-            if (
-                event.decision != "propose_question"
-                or event.proposal.get("publication_digest")
-                != publication.content_digest
-                or event.proposal.get("execution_authority") is not False
-                or event.proposal.get("proposed_question")
-                != publication.routing.get("proposed_question")
-            ):
+            if not valid_nomination(publication, event):
                 continue
             candidates.append(
                 {

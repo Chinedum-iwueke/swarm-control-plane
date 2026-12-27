@@ -8,6 +8,12 @@ PROJECT_ROOT = Path(__file__).parents[1]
 def test_graph_explorer_exposes_bounded_scope_path_and_accessible_edge_controls() -> None:
     html = (STATIC_ROOT / "index.html").read_text(encoding="utf-8")
     script = (STATIC_ROOT / "app.js").read_text(encoding="utf-8")
+    module = (STATIC_ROOT / "graph-explorer.js").read_text(encoding="utf-8")
+    assert 'import("./graph-explorer.js")' in script
+    assert "knowledge-layout.js" not in html
+    assert 'id="graph-path-form"' not in html
+    html = module
+    script = module
     styles = (STATIC_ROOT / "styles.css").read_text(encoding="utf-8")
 
     for marker in (

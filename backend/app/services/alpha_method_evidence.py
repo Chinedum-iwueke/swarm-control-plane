@@ -59,6 +59,21 @@ def retrieve_method_evidence(context, brief, search, navigation):
 def method_evidence_context(context, brief):
     """Construct downstream context without rewriting the original cycle snapshot."""
     result = deepcopy(context)
+    investigation = (brief or {}).get("investigation_handoff")
+    if investigation:
+        signed = {k: v for k, v in investigation.items() if k != "receipt_digest"}
+        if (not context.get("investigation_round")
+                or investigation.get("receipt_digest") != digest_document(signed)
+                or investigation["source_context_digest"] != digest_document(context)
+                or investigation["summary"]["status"] == "insufficient"):
+            raise ValueError("invalid investigation handoff")
+        result.pop("investigation_round")
+        ri = result["research_intelligence"]
+        ri["citations"].extend(deepcopy(investigation["citations"]))
+        ri["investigation"] = {**investigation["summary"],
+            "trace_digest": investigation["receipt_digest"],
+            "window_objects": investigation["window_objects"]}
+        result["method_design_policy"]["discovery_programs"] = [investigation["summary"]["program"]]
     receipt = (brief or {}).get("method_evidence_handoff")
     if not receipt:
         return result

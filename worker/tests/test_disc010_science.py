@@ -167,3 +167,89 @@ def test_no_inference_from_overlapping_or_missing_episodes():
     assert not valid()
     m["status"] = "missing_analogue"
     assert valid() and science.classify(rule, result) == "missing_analogue"
+
+
+def test_auto_export_filters_before_delivery_and_rejects_changed_authority(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path / "published"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(science, "EXPORTS", folder)
+    monkeypatch.setattr(science, "PUBLISHER_UID", folder.stat().st_uid)
+    binding = BIND | {"parent": "a" * 64}
+    path = folder / (binding["parent"] + ".json")
+    assert science.approved_catalog(tmp_path, binding) == (None, [])
+    rows = [
+        dict(ROW, permission="private", excerpt="secret"),
+        dict(ROW, trial="wrong", excerpt="secret"),
+        dict(ROW, source="not-approved", excerpt="secret"),
+        ROW,
+    ]
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "disc010-evidence-v1",
+                "parent": binding["parent"],
+                "assessment_hash": "A",
+                "records": rows,
+            }
+        )
+    )
+    path.chmod(0o640)
+    digest, records = science.approved_catalog(tmp_path, binding)
+    binding["catalog"] = digest
+
+    def planner(ctx, _):
+        assert "secret" not in json.dumps(ctx)
+        packet = ctx["scientific_contract"]
+        assert packet["approved_excerpts"][0]["excerpt"] == ROW["excerpt"]
+        assert packet["remaining_records"] == 0
+        assert "0:reported_event" not in ctx["actions"]
+        assert packet["evidence_coverage"]["T"]["reported_event"]["available"] == 0
+        return decide(ctx, "stop")
+
+    state = tmp_path / "s"
+    assert (
+        agent.session(
+            state,
+            binding,
+            REPORT,
+            lambda: True,
+            lambda: True,
+            planner,
+            lambda *_: pytest.fail(),
+            records=records,
+        )
+        == "stopped"
+    )
+    assert json.loads(state.read_text())["receipts"][0]["delivered"] == [
+        {"trial": "T", "source": "approved_claim", "sha256": "a" * 64}
+    ]
+    assert "secret" not in state.read_text()
+    path.chmod(0o666)
+    with pytest.raises(ValueError, match="Untrusted"):
+        science.approved_catalog(tmp_path, binding)
+    path.unlink()
+    path.symlink_to(state)
+    with pytest.raises(ValueError, match="Untrusted"):
+        science.approved_catalog(tmp_path, binding)
+
+
+def test_missing_exports_dont_consume_lookup_slots(tmp_path):
+    def planner(ctx, _):
+        assert all("0:" + q not in ctx["actions"] for q in science.ROUTES)
+        assert ctx["scientific_contract"]["approved_excerpts"] == []
+        return decide(ctx, "request_method")
+
+    assert (
+        agent.session(
+            tmp_path / "s",
+            BIND,
+            REPORT,
+            lambda: True,
+            lambda: True,
+            planner,
+            lambda *_: pytest.fail(),
+        )
+        == "method_requested"
+    )

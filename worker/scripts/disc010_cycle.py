@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -110,11 +111,26 @@ def daily(queue, now):
     return path, keys
 
 
+def commissioning(now):
+    """One UTC date and one explicit slate; never clear the ordinary ledger."""
+    day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+    if os.getenv("SWARM_DISC010_EXTRA_DAY") != day:
+        return set()
+    parents = set(os.getenv("SWARM_DISC010_EXTRA_PARENTS", "").split(","))
+    if len(parents) != DAILY or not all(
+        re.fullmatch("[a-f0-9]{64}", h) for h in parents
+    ):
+        raise ValueError("Invalid commissioning slate")
+    return parents
+
+
 def reserve(queue, ticket, now):
     path, keys = daily(queue, now)
     if ticket in keys:
         return True
-    if len(keys) >= DAILY:
+    if len(keys) >= DAILY and (
+        len(keys) >= 2 * DAILY or ticket not in commissioning(now)
+    ):
         return False
     atomic_json(path, [*keys, ticket])
     return True
@@ -185,6 +201,17 @@ def allocate(queue, now, pending):
     ):
         return native_only, "native_only"
     if len(charged) >= DAILY:
+        extra = commissioning(now) if len(charged) < 2 * DAILY else set()
+        eligible = [row for row in rows if row["parent"] in extra]
+        if eligible:
+            selected, reason = rank(eligible, len(charged) - DAILY)
+            snapshot.update(
+                selected=selected["parent"],
+                fifo=eligible[0]["parent"],
+                commissioning=True,
+            )
+            atomic_json(queue / "allocation.json", snapshot | {"reason": reason})
+            return queue / "reasoning" / (selected["parent"] + ".json"), reason
         # Only stage assessments: a full daily ledger still forbids new planner calls.
         reason = "assess" if pending and len(tickets) < SLATE else "daily_limit"
     elif (
@@ -235,6 +262,47 @@ def release(ticket):
     return native, digest == science.NATIVE_SHA
 
 
+def expire_waiting(now):
+    """Closing a timed-out checkpoint needs no compute admission or new charge."""
+    with (QUEUE / "reasoning.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        for ticket in (QUEUE / "reasoning").glob("*.json"):
+            checkpoint = QUEUE / "sessions" / ticket.name
+            if not checkpoint.exists() or checkpoint.is_symlink():
+                continue
+            state = json.loads(checkpoint.read_bytes())
+            if (
+                state.get("clock") != "active-v1"
+                or state["status"]
+                not in {"ready", "paused", "chosen", "await_capacity"}
+                or now < state["deadline"]
+            ):
+                continue
+            if ticket.is_symlink() or ticket.stat().st_size > 4096:
+                raise ValueError("Unsafe expiry ticket")
+            binding = json.loads(ticket.read_bytes())
+            if binding["parent"] != ticket.stem or any(
+                state["binding"].get(key) != binding[key]
+                for key in ("parent", "assessment_hash", "diagnostic_hash")
+            ):
+                raise ValueError("Expiry binding mismatch")
+            state.update(
+                status="expired",
+                expiry_reason="wall_limit",
+                last_wall=now,
+                wait_seconds=max(
+                    0, state["deadline"] - state["started_at"] - state["active_seconds"]
+                ),
+            )
+            atomic_json(checkpoint, state)
+            ticket.unlink()
+            return True
+    return False
+
+
 def admitted_cycle():
     pending = next((QUEUE / "pending").glob("*.json"), None)
     ticket = next((QUEUE / "reasoning").glob("*.json"), None)
@@ -259,6 +327,8 @@ def admitted_cycle():
         )
     if not pending and not ticket:
         return "idle"
+    if ticket and expire_waiting(now):
+        return "expired"
     if not available():
         return "await_admission"
     reason = "legacy"
@@ -316,7 +386,10 @@ def admitted_cycle():
     if reason in {"age_reserve", "decision_value"}:
         # Keep one week of four daily selection traces; never prune evidence or charges.
         _, keys = daily(QUEUE, now)
-        slot = int(now // 86400) % 7 * DAILY + keys.index(ticket.stem)
+        index = keys.index(ticket.stem)
+        slot = int(now // 86400) % 7 * DAILY + index % DAILY
+        if index >= DAILY:
+            slot = f"commissioning-{slot}"
         atomic_json(
             QUEUE / "allocations" / f"{slot}.json",
             json.loads((QUEUE / "allocation.json").read_text()),

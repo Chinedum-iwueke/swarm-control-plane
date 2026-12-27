@@ -4,6 +4,9 @@ ROOT = Path(__file__).parents[1]
 STATIC = ROOT / "src/hermes_mission_control/static"
 HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 SCRIPT = (STATIC / "app.js").read_text(encoding="utf-8")
+READER = (STATIC / "library-reader.js").read_text(encoding="utf-8")
+HTML += READER
+SCRIPT += READER
 STYLES = (STATIC / "styles.css").read_text(encoding="utf-8")
 
 
