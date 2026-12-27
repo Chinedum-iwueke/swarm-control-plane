@@ -1,0 +1,17 @@
+[Unit]
+Description=Arm A paper assessment observer %i
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/share/arm-a/%i
+EnvironmentFile=%h/.local/share/arm-a/%i/reflection.env
+ExecStart=%h/Projects/bulletproof_bt/.venv/bin/python -u -B %h/.local/share/arm-a/ops/arm_a_reflect.py
+Restart=on-failure
+RestartSec=15
+Nice=10
+NoNewPrivileges=true
+UMask=0077
+UnsetEnvironment=OPENAI_API_KEY CODEX_API_KEY SWARM_AGENT_TOKEN ARM_A_EXECUTION_KEY_FILE ARM_A_RISK_KEY_FILE ARM_A_AUTHORITY_KEY_FILE ARM_A_REVIEW_KEY_FILE
+
+[Install]
+WantedBy=default.target

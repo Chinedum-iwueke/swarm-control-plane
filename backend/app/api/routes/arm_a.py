@@ -29,6 +29,7 @@ from app.schemas.arm_a_coverage import Decision, Watch, verify_frame
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import advance, current, fresh
 from app.services.arm_a_experiment import authorize, compile_experiment
+from app.services.arm_a_reflection import summary as reflection_summary
 from app.services.arm_a_risk import decision_parent, signature
 from app.services.quantitative_receipt import _digest
 
@@ -703,6 +704,7 @@ def projection(
             if k not in {"risk_receipt", "venue_receipt"}
         }
         result["latest"]["event_id"] = latest.id
+    result["assessments"] = reflection_summary(db, int(now.timestamp() * 1000))
     return result
 
 

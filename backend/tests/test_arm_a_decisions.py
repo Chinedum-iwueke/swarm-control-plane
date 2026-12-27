@@ -120,6 +120,7 @@ def test_evidence_and_actions():
                 reason="Requires isolated control replay",
             ),
         ),
+        *(["false_premise"] if os.getenv("ARM_A_REFLECTION_REPLAY") else []),
         "basket",
         "timed",
         "challenge",
@@ -171,7 +172,11 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         control = case == "self_managed"
         experiment = case == "experimental" or control
         challenged = case.startswith("challenge")
-        execution = case == "execution" or experiment
+        false_premise = case == "false_premise"
+        reflection = (case == "execution" or false_premise) and os.getenv(
+            "ARM_A_REFLECTION_REPLAY"
+        )
+        execution = case == "execution" or false_premise or experiment
         if execution:
             case = "enter"
             client.app.include_router(arm_a_execution.router)
@@ -475,6 +480,14 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             )
             monkeypatch.setattr(arm_a_decisions, "uuid4", lambda: next(ids))
 
+        if reflection:
+            expected.update(
+                forecast="mid > 100 | midpoint stays above support",
+                assumptions="bid > 110 | demand holds the bid"
+                if false_premise
+                else "bid >= 100 | demand holds the bid",
+                invalidation="bid < 99 | support breaks below threshold",
+            )
         if timed:
             expected.update(
                 listing=selected, horizon_ms=120000, expires_ms=NOW + 110000
@@ -703,6 +716,12 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             } == {k: v for k, v in bundle["grant"].items() if k != "signature"}
             assert grant.json()["signature"] == bundle["grant"]["signature"]
             replay_execution(client, coverage_db, monkeypatch, base, bundle)
+            if reflection:
+                from tests.arm_a_reflection_replay import replay
+
+                replay(
+                    client, monkeypatch, base, bundle, tmp_path, START, false_premise
+                )
         with pytest.raises(DBAPIError), coverage_db.begin() as conn:
             conn.execute(text("DELETE FROM arm_a_decision_events"))
     finally:

@@ -33,6 +33,7 @@ function renderVenueSummary(telemetry = {}) {
   renderPaperRisk(telemetry.arm_a);
   renderPaperDecision(telemetry.arm_a?.decision);
   renderPaperExecution(telemetry.arm_a?.execution);
+  renderPaperAssessments(telemetry.arm_a?.assessments);
 }
 
 function renderPaperDecision(decision) {
@@ -89,4 +90,31 @@ function renderPaperExecution(event) {
     <div class="entity-meta">${details.map(v => `<span>${escapeHtml(v)}</span>`).join("")}</div>
     <details><summary>Recent order events</summary><ol>${rows}</ol></details>
     </div></article>`;
+}
+
+function renderPaperAssessments(data) {
+  const panel = document.getElementById("arm-a-assessments");
+  if (!panel) return;
+  if (!data) {
+    panel.textContent = "Reflection status unavailable";
+    return;
+  }
+  const counts = data.states || {};
+  const labels = {pending:"Pending", missing:"Missing", late:"Late", failed:"Failed", quarantined:"Awaiting review", accept:"Reviewed", dispute:"Disputed"};
+  const details = Object.entries(labels).map(([key,label]) => label + " " + (counts[key] || 0));
+  details.push("Unresolved claims " + data.unresolved);
+  details.push("Pending horizons " + (data.pending_horizons || 0));
+  if (data.latest) {
+    const r = data.latest;
+    details.push(r.phase + " · " + r.assessment, "Review " + r.review + " · Version " + r.version);
+    if (r.episode) details.push("Episode " + r.episode, "Decision " + r.decision);
+    if (r.forecast) details.push("Forecast " + r.forecast);
+    if (r.path?.length) details.push("Recent midpoints " + r.path.join(" → "));
+    if (r.net != null) details.push("Net " + r.net + " USDT");
+    for (const [name,count] of Object.entries(r.claims || {})) details.push(count + " " + name);
+    if (r.anomalies?.length) details.push(r.anomalies.join(" · "));
+    if (r.follow_up) details.push(r.follow_up);
+  }
+  panel.innerHTML = '<article class="entity-row"><div class="entity-primary"><strong>Paper reflections</strong><div class="entity-meta">' +
+    details.map(text => "<span>" + escapeHtml(text) + "</span>").join("") + "</div></div></article>";
 }
