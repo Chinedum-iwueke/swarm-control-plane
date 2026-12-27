@@ -33,6 +33,7 @@ def test_fleet_routes(settings):
 
     app.state.control_plane.paper_pilot = fake
     client = TestClient(app)
+    assert client.get("/api/arm-a/comparisons").json()["route"] == "comparisons"
     assert client.get("/api/arm-a/fleet").json()["route"] == "fleet"
     headers = {"X-Hermes-Intent": "founder-action"}
     for path, expected in (

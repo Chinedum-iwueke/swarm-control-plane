@@ -33,6 +33,12 @@ const agents=Array.from({length:5},(_,i)=>({
 }));
 window.confirm=()=>true;
 window.fetch=async(url,options)=>{
+  if(url.endsWith("comparisons"))return {ok:true,json:async()=>[{
+    plan:{factor:"baseline",objective:"<img src=x>",start:0,end:2592000000},cohort:"test",
+    status:"collecting",review:"pending",failures:[],fresh:true,
+    report:{matured:1,expected:720,as_of:3600000,paper_account:{fills:0,closes:0},diagnostics:{vetoes:0},
+    hypothetical:{A:{},B:{},C:{},cash:{},rule:{}},pairs:{"A-B":{},"A-C":{},"A-cash":{},"A-rule":{}},skipped:{},blockers:["window_open"]}
+  }]};
   const body=options.body&&JSON.parse(options.body);
   if(body)recorded.push([url,body]);
   return {ok:true,json:async()=>url.endsWith("fleet")?{mode:"paper_only",aggregate:{states:{active:5}},agents}:
@@ -45,10 +51,14 @@ window.fetch=async(url,options)=>{
 window.addEventListener("error",e=>document.title=e.message);
 """
         + (static / "arm-a-pilot.js").read_text()
+        + (static / "arm-a-comparison.js").read_text()
         + """
 const wait=()=>new Promise(r=>setTimeout(r,40));
 (async()=>{
   await wait();
+  document.querySelector("#paper-comparisons").open=true;
+  await wait();
+  if(!document.querySelector("#paper-results").textContent.includes("No matched evidence") || document.querySelectorAll("#paper-results tr").length!==6) throw Error("comparison");
   document.querySelectorAll("#paper-roster button")[2].click();
   await wait();
   document.querySelector("#paper-open").click();

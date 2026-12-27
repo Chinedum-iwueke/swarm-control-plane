@@ -1,0 +1,326 @@
+"""VM2 freezes protocol and selects canonical evidence. VM1 owns all scoring."""
+
+from collections import Counter
+from datetime import datetime
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.models.arm_a import Approval, ComparisonEvent, DecisionEvent, RiskEvent
+from app.models.quantitative_receipt import QuantitativeProducerReceipt
+from app.schemas.arm_a import Mandate
+from app.services.arm_a_attention import current
+from app.services.quantitative_receipt import _digest
+
+VERSION = "arm-a-008/v1"
+HOUR = 3600000
+DAY = 24 * HOUR
+
+
+def check(ok, message="Comparison evidence mismatch"):
+    if not ok:
+        raise HTTPException(409, message)
+
+
+def millis(date):
+    return int(date.timestamp() * 1000)
+
+
+def protocol(db, body, now):
+    approval = db.get(Approval, body.mandate)
+    check(
+        approval
+        and current(db, approval.agent_id) == approval
+        and millis(approval.approved_at) <= now,
+        "Current confirmed mandate required",
+    )
+    m = Mandate.model_validate(approval.contract)
+    t = m.terms
+    exp = t.experiment
+    check(
+        m.digest() == approval.digest
+        and m.agent_id == approval.agent_id
+        and exp
+        and exp.cohort == "generalist"
+        and exp.timing,
+        "Timed generalist required",
+    )
+    start, end = millis(t.start), millis(t.end)
+    check(
+        now < start and start % HOUR == 0 and end - start == 30 * DAY,
+        "Require a future, UTC hour aligned 30-day mandate",
+    )
+    risk = t.paper_risk
+    timing = exp.timing
+    check(
+        timing.horizon_seconds <= 1800
+        and timing.reasoning_seconds * 1000 + exp.latency_ms + t.max_quote_age_ms
+        < timing.horizon_seconds * 1000,
+        "Require nonoverlapping executable windows",
+    )
+    check(
+        body.notional_cents
+        <= min(
+            t.max_exposure_usdt_cents,
+            risk.gross_cents,
+            risk.cluster_cents,
+            risk.net_cents,
+        ),
+        "Notional outside envelope",
+    )
+    sources = {}
+    for route, src in body.sources.items():
+        receipt = db.scalar(
+            select(QuantitativeProducerReceipt).where(
+                QuantitativeProducerReceipt.receipt_digest == src.admission,
+                QuantitativeProducerReceipt.milestone == "RISK-004",
+            )
+        )
+        check(receipt, "Registered RISK-004 receipt required for external route")
+        result = receipt.receipt["result"]
+        check(
+            result.get("requested_capital") == 0
+            and result.get("candidate_digest") == src.candidate
+            and result.get("eligible_for_authority_review") is True
+            and result.get("recommended_action") == "admit"
+            and not result.get("failures")
+            and result.get("automatic_transition") is False,
+            "Ineligible comparative source",
+        )
+        check(
+            start <= src.start < src.end <= end
+            and millis(datetime.fromisoformat(result["known_at"])) <= now
+            and millis(datetime.fromisoformat(result["expires_at"])) >= src.end,
+            "Outside source validity",
+        )
+        sources[route] = src.model_dump(mode="json")
+    check(
+        len({v["candidate"] for v in sources.values()} | {risk.candidate})
+        == 1 + len(sources),
+        "Duplicate strategy",
+    )
+    p = {
+        "version": VERSION,
+        "scoring": "hourly-touch-v1",
+        "mandate": approval.digest,
+        "agent": str(m.agent_id),
+        "objective": t.objective,
+        "start": start,
+        "end": end,
+        "universe": sorted(t.listings),
+        "equity_cents": m.registration.virtual_usdt_cents,
+        "exposure_cents": t.max_exposure_usdt_cents,
+        "risk": risk.model_dump(
+            mode="json", exclude={"candidate", "portfolio", "exam"}
+        ),
+        "daily_loss": t.daily_drawdown_usdt_cents,
+        "total_loss": t.total_drawdown_usdt_cents,
+        "hold_seconds": t.max_hold_seconds,
+        "tools": sorted(t.tools),
+        "timezone": t.reporting_timezone,
+        "execution_ms": timing.execution_ms,
+        "max_drift_bps": timing.max_drift_bps,
+        "model": [t.model, t.model_version],
+        "calls": t.max_calls,
+        "budget_cents": t.max_cost_usd_cents,
+        "cadence": exp.flat_scan_seconds or t.review_seconds,
+        "review_seconds": t.review_seconds,
+        "age_ms": t.max_quote_age_ms,
+        "latency_ms": exp.latency_ms,
+        "fee_ppm": body.fee_ppm,
+        "impact_bps": exp.impact_bps,
+        "horizon_ms": timing.horizon_seconds * 1000,
+        "reasoning_ms": timing.reasoning_seconds * 1000,
+        "minimum_coverage_pct": body.minimum_coverage_pct,
+        "notional_cents": body.notional_cents,
+        "sources": sources,
+        "parent": body.parent,
+        "factor": body.factor,
+        "policy": body.policy,
+        "challenge": exp.challenge.model_dump() if exp.challenge else None,
+        "commit": exp.source_commit,
+    }
+    if not body.parent:
+        check(
+            body.factor == "baseline" and not exp.challenge,
+            "Start with self-criticism alone",
+        )
+    else:
+        prev = plan_for(db, body.parent)
+        mutable = {"start", "end", "parent", "agent", "mandate", "factor", "sources"}
+        changed = {k for k in p if k not in mutable and prev[k] != p[k]}
+        check(
+            body.factor != "baseline" and changed == {body.factor},
+            "Change exactly the declared factor, or register a separate baseline",
+        )
+        check(
+            {k: v["candidate"] for k, v in sources.items()}
+            == {k: v["candidate"] for k, v in prev["sources"].items()},
+            "Comparator changed",
+        )
+    return p
+
+
+def plan_for(db, cohort):
+    row = db.get(ComparisonEvent, cohort)
+    if not row or row.kind != "plan":
+        raise HTTPException(404, "Unknown comparison")
+    check(_digest(row.record) == cohort)
+    return row.record
+
+
+def records(db, cohort, kind):
+    return list(
+        db.scalars(
+            select(ComparisonEvent)
+            .where(ComparisonEvent.cohort == cohort, ComparisonEvent.kind == kind)
+            .order_by(ComparisonEvent.observed_ms, ComparisonEvent.digest)
+        )
+    )
+
+
+def head(db, cohort, kind):
+    versions = records(db, cohort, kind)
+    parents = {row.record["previous"] for row in versions}
+    return next((row for row in versions if row.digest not in parents), None)
+
+
+def journal(db, p):
+    return (
+        select(DecisionEvent)
+        .where(
+            DecisionEvent.agent_id == db.get(Approval, p["mandate"]).agent_id,
+            DecisionEvent.record["mandate"].as_string() == p["mandate"],
+        )
+        .order_by(DecisionEvent.sequence)
+    )
+
+
+def anchor(p, r):
+    c = r["context"]
+    account = c["account"]
+    slot, offset = divmod(c["cutoff_ms"] - p["start"], HOUR)
+    if not (
+        0 <= slot < 720
+        and offset < 300000
+        and not account["orders"]
+        and not account["positions"]
+    ):
+        return None
+    return {
+        "slot": slot,
+        "anchor": r["event_id"],
+        "snapshot": c["snapshot"],
+        "market": c["market"],
+        "cutoff": c["cutoff_ms"],
+        "deadline": c["deadline_ms"],
+        "signals": {},
+    }
+
+
+def anchors(p, rows):
+    windows = {}
+    for row in rows:
+        if row.kind != "reserve":
+            continue
+        w = anchor(p, row.record)
+        if w:
+            windows.setdefault(w["slot"], w)
+    return windows
+
+
+def bundle(db, cohort, now):
+    p = plan_for(db, cohort)
+    hours = min(720, max(0, (now - p["start"]) // HOUR))
+    as_of = p["start"] + hours * HOUR
+    # Retain only the selected anchors. A month of full prompts and assessments
+    # can dwarf the bounded comparison payload.
+    rows = db.scalars(
+        journal(db, p)
+        .where(DecisionEvent.kind.in_(("reserve", "finish", "execution", "assess_fix")))
+        .execution_options(yield_per=100)
+    )
+    seen = set()
+    by_id = {}
+    outcomes = Counter()
+    executions = []
+    corrections = {}
+    reserved = 0
+    vetoes = {
+        r["parent"]
+        for r in db.scalars(
+            select(RiskEvent.projection).where(
+                RiskEvent.projection["mandate"].as_string() == p["mandate"],
+                RiskEvent.projection["status"].as_string() == "veto",
+            )
+        )
+        if hours == 720 or r["observed_ms"] < as_of
+    }
+    for row in rows:
+        r = row.record
+        if r["observed_ms"] >= as_of and hours < 720:
+            continue
+        if row.kind == "reserve":
+            reserved += r["reserved_cents"]
+            w = anchor(p, r)
+            if w and w["slot"] < hours and w["slot"] not in seen:
+                seen.add(w["slot"])
+                by_id[w["anchor"]] = w
+                rules = r["context"]["account"]["rules"]
+                if (
+                    set(rules) != set(p["universe"])
+                    or any(x["taker_fee_ppm"] != p["fee_ppm"] for x in rules.values())
+                    or r["context"]["horizon_ms"] != p["horizon_ms"]
+                ):
+                    outcomes["protocol_mismatch"] += 1
+                    del by_id[r["event_id"]]
+        elif row.kind == "finish":
+            a = r["answer"]
+            outcomes[a["action"] if a else r["reason"]] += 1
+            w = by_id.get(r["parent_event_id"])
+            if not w or not a:
+                continue
+            action = "veto" if r["decision_id"] in vetoes else a["action"]
+            if action not in ("abstain", "enter", "veto"):
+                continue
+            target = a["target_signed_cents"]
+            w["signals"]["A"] = {
+                "action": action,
+                "listing": a["listing"],
+                "side": (1 if target > 0 else -1) if action == "enter" else 0,
+                "latency": max(r["finished_ms"], millis(row.committed_at))
+                - w["cutoff"],
+                "forecast": a["forecast"],
+                "decision": r["decision_id"],
+            }
+        elif row.kind == "execution":
+            executions.append(r["execution"])
+        elif row.kind == "assess_fix":
+            corrections[r["subject"]] = r["body"]
+    for row in records(db, cohort, "signal"):
+        signal = row.record
+        w = by_id.get(signal["anchor"])
+        if w:
+            w["signals"][signal["route"]] = signal | {
+                "latency": row.observed_ms - w["cutoff"]
+            }
+    ops = head(db, cohort, "operations")
+    return {
+        "cohort": cohort,
+        "plan": p,
+        "as_of": as_of,
+        "windows": list(by_id.values()),
+        "events": executions,
+        "corrections": [
+            x
+            for k, x in corrections.items()
+            if any(e["event_id"] == k for e in executions)
+        ],
+        "operations": ops.record if ops else None,
+        "failures": [r.record for r in records(db, cohort, "failure")],
+        "diagnostics": {
+            "outcomes": dict(outcomes),
+            "vetoes": len(vetoes),
+            "reserved_cost_cents": reserved,
+        },
+    }

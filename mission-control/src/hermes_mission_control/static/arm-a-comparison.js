@@ -1,0 +1,68 @@
+(() => {
+  const panel = document.getElementById("paper-comparisons");
+  if (!panel) return;
+  const target = document.getElementById("paper-results");
+  const names = {A:"Codex",cash:"Cash",rule:"Depth rule",B:"Assisted Bulletproof",C:"Research-first"};
+  function add(parent,tag,text) {
+    const child = document.createElement(tag);
+    if (text != null) child.textContent = text;
+    parent.append(child);
+    return child;
+  }
+  function amount(value) {
+    return value == null ? "—" : Number(value).toLocaleString("en-US",{maximumFractionDigits:5});
+  }
+  function render(c) {
+    const card = add(target,"article");
+    add(card,"h3",c.plan.factor+" · "+c.status+" · "+c.cohort.slice(0,12));
+    add(card,"p",c.plan.objective+" · "+new Date(c.plan.start).toISOString().slice(0,10)+" to "+new Date(c.plan.end).toISOString().slice(0,10)+" UTC · Review "+c.review);
+    for (const f of c.failures) add(card,"p","Failure · "+f.reason);
+    if (!c.fresh || !c.report) {
+      add(card,"p",c.report_digest?"Evidence changed. Awaiting an updated score.":"No comparison report yet.");
+      return;
+    }
+    const r=c.report, a=r.paper_account;
+    add(card,"p",r.matured+" / "+r.expected+" hours elapsed · "+new Date(r.as_of).toISOString());
+    add(card,"strong","Paper ledger · "+a.fills+" fills · "+a.closes+" closes · "+amount(a.net_usdt)+" USDT net");
+    add(card,"p","Fees "+amount(a.fees_usdt)+" · Funding "+amount(a.funding_usdt)+" · Turnover "+amount(a.turnover_usdt)+" USDT · "+r.diagnostics.vetoes+" vetoes");
+    add(card,"strong","Hypothetical fixed-notional outcomes · USDT");
+    add(card,"p","Each row uses its available windows. Use paired differences for matched comparisons. Missing windows do not count as abstentions.");
+    const scroll=add(card,"div");scroll.className="paper-scroll";
+    const table=add(scroll,"table");table.className="paper-fleet";
+    const head=add(table,"tr");
+    for(const title of ["Arm","Windows","Coverage %","Net","Costs","Drawdown","Worst 5% mean","Turnover","Abstain","p95 ms","Brier"])add(head,"th",title);
+    for(const [id,label] of Object.entries(names)) {
+      const s=r.hypothetical[id],row=add(table,"tr");
+      add(row,"td",label);
+      for(const field of ["windows","coverage_pct","net_usdt","cost_usdt","drawdown_usdt","worst_5pct_mean_usdt","turnover_usdt","abstentions","p95_latency_ms","brier"])add(row,"td",amount(s[field]));
+    }
+    for(const id of ["cash","rule","B","C"]) {
+      const pair=r.pairs["A-"+id];
+      add(card,"p","Codex vs "+names[id]+" · "+(pair.overlap?
+        pair.overlap+" matched · Δ "+amount(pair.delta_usdt)+" USDT · "+pair.same_direction+" aligned bets · "+pair.opposite_direction+" opposing":
+        "No matched evidence"));
+    }
+    add(card,"p","Reserved model budget "+amount(r.diagnostics.reserved_cost_cents/100)+" USD · Actual spend and operator time require separate evidence.");
+    for(const [route,effort] of Object.entries(r.operations?.effort||{})){
+      add(card,"p",names[route]+" · "+amount(effort.spend_cents)+" cents spent · "+amount(effort.operator_seconds)+" operator seconds · "+effort.interventions+" interventions · "+effort.discoveries.length+" discoveries");
+    }
+    if(r.operations)add(card,"p",r.operations.violations+" violations · "+r.operations.unauthorized_orders+" unauthorized orders");
+    add(card,"p","Excluded · "+Object.entries(r.skipped).map(([k,n])=>k+" "+n).join(" · "));
+    add(card,"p","Operational evidence only · "+(r.blockers.join(" · ")||"No automatic expansion"));
+  }
+  let request=0;
+  async function refresh(){
+    const seq=++request;
+    try{
+      const res=await fetch("/api/arm-a/comparisons",{cache:"no-store",signal:AbortSignal.timeout(12000)});
+      if(!res.ok)throw Error();
+      const cohorts=await res.json();
+      if(seq!==request)return;
+      target.replaceChildren();
+      if(!cohorts.length)add(target,"p","No preregistered pilot.");
+      cohorts.forEach(render);
+    }catch{if(seq===request)target.textContent="Comparison evidence unavailable.";}
+  }
+  panel.ontoggle=()=>{if(panel.open)refresh();};
+  document.getElementById("paper-compare-refresh").onclick=refresh;
+})();

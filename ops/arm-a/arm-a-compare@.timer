@@ -1,0 +1,9 @@
+[Unit]
+Description=Score matured Arm A hours for %i
+
+[Timer]
+OnCalendar=*-*-* *:05:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

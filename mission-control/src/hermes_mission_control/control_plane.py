@@ -981,7 +981,9 @@ class ControlPlaneClient:
             raise ControlPlaneError("Paper controls unavailable") from exc
         return await self._request(
             "GET" if payload is None else "POST",
-            "/v1/arm-a/pilot/" + (route or ("status" if payload is None else "command")),
+            "/v1/arm-a/comparisons"
+            if route == "comparisons"
+            else "/v1/arm-a/pilot/" + (route or ("status" if payload is None else "command")),
             headers={"X-Pilot-Control": token},
             **({} if payload is None else {"json": payload}),
         )

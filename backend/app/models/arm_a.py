@@ -105,3 +105,17 @@ class DecisionEvent(Base):
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
     record: Mapped[dict] = mapped_column(JSON)
+
+
+class ComparisonEvent(Base):
+    """Research evidence is separate from the decision and order streams."""
+
+    __tablename__ = "arm_a_comparisons"
+    __table_args__ = (UniqueConstraint("cohort", "kind", "subject"),)
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    cohort: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(80))
+    mandate: Mapped[str] = mapped_column(ForeignKey("arm_a_approvals.digest"))
+    observed_ms: Mapped[int] = mapped_column(BigInteger)
+    record: Mapped[dict] = mapped_column(JSON)
