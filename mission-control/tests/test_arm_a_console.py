@@ -33,6 +33,13 @@ const agents=Array.from({length:5},(_,i)=>({
 }));
 window.confirm=()=>true;
 window.fetch=async(url,options)=>{
+  if(url.endsWith("audits")){
+    const plan={agent:"a2",mandate:"m2",spread_bps:1,abstention_bps:5000,benchmark:"BTC"};
+    return {ok:true,json:async()=>[
+      {plan,gate:{status:"insufficient_history",regimes:{},reasons:["tight_span"]}},
+      {plan,gate:{status:"eligible",regimes:{}},report:{market:{n:0},correlations:{},calibration:[],proposals:[],lesson_tests:[],
+        cases:[{episode:"e2",listing:"BTC",errors:[],objection:"<img src=x>",forecast:"uncertain"}]}}]};
+  }
   if(url.endsWith("comparisons"))return {ok:true,json:async()=>[{
     plan:{factor:"baseline",objective:"<img src=x>",start:0,end:2592000000},cohort:"test",
     status:"collecting",review:"pending",failures:[],fresh:true,
@@ -53,10 +60,14 @@ window.addEventListener("error",e=>document.title=e.message);
 """
         + (static / "arm-a-pilot.js").read_text()
         + (static / "arm-a-comparison.js").read_text()
+        + (static / "arm-a-audit.js").read_text()
         + """
 const wait=()=>new Promise(r=>setTimeout(r,40));
 (async()=>{
   await wait();
+  document.querySelector("#paper-audits").open=true;
+  await wait();
+  if(!document.querySelector("#paper-audit-results").textContent.includes("Insufficient history") || !document.querySelector("#paper-audit-results a").href.includes("arm_episode=e2"))throw Error("audit history");
   document.querySelector("#paper-comparisons").open=true;
   await wait();
   if(!document.querySelector("#paper-results").textContent.includes("No matched evidence") || document.querySelectorAll("#paper-results tr").length!==6) throw Error("comparison");

@@ -723,6 +723,10 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown proposal action.")
         return await client.decide_proposal(proposal_id, action, payload)
 
+    @app.get("/api/arm-a/audits")
+    async def paper_audits():
+        return await client.paper_pilot(route="audits")
+
     @app.get("/api/arm-a/comparisons")
     async def paper_comparisons():
         return await client.paper_pilot(route="comparisons")

@@ -11,7 +11,7 @@ https://{$PILOT_IP}:8796 {
         rewrite * /v1/arm-a/pilot/permit
         reverse_proxy {$PILOT_IP}:8787
     }
-    @comparison path /v1/arm-a/comparisons/*/opportunity /v1/arm-a/comparisons/*/signal /v1/arm-a/comparisons/*/inputs /v1/arm-a/comparisons/*/reports
+    @comparison path /v1/arm-a/audits/*/inputs /v1/arm-a/audits/*/reports /v1/arm-a/comparisons/*/opportunity /v1/arm-a/comparisons/*/signal /v1/arm-a/comparisons/*/inputs /v1/arm-a/comparisons/*/reports
     handle @comparison {
         reverse_proxy {$PILOT_IP}:8787
     }
