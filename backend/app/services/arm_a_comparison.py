@@ -41,9 +41,8 @@ def protocol(db, body, now):
         m.digest() == approval.digest
         and m.agent_id == approval.agent_id
         and exp
-        and exp.cohort in ("generalist", "architect")
         and exp.timing,
-        "Timed generalist or architect required",
+        "Timed experimental paper agent required",
     )
     check(
         not exp.challenge or exp.challenge.sample_bps < 10000,
@@ -148,6 +147,23 @@ def protocol(db, body, now):
         p["architect"] = exp.policy.model_dump(
             exclude={"architect_signature", "reviewer_signature"}
         )
+    if exp.cohort == "self_managed":
+        check(
+            body.factor == "self_managed"
+            and body.parent
+            and body.challenged_peer
+            and not body.sources,
+            "Pin both Architect cohorts for slot five",
+        )
+        first = plan_for(db, body.parent)
+        second = plan_for(db, body.challenged_peer)
+        match_controls(p, first, second)
+        p["challenged_peer"] = body.challenged_peer
+        return p
+    check(
+        body.factor != "self_managed" and not body.challenged_peer,
+        "Control references require slot five",
+    )
     if not body.parent:
         check(
             body.factor == "baseline" and not exp.challenge,
@@ -171,6 +187,63 @@ def protocol(db, body, now):
             "Comparator changed",
         )
     return p
+
+
+def match_controls(control, first, second):
+    check(
+        first.get("architect")
+        and not first["challenge"]
+        and second.get("architect") == first["architect"]
+        and second["challenge"]
+        and second["factor"] == "challenge"
+        and second["parent"] == _digest(first)
+        and len({p["agent"] for p in (control, first, second)}) == 3,
+        "Independent Architect pair required",
+    )
+    # Only risk policy and discretionary holding limits may differ. The
+    # evaluator normalizes hypothetical size without changing either book.
+    common = (
+        "version",
+        "scoring",
+        "objective",
+        "start",
+        "end",
+        "universe",
+        "equity_cents",
+        "tools",
+        "timezone",
+        "execution_ms",
+        "max_drift_bps",
+        "model",
+        "calls",
+        "budget_cents",
+        "cadence",
+        "review_seconds",
+        "age_ms",
+        "latency_ms",
+        "fee_ppm",
+        "impact_bps",
+        "horizon_ms",
+        "reasoning_ms",
+        "minimum_coverage_pct",
+        "notional_cents",
+        "commit",
+    )
+    for peer in (first, second):
+        check(
+            all(control[k] == peer[k] for k in common)
+            and all(
+                control["risk"][key] == peer["risk"][key]
+                for key in (
+                    "environment",
+                    "rule_version",
+                    "leverage",
+                    "max_orders",
+                    "divergence_bps",
+                )
+            ),
+            "Unmatched paper comparison settings",
+        )
 
 
 def plan_for(db, cohort):
@@ -366,8 +439,38 @@ def bundle(db, cohort, now):
             w["signals"][signal["route"]] = signal | {
                 "latency": row.observed_ms - w["cutoff"]
             }
+    # Only the independent scoring endpoint receives peer signals. Never
+    # include other books, prompts, rationales, reviews or model context.
+    peers = {}
+    if p.get("challenged_peer"):
+        for role, pin in (
+            ("architect", p["parent"]),
+            ("challenged", p["challenged_peer"]),
+        ):
+            peer = bundle(db, pin, now)
+            signals = {}
+            for window in peer["windows"]:
+                s = window["signals"].get("A")
+                if s and 0 <= s["latency"] <= window["deadline"] - window["cutoff"]:
+                    signals[str(window["slot"])] = {
+                        k: window[k]
+                        for k in ("snapshot", "cutoff", "deadline", "anchor")
+                    } | {
+                        "signal": {
+                            k: s[k] for k in ("action", "side", "listing", "latency")
+                        }
+                    }
+            peers[role] = {
+                "cohort": pin,
+                "failed": bool(
+                    peer["failures"]
+                    or peer["diagnostics"]["outcomes"].get("protocol_mismatch")
+                ),
+                "signals": signals,
+            }
     ops = head(db, cohort, "operations")
     return {
+        **({"peers": peers} if peers else {}),
         "cohort": cohort,
         "plan": p,
         "as_of": as_of,

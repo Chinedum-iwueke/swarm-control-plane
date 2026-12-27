@@ -297,6 +297,31 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
                 include={"allocation_bps", "stressed_loss_bps"}
             )
         if experiment.cohort == "self_managed":
+            last = db.scalar(
+                history.where(DecisionEvent.kind == "execution")
+                .order_by(DecisionEvent.sequence.desc())
+                .limit(1)
+            )
+            if last:
+                e = last.record["execution"]
+                context["own_ledger"] = {
+                    key: e[key]
+                    for key in (
+                        "listing",
+                        "quantity",
+                        "entry",
+                        "fees",
+                        "funding",
+                        "realized",
+                        "net",
+                        "opened_ms",
+                        "observed_ms",
+                    )
+                }
+            context["simulation"] = {
+                "impact_bps": experiment.impact_bps,
+                "latency_ms": experiment.latency_ms,
+            }
             for name in (
                 "paper_risk",
                 "daily_drawdown_usdt_cents",

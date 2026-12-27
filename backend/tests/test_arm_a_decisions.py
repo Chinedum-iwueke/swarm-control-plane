@@ -559,7 +559,24 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 assert context["endowment_cents"] == 30000
             assert "qualification" not in context["account"]
             assert context["prior"] == []
-            if challenged:
+            if control:
+                assert set(context["terms"]) == {
+                    "objective",
+                    "start",
+                    "end",
+                    "bybit_linear_perpetual",
+                    "review_seconds",
+                    "reporting_timezone",
+                }
+                assert set(context["account"]) == {
+                    "as_of_ms",
+                    "equity_cents",
+                    "positions",
+                    "orders",
+                    "rules",
+                }
+                assert "You alone choose" in prompt and "remaining_calls" not in context
+            elif challenged:
                 assert (
                     not {
                         "challenge_ms",

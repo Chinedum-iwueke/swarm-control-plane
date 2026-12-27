@@ -52,7 +52,8 @@ class Registration(Contract):
     sources: dict[Role, Source]
     policy: Digest
     parent: Digest | None
-    factor: Literal["baseline", "challenge", "policy", "model"]
+    factor: Literal["baseline", "challenge", "policy", "model", "self_managed"]
+    challenged_peer: Digest | None = None
 
 
 class Signal(Contract):
@@ -240,6 +241,46 @@ def inputs(cohort: Digest, signature: Signature, db: DB):
     return bundle(db, cohort, now())
 
 
+def check_match(data, w, match):
+    plan = data["plan"]
+    check(
+        plan.get("challenged_peer")
+        and isinstance(match, dict)
+        and match.get("slot") == w["slot"]
+    )
+    arms = {"self_managed": w | {"signal": w["signals"]["A"]}}
+    for role, peer in data["peers"].items():
+        item = peer["signals"].get(str(w["slot"]))
+        check(item and item["snapshot"] == w["snapshot"])
+        arms[role] = item
+    check(
+        match.get("anchors") == {k: v["anchor"] for k, v in arms.items()}
+        and set(match.get("net", {})) == set(arms)
+    )
+    check(
+        len({v["signal"]["listing"] for v in arms.values() if v["signal"]["side"]}) <= 1
+    )
+    marks = match.get("marks")
+    check(isinstance(marks, dict) and sorted(marks) == plan["universe"])
+    for times in marks.values():
+        check(
+            isinstance(times, list)
+            and len(times) == 4
+            and all(type(t) is int for t in times)
+        )
+        first, seen, last, known = times
+        for item in arms.values():
+            deadline = item["deadline"]
+            end = item["cutoff"] + plan["horizon_ms"]
+            check(
+                deadline + plan["latency_ms"]
+                <= first
+                <= seen
+                <= deadline + plan["execution_ms"]
+                and end - plan["age_ms"] <= last <= known <= end
+            )
+
+
 def check_windows(data, report):
     """Verify prospective membership and denominators independently of VM1 math."""
     matured = (data["as_of"] - data["plan"]["start"]) // HOUR
@@ -248,6 +289,7 @@ def check_windows(data, report):
     slots = {k: set() for k in ("A", "cash", "rule", "B", "C")}
     windows = report.get("windows")
     check(isinstance(windows, list) and len(windows) <= len(eligible))
+    matches = []
     for item in windows:
         check(isinstance(item, dict) and type(item.get("slot")) is int)
         i = item["slot"]
@@ -265,8 +307,23 @@ def check_windows(data, report):
             and sorted(frames) == data["plan"]["universe"]
             and all(isinstance(v, list) and len(v) == 2 for v in frames.values())
         )
+        if item.get("match") is not None:
+            check("A" in routes)
+            check_match(data, w, item["match"])
+            matches.append(i)
         for route in routes:
             slots[route].add(i)
+    control = report.get("control")
+    if data["plan"].get("challenged_peer"):
+        check(
+            isinstance(control, dict)
+            and control.get("simulated") is True
+            and control.get("count") == len(matches)
+            and control.get("slots_digest") == _digest(sorted(matches))
+            and control.get("notional_cents") == data["plan"]["notional_cents"]
+        )
+    else:
+        check(control is None)
     for route, ids in slots.items():
         row = report["hypothetical"][route]
         check(isinstance(row, dict) and row.get("windows") == len(ids))
@@ -412,6 +469,11 @@ def review(cohort: Digest, body: Review, signature: Signature, db: DB):
         check(
             s["status"] == "ended"
             and not report["blockers"]
+            and (
+                not s["plan"].get("challenged_peer")
+                or report["control"]["count"] * 100
+                >= 720 * s["plan"]["minimum_coverage_pct"]
+            )
             and (
                 not s["plan"]["challenge"]
                 or all(report["challenge"][g]["priced"] for g in ("self", "challenge"))

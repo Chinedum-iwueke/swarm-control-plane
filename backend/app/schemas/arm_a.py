@@ -198,11 +198,8 @@ class Objective(Contract):
                     and exp.flat_scan_seconds
                     and exp.flat_scan_seconds >= self.review_seconds
                     and len(self.bybit_linear_perpetual) <= 8
-                    and exp.cohort == "generalist"
                 ):
-                    raise ValueError(
-                        "Require bounded generalist basket and scan cadence"
-                    )
+                    raise ValueError("Require bounded paper basket and scan cadence")
             elif exp.flat_scan_seconds:
                 raise ValueError("Separate flat cadence requires a basket")
             if t and not (
@@ -293,6 +290,8 @@ class Mandate(Contract):
                 f" Compare the basket every {terms.experiment.flat_scan_seconds}s when flat. "
                 "One shared virtual balance, one position at a time. Abstention permitted."
             )
+        if t and terms.experiment.cohort == "self_managed":
+            timing += " Slot five chooses its own allocation and risk management. Fixed virtual endowment, 1x, no top-ups, Architect or critic. Insolvency ends this account."
         if terms.experiment and terms.experiment.challenge:
             policy = terms.experiment.challenge
             timing += (
@@ -318,6 +317,10 @@ class Mandate(Contract):
         ):
             raise ValueError("Exposure and drawdown must fit the virtual balance")
         exp = self.terms.experiment
+        if self.registration.slot == 5 and not exp:
+            raise ValueError(
+                "Slot five is reserved for isolated self-managed paper only"
+            )
         if exp:
             risk = self.terms.paper_risk
             assert risk

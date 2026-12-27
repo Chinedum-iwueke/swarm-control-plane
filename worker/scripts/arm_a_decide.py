@@ -122,6 +122,54 @@ def call(context, deadline, schema, prompt, additional=False):
     return answer
 
 
+def self_managed_context(context):
+    """Expose only this account, its journal and observation/venue mechanics."""
+    if (
+        context.get("challenge_ms")
+        or context.get("policy")
+        or context.get("audit_group")
+    ):
+        raise ValueError("Unexpected policy on the self-managed control")
+    fields = (
+        "own_ledger",
+        "simulation",
+        "snapshot",
+        "market",
+        "prior",
+        "cutoff_ms",
+        "deadline_ms",
+        "intent_deadline_ms",
+        "horizon_ms",
+        "endowment_cents",
+        "cohort",
+    )
+    terms = context["terms"]
+    return {k: context[k] for k in fields if k in context} | {
+        "terms": {
+            k: terms[k]
+            for k in (
+                "objective",
+                "start",
+                "end",
+                "bybit_linear_perpetual",
+                "review_seconds",
+                "reporting_timezone",
+            )
+        },
+        "account": {
+            k: context["account"][k]
+            for k in ("as_of_ms", "equity_cents", "positions", "orders", "rules")
+        },
+        "venue": {
+            "mode": "isolated virtual account",
+            "gross_leverage_ceiling": 1,
+            "one_way_positions": 1,
+            "endowment_is_fixed": True,
+            "liquidation": "equity at or below maintenance",
+        },
+    }
+
+
 def run(client, root: Path, agent, account, key):
     if provider_key() != "codex" or len(key) < 32:
         raise ValueError("Dedicated subscription lane required")
@@ -173,21 +221,15 @@ def run(client, root: Path, agent, account, key):
                     k: v for k, v in account.items() if k != "qualification"
                 }
                 if context.get("cohort") == "self_managed":
-                    public["account"] = {
-                        k: v
-                        for k, v in public["account"].items()
-                        if k
-                        not in (
-                            "remaining_daily_loss_cents",
-                            "remaining_total_loss_cents",
-                        )
-                    }
+                    public = self_managed_context(context)
                 challenge = public.pop("challenge_ms", 0)
                 if public.pop("audit_group", None):
                     # Remaining provider budget would reveal assignment.
                     public.pop("remaining_cost_cents")
                     public.pop("remaining_calls")
                 prompt = PROMPT
+                if context.get("cohort") == "self_managed":
+                    prompt += " You alone choose the allocation and risk management for your objective. No outside funds or resets. Assess your prior plan against current evidence and explain any revision. Venue and expiry rules remain binding. "
                 if len(context["terms"].get("bybit_linear_perpetual", [])) > 1:
                     prompt += " Compare all eligible perpetuals. Use the full listing ID of the strongest candidate for a decision or abstention. If holding a position, review only that listing. One shared account and at most one position. Abstain freely when no opportunity justifies risk and costs."
                 if "intent_deadline_ms" in public:

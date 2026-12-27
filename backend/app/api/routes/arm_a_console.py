@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import Field
+from pydantic import Field, ValidationError
 from sqlalchemy import select
 
 from app.api.routes import arm_a
@@ -150,6 +150,7 @@ def card(db, row, pins):
                 "observed_ms",
                 "halt",
                 "remaining",
+                "valuation",
             )
             if execution
             else None,
@@ -246,9 +247,66 @@ class Preview(Contract):
     terms: Objective
 
 
+class SelfPreview(Contract):
+    agent_id: UUID
+    template: Digest
+    objective: str = Field(min_length=1, max_length=1000)
+    portfolio: UUID
+    exam: Digest
+
+
+def self_terms(body, db):
+    agent = db.get(Standby, body.agent_id)
+    source = db.get(Approval, body.template)
+    if not agent or agent.slot != 5 or current(db, agent.id) or not source:
+        raise HTTPException(
+            409, "An unused slot five and confirmed paper template are required"
+        )
+    m = Mandate.model_validate(source.contract)
+    t = m.terms
+    if not (
+        m.digest() == source.digest
+        and current(db, m.agent_id) == source
+        and t.experiment
+        and t.experiment.timing
+        and t.experiment.cohort == "architect"
+        and not t.experiment.challenge
+        and arm_a.now_utc() < t.start
+        and t.paper_risk.portfolio != body.portfolio
+        and t.paper_risk.exam != body.exam
+        and m.registration.virtual_usdt_cents == agent.virtual_usdt_cents
+    ):
+        raise HTTPException(
+            409,
+            "Use a future Architect baseline, equal endowment and independent portfolio and exam",
+        )
+    data = t.model_dump(mode="json")
+    amount = agent.virtual_usdt_cents
+    data.update(
+        objective=body.objective,
+        max_hold_seconds=int((t.end - t.start).total_seconds()),
+        max_exposure_usdt_cents=amount,
+        daily_drawdown_usdt_cents=amount,
+        total_drawdown_usdt_cents=amount,
+    )
+    data["paper_risk"].update(
+        portfolio=str(body.portfolio),
+        exam=body.exam,
+        gross_cents=amount,
+        net_cents=amount,
+        cluster_cents=amount,
+        loss_cents=amount,
+    )
+    data["experiment"].update(cohort="self_managed", policy=None, challenge=None)
+    try:
+        return Objective.model_validate(data)
+    except ValidationError as exc:
+        raise HTTPException(422, "Invalid self-managed terms") from exc
+
+
 @router.post("/objective-preview")
-def preview(body: Preview, db: DB):
-    terms = body.terms
+def preview(body: Preview | SelfPreview, db: DB):
+    terms = self_terms(body, db) if isinstance(body, SelfPreview) else body.terms
     if terms.experiment:
         policy, _ = compile_experiment(terms)
         terms = terms.model_copy(
@@ -261,6 +319,11 @@ def preview(body: Preview, db: DB):
     result = arm_a.preview(body.agent_id, terms, db)
     return {
         "digest": result.digest,
+        **(
+            {"terms": terms.model_dump(mode="json")}
+            if isinstance(body, SelfPreview)
+            else {}
+        ),
         "interpretation": result.proposal.interpretation,
         "mode": "paper_only",
         "approved": False,
@@ -342,6 +405,7 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
                     "fee",
                     "halt",
                     "protecting",
+                    "valuation",
                 ),
             )
         elif r["kind"] == "protect":

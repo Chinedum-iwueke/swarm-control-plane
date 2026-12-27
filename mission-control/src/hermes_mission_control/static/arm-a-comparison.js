@@ -25,6 +25,16 @@
     add(card,"p",r.matured+" / "+r.expected+" hours elapsed · "+new Date(r.as_of).toISOString());
     add(card,"strong","Paper ledger · "+a.fills+" fills · "+a.closes+" closes · "+amount(a.net_usdt)+" USDT net");
     add(card,"p","Fees "+amount(a.fees_usdt)+" · Funding "+amount(a.funding_usdt)+" · Turnover "+amount(a.turnover_usdt)+" USDT · "+r.diagnostics.vetoes+" vetoes");
+    if(a.risk){
+      const v=a.risk;
+      add(card,"p","Marked return "+amount(v.return_pct)+"% · Peak effective leverage "+amount(v.peak_effective_leverage)+"× · Drawdown "+amount(v.drawdown_usdt)+" USDT · Worst 5% of closes "+amount(v.tail_5pct_usdt)+" USDT");
+      add(card,"p","Near liquidation "+amount(v.near_liquidation_ms)+" ms · Observed "+v.observed_position_ms+" ms · Missing "+v.unknown_position_ms+" ms · Liquidations "+v.liquidations+(v.insolvent?" · Insolvent":"")+(v.halt?" · Halt "+v.halt:""));
+    }
+    if(r.control){
+      const n=r.control.net_usdt;
+      add(card,"strong","Matched risk · simulated at "+amount(r.control.notional_cents/100)+" USDT per entry");
+      add(card,"p",r.control.count?r.control.count+" common windows · Self-managed "+amount(n.self_managed)+" · Architect "+amount(n.architect)+" · Architect with sampled challenge "+amount(n.challenged)+" USDT":"No matched evidence across all three agents.");
+    }
     add(card,"strong","Hypothetical fixed-notional outcomes · USDT");
     add(card,"p","Each row uses its available windows. Use paired differences for matched comparisons. Missing windows do not count as abstentions.");
     const scroll=add(card,"div");scroll.className="paper-scroll";

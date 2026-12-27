@@ -1,0 +1,168 @@
+"""Three separately approved synthetic accounts on a common derivatives clock."""
+
+import json
+from copy import deepcopy
+from datetime import timedelta
+from uuid import uuid4
+
+from app.api.routes import arm_a, arm_a_console
+from app.services.quantitative_receipt import _digest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from tests import test_arm_a_comparison as fixtures
+from tests.test_arm_a_experiment import inputs
+
+engine = fixtures.engine
+client_fixture = fixtures.client_fixture
+coverage_fixture = fixtures.coverage_fixture
+registry = fixtures.registry
+BASE = fixtures.BASE
+
+
+def test_three_paper_mandates_and_control_builder(
+    registry, client, monkeypatch, tmp_path
+):
+    client.app.include_router(arm_a_console.router)
+    start = fixtures.START
+    t = inputs()["terms"]
+    t.update(
+        start=start.isoformat(),
+        end=(start + timedelta(days=30)).isoformat(),
+        objective="Study intraday relative strength without a trade quota",
+        bybit_linear_perpetual=["BTCUSDT", "ETHUSDT"],
+        max_quote_age_ms=5000,
+    )
+    t["experiment"].update(
+        cohort="architect",
+        flat_scan_seconds=180,
+        timing={
+            "execution_ms": 5000,
+            "reasoning_seconds": 60,
+            "horizon_seconds": 900,
+            "max_drift_bps": 10,
+        },
+        policy={
+            "architect": "author",
+            "reviewer": "independent",
+            "assumptions": "Conservative stress and fees for the full basket",
+            "evidence": "e" * 64,
+            "fractional_vs_volatility": "a" * 64,
+            "independent_calculation": "b" * 64,
+            "allocation_bps": 5000,
+            "stressed_loss_bps": 100,
+            "architect_signature": "0" * 128,
+            "reviewer_signature": "0" * 128,
+        },
+    )
+    monkeypatch.setenv("ARM_A_BULLETPROOF_COMMIT", "a" * 40)
+    secret = tmp_path / "admission"
+    secret.write_text("admission" * 6)
+    monkeypatch.setenv("ARM_A_EXPERIMENT_KEY_FILE", str(secret))
+    signers = {}
+    for role in ("architect", "reviewer"):
+        signer = signers[role] = Ed25519PrivateKey.generate()
+        file = tmp_path / role
+        file.write_text(
+            signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+        )
+        monkeypatch.setenv(f"ARM_A_{role.upper()}_PUBLIC_FILE", str(file))
+    fleet = tmp_path / "fleet"
+    monkeypatch.setenv("ARM_A_FLEET_FILE", str(fleet))
+    pins = {}
+    plans = []
+    for slot in (1, 2, 5):
+        agent = client.post(
+            "/v1/arm-a/roster",
+            json={
+                "slot": slot,
+                "identity": f"agent-{slot}",
+                "virtual_usdt_cents": 5000,
+            },
+        ).json()["agent_id"]
+        base = "/v1/arm-a/" + agent
+        terms = deepcopy(t)
+        if slot == 5:
+            draft = {
+                "agent_id": agent,
+                "template": plans[0]["mandate"],
+                "objective": t["objective"],
+                "portfolio": str(uuid4()),
+                "exam": "f" * 64,
+            }
+            url = "/v1/arm-a/pilot/objective-preview"
+            assert (
+                client.post(
+                    url, json=draft | {"exam": t["paper_risk"]["exam"]}
+                ).status_code
+                == 409
+            )
+            response = client.post(url, json=draft)
+            assert response.status_code == 200, response.text
+            terms = response.json()["terms"]
+            assert (
+                not terms["experiment"]["policy"]
+                and not terms["experiment"]["challenge"]
+            )
+            assert terms["max_hold_seconds"] == 30 * 86400
+            assert terms["paper_risk"]["loss_cents"] == 5000
+        else:
+            if slot == 2:
+                terms["paper_risk"].update(portfolio=str(uuid4()), exam="c" * 64)
+                terms["experiment"]["challenge"] = {
+                    "sample_bps": 5000,
+                    "timeout_ms": 15000,
+                    "extra_cost_cents": 50,
+                }
+            response = client.post(base + "/experiment/compile", json=terms)
+            assert response.status_code == 200, response.text
+            compiled = response.json()
+            terms["paper_risk"]["candidate"] = compiled["candidate"]
+            for role, signer in signers.items():
+                terms["experiment"]["policy"][role + "_signature"] = signer.sign(
+                    compiled["signing_scopes"][role].encode()
+                ).hex()
+        proposal = client.post(base + "/preview", json=terms).json()
+        mandate = proposal["digest"]
+        if slot == 5:
+            assert mandate == response.json()["digest"]
+        file = tmp_path / f"worker{slot}"
+        file.write_text(str(slot) * 40)
+        pins[mandate] = str(file)
+        fleet.write_text(json.dumps(pins))
+        response = client.post(base + "/confirm", json=proposal)
+        assert response.status_code == 201, response.text
+        body = {
+            "mandate": mandate,
+            "fee_ppm": 550,
+            "notional_cents": 1000,
+            "minimum_coverage_pct": 80,
+            "sources": {},
+            "policy": "d" * 64,
+            "parent": _digest(plans[0]) if plans else None,
+            "factor": {1: "baseline", 2: "challenge", 5: "self_managed"}[slot],
+        }
+        if slot == 5:
+            body["challenged_peer"] = _digest(plans[1])
+            for diff in (
+                {"challenged_peer": body["parent"]},
+                {"fee_ppm": 551},
+                {"notional_cents": 999},
+            ):
+                assert (
+                    client.post(
+                        BASE + "/protocol-preview", json=body | diff
+                    ).status_code
+                    == 409
+                )
+        response = client.post(BASE + "/protocol-preview", json=body)
+        assert response.status_code == 200, response.text
+        plan = response.json()["plan"]
+        plans.append(plan)
+        assert (
+            client.post(BASE + "/" + _digest(plan) + "/register", json=body).status_code
+            == 200
+        )
+    assert client.post(url, json=draft).status_code == 409
+    monkeypatch.setattr(arm_a, "now_utc", lambda: start + timedelta(days=31))
+    assert len(client.get(BASE).json()) == 3

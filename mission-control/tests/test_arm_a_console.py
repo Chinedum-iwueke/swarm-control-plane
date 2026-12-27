@@ -43,12 +43,13 @@ window.fetch=async(url,options)=>{
   if(url.endsWith("comparisons"))return {ok:true,json:async()=>[{
     plan:{factor:"baseline",objective:"<img src=x>",start:0,end:2592000000},cohort:"test",
     status:"collecting",review:"pending",failures:[],fresh:true,
-    report:{matured:1,expected:720,as_of:3600000,paper_account:{fills:0,closes:0},diagnostics:{vetoes:0},
+    report:{matured:1,expected:720,as_of:3600000,paper_account:{fills:0,closes:0,risk:{return_pct:3}},control:{count:0,net_usdt:{},notional_cents:1000},diagnostics:{vetoes:0},
     challenge:{self:{},challenge:{},alternatives:{}},
     hypothetical:{A:{},B:{},C:{},cash:{},rule:{}},pairs:{"A-B":{},"A-C":{},"A-cash":{},"A-rule":{}},skipped:{},blockers:["window_open"]}
   }]};
   const body=options.body&&JSON.parse(options.body);
   if(body)recorded.push([url,body]);
+  if(body?.template)return {ok:true,json:async()=>({terms:{objective:body.objective,experiment:{cohort:"self_managed",policy:null,challenge:null}},interpretation:"Independent",digest:"draft"})};
   return {ok:true,json:async()=>url.endsWith("fleet")?{mode:"paper_only",aggregate:{states:{active:5}},agents}:
     url.includes("episode")?{agent_id:"a2",mandate:"m2",episode_id:"e2",timeline:[
       {observed_ms:1000,decision_id:"d",cutoff_ms:1000,stage:"Decision",audit:{group:"challenge",snapshot:"abc"},debate:{review:{finding:"none_supported",explanation:"No new evidence <img src=x>"}},answer:{listing:"BTC",action:"enter",forecast:"<img src=x>",horizon_ms:1000}},
@@ -96,6 +97,21 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   await wait();
   document.querySelector("#paper-kill").click();
   await wait();
+  const results=document.querySelector("#paper-results").textContent;
+  if(!results.includes("Matched risk")||!results.includes("Marked return 3%"))throw Error("comparison");
+  agents[4].mandate=null;agents[4].configured=false;
+  document.querySelectorAll("#paper-roster button")[4].click();
+  await wait();
+  document.querySelector("#paper-config").open=true;
+  await wait();
+  if(document.querySelector("#paper-control-builder").hidden)throw Error("missing builder");
+  for(const id of ["template","objective","exam","portfolio"])document.querySelector("#paper-"+id).value=id;
+  document.querySelector("#paper-build").click();
+  await wait();
+  if(recorded.length!==5 || recorded[4][1].agent_id!=="a4" || recorded[4][1].objective!=="objective" ||
+     !document.querySelector("#paper-audit").hidden ||
+     JSON.parse(document.querySelector("#paper-terms").value).experiment.cohort!=="self_managed" ||
+     !document.querySelector("#paper-interpretation").textContent.includes("Unapproved digest draft"))throw Error("control draft");
   if(recorded[0][1].terms.experiment.challenge===null && recorded[0][1].terms.objective==="new" && recorded[0][1].agent_id==="a2" &&
     recorded[1][1].mandate==="m2" && recorded[1][1].revision===12 &&
     Object.keys(recorded[2][1].revisions).length===5 && recorded[3][0].endsWith("stop-all"))

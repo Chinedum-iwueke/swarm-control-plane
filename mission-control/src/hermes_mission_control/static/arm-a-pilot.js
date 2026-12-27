@@ -35,6 +35,8 @@
     el("open").disabled=true;
     root.querySelectorAll("[data-pilot]").forEach(b=>b.disabled=true);
     el("config").open = false;
+    el("control-builder").hidden=true;
+    for(const id of ["template","portfolio","exam"])el(id).value="";
     el("message").textContent = "";
     el("terms").value = el("objective").value = "";
     refresh();
@@ -80,10 +82,11 @@
       const cell=node("div",key);cell.className="metric";
       cell.append(node("br"),node("strong",s.online?value:"Unknown")); return cell;
     }));
-    el("account").textContent=s?.mandate ? [s.model,s.calls+"/"+s.limit+" wakes",s.symbol,
+    el("account").textContent=s?.mandate ? [s.model,s.calls+"/"+s.limit+" reserved calls",s.symbol,
       "Last decision "+label(s.last?.action || s.outcome),s.last?.listing,
       s.online?"Position "+h.quantity+" · Realized net "+h.net+" USDT":"Current position unknown"].filter(Boolean).join(" · ") : "";
     el("details").textContent=s?.mandate ? [s.objective,"Virtual USDT "+s.endowment/100,
+      s.cohort==="self_managed"?"Self-managed · No top-ups · 1× · "+(s.execution?.halt||"isolated"):"",
       "Last review coverage "+s.coverage.length+"/"+s.universe.length+(s.coverage_ms?" at "+stamp(s.coverage_ms):""),
       "Initial margin "+(s.margin.initial_margin??"—"),"Maintenance "+(s.margin.maintenance??"—"),"Headroom "+(s.margin.headroom??"—"),
       "Funding "+(s.execution?.funding??"—"),"Last veto "+(s.veto_reasons.join(", ")||"—"),
@@ -187,6 +190,8 @@
           e?[e.listing,"Position "+e.quantity,Number(e.fill_quantity)?e.fill_quantity+" at "+e.fill_price:"","Fee "+e.fee,"Net "+e.net,e.halt]:
           p?[p.assessment,p.follow_up,...p.unresolved]:[r.listings?.join(", "),r.reason,r.reasons?.join(", "),r.verdict,r.failure,r.fill_price,r.wake];
         line.append(node("p",detail.filter(Boolean).join(" · ")));
+        if(a?.allocation_case)line.append(node("p","Target "+a.target_signed_cents+" cents · "+a.allocation_case+" · "+a.risk_plan+" · Estimated downside "+a.downside_usdt_cents+" cents"));
+        if(e?.valuation)line.append(node("p","Mark "+e.valuation.mark+" · Maintenance rate "+e.valuation.maintenance_rate));
         if(r.audit) {
           const d=r.debate||{}, audit=r.audit;
           const original=d.original, review=d.review, final=d.final;
@@ -242,6 +247,7 @@
     try{
       const {terms}=await api("settings/"+current.agent_id);
       if(seq!==draft)return;
+      el("control-builder").hidden=current.slot!==5 || !!current.mandate;
       showPolicy(terms);
       el("objective").value=terms?.objective||"";
       const rest={...terms};delete rest.objective;
@@ -254,6 +260,19 @@
     el("objective").oninput();
   };
   el("objective").oninput=()=>{++draft;el("interpretation").textContent="Unconfirmed edits";};
+  for(const id of ["template","portfolio","exam"])el(id).oninput=el("objective").oninput;
+  el("build").onclick=async()=>{
+    const seq=++draft;
+    try{
+      const r=await api("preview",{agent_id:current.agent_id,objective:el("objective").value,template:el("template").value.trim(),portfolio:el("portfolio").value.trim(),exam:el("exam").value.trim()});
+      if(seq!==draft)return;
+      const {objective,...settings}=r.terms;
+      el("objective").value=objective;
+      el("terms").value=JSON.stringify(settings,null,2);
+      showPolicy(settings);
+      el("interpretation").textContent=r.interpretation+" · Unapproved digest "+r.digest;
+    }catch(e){if(seq===draft)el("interpretation").textContent="Draft unavailable. "+e.message;}
+  };
   el("preview").onclick=async()=>{
     const seq=++draft;
     try{

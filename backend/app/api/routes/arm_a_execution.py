@@ -25,7 +25,13 @@ router = APIRouter(
 )
 
 
+class Valuation(Contract):
+    mark: Number
+    maintenance_rate: Number
+
+
 class Execution(Contract):
+    valuation: Valuation | None = None
     version: Literal["arm-a-005/v1"] = Field(alias="schema")
     mode: Literal["paper"]
     order_rights: Literal[False]
@@ -156,7 +162,7 @@ def check_transition(e: Execution, before: dict | None, new: bool):
 @router.post("/execution")
 def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
     e = body.event
-    payload = e.model_dump(mode="json", by_alias=True)
+    payload = e.model_dump(mode="json", by_alias=True, exclude_unset=True)
     if not hmac.compare_digest(body.signature, proof("vm1:", e.event_id)):
         raise HTTPException(403, "Signed execution evidence required")
     check(
@@ -270,6 +276,20 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
         if e.frame:
             _, frame = arm_a.latest_frame(db, e.frame)
             check(frame.as_of <= e.observed_ms)
+        if e.valuation:
+            check(
+                e.frame
+                and mandate.terms.experiment
+                and 0 < Decimal(e.valuation.maintenance_rate) < 1
+            )
+            quote = next(
+                (v.quote for v in frame.rows if v.listing_id == e.listing), None
+            )
+            check(
+                quote
+                and quote.view.get("markPrice") == e.valuation.mark
+                and Decimal(e.valuation.mark) > 0
+            )
         if filled:
             check(
                 e.frame

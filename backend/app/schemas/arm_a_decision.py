@@ -38,6 +38,13 @@ class Venue(Contract):
     lot_nanos: Amount
     minimum_cents: Amount
     taker_fee_ppm: Natural
+    maintenance_ppm: Amount | None = None
+    funding_cap_ppm: Amount | None = None
+    funding_period_ms: Amount | None = None
+
+    @model_serializer(mode="wrap")
+    def signed_fields(self, handler):
+        return {k: v for k, v in handler(self).items() if v is not None}
 
 
 class Reserve(Contract):
