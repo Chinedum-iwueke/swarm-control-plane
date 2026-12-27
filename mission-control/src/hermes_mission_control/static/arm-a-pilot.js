@@ -41,7 +41,7 @@
   }
   function render(data) {
     const a = data.aggregate;
-    el("total").textContent = [data.agents.length+"/5 slots", (a.states.active||0)+" active", a.calls+" wakes", a.vetoes+" vetoes",a.pending+" reviews"].join(" · ");
+    el("total").textContent = [data.agents.length+"/5 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" vetoes",a.pending+" reviews"].join(" · ");
     if(a.reported_books) el("total").textContent+=" · "+a.reported_books+" journaled books · "+a.open_books+" open · "+a.realized_net+" net USDT · "+a.fees+" fees";
     if (!selected) selected = (data.agents.find(x=>x.configured) || data.agents[0])?.agent_id;
     current = data.agents.find(x=>x.agent_id===selected);
@@ -187,6 +187,15 @@
           e?[e.listing,"Position "+e.quantity,Number(e.fill_quantity)?e.fill_quantity+" at "+e.fill_price:"","Fee "+e.fee,"Net "+e.net,e.halt]:
           p?[p.assessment,p.follow_up,...p.unresolved]:[r.listings?.join(", "),r.reason,r.reasons?.join(", "),r.verdict,r.failure,r.fill_price,r.wake];
         line.append(node("p",detail.filter(Boolean).join(" · ")));
+        if(r.audit) {
+          const d=r.debate||{}, audit=r.audit;
+          const original=d.original, review=d.review, final=d.final;
+          line.append(node("p",({self:"Self-criticism only",challenge:"Independent challenge",management:"Position management"})[audit.group]+" · "+r.review_status));
+          if(original)line.append(node("p","Original · "+original.action+" "+original.listing+" · "+original.target_signed_cents+" cents · "+original.strongest_objection));
+          if(review)line.append(node("p","Critic · "+review.finding+" · "+review.explanation+(audit.citation_valid===false?" · Invalid citation":"")));
+          if(final)line.append(node("p","Reconsideration · "+final.disposition+" · "+final.action+" · "+final.target_signed_cents+" cents · "+final.response));
+          line.append(node("small","Evidence · "+(r.evidence||[audit.snapshot]).join(" · ")));
+        }
         if(r.stage==="Decision")line.id="paper-decision-"+r.decision_id;
         if(e?.kind==="closed")line.id="paper-close-"+r.event_id;
         if(r.decision_id) {
@@ -205,6 +214,27 @@
       panel.scrollIntoView({block:"nearest"});
     } catch {if(seq===replayRequest)panel.textContent="Episode unavailable or access denied.";}
   }
+  function showPolicy(terms){
+    const exp=terms?.experiment, policy=exp?.challenge;
+    el("audit").hidden=!exp || exp.cohort==="self_managed";
+    el("critic").checked=!!policy;
+    for(const [id,key] of [["rate","sample_bps"],["timeout","timeout_ms"],["extra","extra_cost_cents"]]){
+      el(id).disabled=!policy;
+      el(id).value=policy?.[key]??"";
+    }
+  }
+  el("audit").oninput=()=>{
+    try{
+      const terms=JSON.parse(el("terms").value);
+      if(!terms.experiment || terms.experiment.cohort==="self_managed")return;
+      const enabled=el("critic").checked;
+      for(const id of ["rate","timeout","extra"])el(id).disabled=!enabled;
+      terms.experiment.challenge=enabled?{sample_bps:el("rate").valueAsNumber,timeout_ms:el("timeout").valueAsNumber,extra_cost_cents:el("extra").valueAsNumber}:null;
+      el("terms").value=JSON.stringify(terms,null,2);
+      ++draft;
+      el("interpretation").textContent="Unconfirmed edits";
+    }catch{el("interpretation").textContent="Fix the mandate JSON before configuring review.";}
+  };
   el("config").ontoggle=async()=>{
     if (!el("config").open||!current)return;
     const seq=++draft;
@@ -212,13 +242,18 @@
     try{
       const {terms}=await api("settings/"+current.agent_id);
       if(seq!==draft)return;
+      showPolicy(terms);
       el("objective").value=terms?.objective||"";
       const rest={...terms};delete rest.objective;
       el("terms").value=JSON.stringify(rest,null,2);
       el("interpretation").textContent="Preview only. Exact founder confirmation is required before activation.";
     }catch{if(seq===draft)el("interpretation").textContent="Settings unavailable";}
   };
-  el("objective").oninput=el("terms").oninput=()=>{++draft;el("interpretation").textContent="Unconfirmed edits";};
+  el("terms").oninput=()=>{
+    try{showPolicy(JSON.parse(el("terms").value));}catch{showPolicy(null);}
+    el("objective").oninput();
+  };
+  el("objective").oninput=()=>{++draft;el("interpretation").textContent="Unconfirmed edits";};
   el("preview").onclick=async()=>{
     const seq=++draft;
     try{

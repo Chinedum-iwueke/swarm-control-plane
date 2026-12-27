@@ -313,7 +313,17 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
         elif r["kind"] == "finish":
             item.update(
                 stage="Decision",
-                **pick(r, "answer", "cutoff_ms", "status", "reason", "review_status"),
+                **pick(
+                    r,
+                    "answer",
+                    "cutoff_ms",
+                    "status",
+                    "reason",
+                    "review_status",
+                    "audit",
+                    "debate",
+                    "evidence",
+                ),
             )
         elif r["kind"] == "execution":
             item.update(

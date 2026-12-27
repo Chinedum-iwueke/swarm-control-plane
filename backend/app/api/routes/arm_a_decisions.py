@@ -228,25 +228,20 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             )
         challenge = experiment.challenge
         if challenge:
-            # One selection per immutable wake. Retries cannot reroll it.
-            draw = arm_a.signature(
-                "ARM_A_EXPERIMENT_KEY_FILE", "challenge:" + head.digest + body.wake
-            )
-            calls += 2 * db.scalar(
-                select(func.count())
-                .select_from(DecisionEvent)
-                .where(
-                    DecisionEvent.agent_id == agent_id,
-                    DecisionEvent.kind == "reserve",
-                    DecisionEvent.record["mandate"].as_string() == head.digest,
-                    DecisionEvent.record["context"]["challenge_ms"].as_integer() > 0,
+            from app.api.routes.arm_a_pilot import review_calls
+
+            calls += review_calls(db, agent_id, head.digest)
+            # Select before the model sees the case. No draw during position
+            # management, and no fall back to a cheaper arm on budget failure.
+            if not body.positions and not body.orders:
+                draw = arm_a.signature(
+                    "ARM_A_EXPERIMENT_KEY_FILE", "challenge:" + head.digest + body.wake
                 )
-            )
-            if int(draw, 16) % 10000 < challenge.sample_bps:
-                check(cost * 2 <= challenge.extra_cost_cents)
-                challenge_ms = challenge.timeout_ms
-                calls += 2
-                cost *= 3
+                if int(draw, 16) % 10000 < challenge.sample_bps:
+                    check(cost * 2 <= challenge.extra_cost_cents)
+                    challenge_ms = challenge.timeout_ms
+                    calls += 2
+                    cost *= 3
     check(0 < cost <= terms.max_cost_usd_cents - spent and calls <= terms.max_calls)
     prior = [
         {"id": str(r.id), "answer": r.record["answer"]}
@@ -286,6 +281,14 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             context["deadline_ms"] = min(context["deadline_ms"], body.qualified_until)
         context["prompt_version"] = "arm-a-experiment/v1"
         context["challenge_ms"] = challenge_ms
+        if challenge:
+            context["audit_group"] = (
+                "management"
+                if body.positions or body.orders
+                else "challenge"
+                if challenge_ms
+                else "self"
+            )
         context["endowment_cents"] = agent.virtual_usdt_cents
         context["terms"].pop("experiment")
         context["cohort"] = experiment.cohort
@@ -402,6 +405,16 @@ def grounded(answer, c, now):
     )
 
 
+def supported(review, original, context):
+    view = next(
+        (m["view"] for m in context["market"] if m["listing"] == original.listing), {}
+    )
+    return view.get(review.field) == review.value and {
+        review.field,
+        review.value,
+    } <= set(review.explanation.split())
+
+
 def reviewed_answer(raw, context, now):
     if not context.get("challenge_ms"):
         schema = ExperimentalAnswer if "cohort" in context else Answer
@@ -412,9 +425,6 @@ def reviewed_answer(raw, context, now):
     final = ExperimentalAnswer.model_validate(
         debate.final.model_dump(exclude={"response", "disposition"})
     )
-    view = next(
-        (m["view"] for m in context["market"] if m["listing"] == original.listing), {}
-    )
     changed = (
         original.action,
         original.target_signed_cents,
@@ -424,8 +434,7 @@ def reviewed_answer(raw, context, now):
         not grounded(original, context, now)
         or original.listing != final.listing
         or changed != (debate.final.disposition == "revise")
-        or view.get(review.field) != review.value
-        or not {review.field, review.value} <= set(review.explanation.split())
+        or not supported(review, original, context)
     ):
         raise ValueError("Unbound challenge")
     return final, debate.model_dump(mode="json")
@@ -450,6 +459,22 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
     check(c["cutoff_ms"] <= body.observed_ms <= int(arm_a.now_utc().timestamp() * 1000))
     # Keep validated public evidence even when a later call fails or expires.
     partial = {}
+    stages = {}
+    raw = body.answer.copy() if body.answer else {}
+    if c.get("challenge_ms"):
+        stamps = raw.pop("stages", {})
+        previous = c["cutoff_ms"]
+        for k in ("original_ms", "review_start_ms", "review_ms", "final_ms"):
+            value = stamps.get(k) if isinstance(stamps, dict) else None
+            if type(value) is not int or not previous <= value <= body.observed_ms:
+                break
+            stages[k] = previous = value
+        if (
+            "review_ms" in stages
+            and stages["review_ms"] - stages["review_start_ms"] >= c["challenge_ms"]
+        ):
+            stages.pop("final_ms", None)
+            stages.pop("review_ms")
     if c.get("challenge_ms") and body.answer:
         for name, schema in (
             ("original", ExperimentalAnswer),
@@ -508,10 +533,24 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
                 status = body.outcome
                 if status == "answer":
                     try:
-                        answer, debate = reviewed_answer(body.answer, c, now)
+                        if c.get("challenge_ms") and "final_ms" not in stages:
+                            raise ValueError("Missing or late review")
+                        answer, debate = reviewed_answer(raw, c, now)
                         status = "journaled" if grounded(answer, c, now) else "invalid"
                     except ValueError:
                         status = "invalid"
+    audit = {}
+    if "audit_group" in c:
+        audit = {"group": c["audit_group"], "stages": stages, "snapshot": c["snapshot"]}
+        if "original" in partial:
+            original = ExperimentalAnswer.model_validate(partial["original"])
+            audit["original_valid"] = "original_ms" in stages and grounded(
+                original, c, stages["original_ms"]
+            )
+            if "review" in partial:
+                audit["citation_valid"] = supported(
+                    Objection.model_validate(partial["review"]), original, c
+                )
     publish(
         db,
         row,
@@ -533,6 +572,7 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
             if "cohort" in c
             else {}
         ),
+        **({"audit": audit} if audit else {}),
         status=status,
         finished_ms=now,
         reason=(

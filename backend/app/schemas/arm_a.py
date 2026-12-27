@@ -199,7 +199,6 @@ class Objective(Contract):
                     and exp.flat_scan_seconds >= self.review_seconds
                     and len(self.bybit_linear_perpetual) <= 8
                     and exp.cohort == "generalist"
-                    and not exp.challenge
                 ):
                     raise ValueError(
                         "Require bounded generalist basket and scan cadence"
@@ -228,7 +227,8 @@ class Objective(Contract):
                     and (
                         exp.cohort == "self_managed"
                         or self.max_calls < 3
-                        or exp.challenge.timeout_ms >= self.max_quote_age_ms
+                        or exp.challenge.timeout_ms
+                        >= (t.reasoning_seconds * 1000 if t else self.max_quote_age_ms)
                         or exp.challenge.extra_cost_cents >= self.max_cost_usd_cents
                     )
                 )
@@ -292,6 +292,14 @@ class Mandate(Contract):
             timing += (
                 f" Compare the basket every {terms.experiment.flat_scan_seconds}s when flat. "
                 "One shared virtual balance, one position at a time. Abstention permitted."
+            )
+        if terms.experiment and terms.experiment.challenge:
+            policy = terms.experiment.challenge
+            timing += (
+                f" Randomly challenge {policy.sample_bps / 100:g}% of flat decisions with no orders. "
+                f"One independent review within {policy.timeout_ms} ms and one reconsideration "
+                f"share the original deadline. Reserve up to {policy.extra_cost_cents} extra cents per selection. "
+                "Missing review blocks entry. Protection remains independent."
             )
         return (
             f"Explore {', '.join(symbols)} on Bybit {market} without leverage "

@@ -15,7 +15,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.routes import arm_a
 from app.core.config import read_secret
@@ -193,6 +193,19 @@ def valid(db, m):
     )
 
 
+def review_calls(db, agent_id, mandate):
+    return 2 * db.scalar(
+        select(func.count())
+        .select_from(DecisionEvent)
+        .where(
+            DecisionEvent.agent_id == agent_id,
+            DecisionEvent.kind == "reserve",
+            DecisionEvent.record["mandate"].as_string() == mandate,
+            DecisionEvent.record["context"]["challenge_ms"].as_integer() > 0,
+        )
+    )
+
+
 def calls(db, m):
     log = db.scalar(
         select(AttentionLog)
@@ -200,7 +213,10 @@ def calls(db, m):
         .order_by(AttentionLog.revision.desc())
         .limit(1)
     )
-    return log.state["calls"] if log else 0
+    count = log.state["calls"] if log else 0
+    if m.terms.experiment and m.terms.experiment.challenge:
+        count += review_calls(db, m.agent_id, m.digest())
+    return count
 
 
 def snapshot(db, m):

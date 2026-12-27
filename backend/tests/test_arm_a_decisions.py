@@ -132,6 +132,11 @@ def test_evidence_and_actions():
         "timed",
         "challenge",
         "challenge_missing",
+        "challenge_timeout",
+        "challenge_self",
+        "challenge_revise",
+        "challenge_bad_citation",
+        "challenge_basket",
         "accepted",
         "enter",
         "late",
@@ -237,7 +242,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 ANSWER,
             )
             return
-        basket = case == "basket"
+        basket = case in ("basket", "challenge_basket")
         selected = "bybit:linear:ETHUSDT" if basket else LISTING
         if basket:
             doc = bundle["frame"]["receipt"]
@@ -299,6 +304,18 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                     "extra_cost_cents": 20,
                 },
             }
+            if case == "challenge_self":
+                terms["experiment"]["challenge"]["sample_bps"] = 5000
+                original_signature = arm_a.signature
+                monkeypatch.setattr(
+                    arm_a,
+                    "signature",
+                    lambda key, value: (
+                        format(5000, "064x")
+                        if value.startswith("challenge:")
+                        else original_signature(key, value)
+                    ),
+                )
             if timed:
                 terms["max_cost_usd_cents"] = 10
                 terms["experiment"].update(
@@ -311,6 +328,13 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                     },
                 )
             if basket:
+                if challenged:
+                    terms["max_cost_usd_cents"] = 30
+                    terms["experiment"]["challenge"] = {
+                        "sample_bps": 10000,
+                        "timeout_ms": 15000,
+                        "extra_cost_cents": 20,
+                    }
                 terms["bybit_linear_perpetual"].append("ETHUSDT")
                 assert client.post(base + "/preview", json=terms).status_code == 422
                 terms["experiment"]["flat_scan_seconds"] = 180
@@ -475,7 +499,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         calls = []
         expected = (
             ANSWER
-            if case not in ("enter", "timed", "basket")
+            if case not in ("enter", "timed", "basket", "challenge_basket")
             else ANSWER
             | {
                 "action": "enter",
@@ -528,26 +552,54 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         def fake(context, timeout, schema, prompt):
             if basket:
                 assert {m["listing"] for m in context["market"]} == {LISTING, selected}
-                assert "Abstain freely" in prompt
+                assert "finding" in schema["required"] or "Abstain freely" in prompt
             if control:
                 assert "policy" not in context and "paper_risk" not in context["terms"]
                 assert "remaining_daily_loss_cents" not in context["account"]
                 assert context["endowment_cents"] == 30000
             assert "qualification" not in context["account"]
-            assert context["remaining_cost_cents"] == 0 and context["prior"] == []
+            assert context["prior"] == []
+            if challenged:
+                assert (
+                    not {
+                        "challenge_ms",
+                        "audit_group",
+                        "remaining_cost_cents",
+                        "remaining_calls",
+                    }
+                    & context.keys()
+                )
+            else:
+                assert context["remaining_cost_cents"] == 0
             if "finding" in schema["required"]:
                 calls.append(timeout)
-                assert context["original"] == expected and timeout <= 0.3
+                assert context["original"] == expected and timeout <= (
+                    15 if timed else 0.3
+                )
+                if case == "challenge_timeout":
+                    monkeypatch.setattr(worker, "now_ms", lambda: NOW + 300)
+                    monkeypatch.setattr(
+                        arm_a, "now_utc", lambda: START + timedelta(milliseconds=300)
+                    )
                 if case == "challenge_missing":
                     return {}
                 return {
                     "finding": "objection",
                     "field": "ask_size",
-                    "value": "4",
+                    "value": "9" if case == "challenge_bad_citation" else "4",
                     "explanation": "Thin depth at ask_size 4 weakens the forecast",
                 }
             if "disposition" in schema["required"]:
                 calls.append(timeout)
+                if case == "challenge_revise":
+                    return expected | {
+                        "action": "enter",
+                        "target_signed_cents": -600,
+                        "expires_ms": NOW + 800,
+                        "downside_usdt_cents": 10,
+                        "disposition": "revise",
+                        "response": "The quoted depth now favors a small short",
+                    }
                 return expected | {
                     "disposition": "maintain",
                     "response": "Thin depth reinforces waiting for confirmation",
@@ -599,6 +651,17 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         assert record == run()
         if timed:
             assert record["status"] == "journaled" and record["answer"] == expected
+            if challenged:
+                from app.api.routes.arm_a_pilot import calls as reserved_calls
+                from app.schemas.arm_a import Mandate
+
+                with Session(coverage_db) as db:
+                    assert (
+                        reserved_calls(db, Mandate.model_validate(proposal["proposal"]))
+                        == 3
+                    )
+                assert len(calls) == 3 and record["audit"]["citation_valid"]
+                assert record["audit"]["stages"]["review_ms"] == NOW + 35000
 
             def grant_at(ms):
                 monkeypatch.setattr(
@@ -657,11 +720,37 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             assert record["reason"] == "timeout"
         with pytest.raises(ValueError, match="already delivered"):
             worker.run(client, tmp_path / "replacement", ident, account, KEY)
-        assert len(calls) == {"challenge": 3, "challenge_missing": 2}.get(
-            case, int(case != "circuit")
-        )
+        assert len(calls) == {
+            "challenge": 3,
+            "challenge_missing": 2,
+            "challenge_timeout": 2,
+            "challenge_bad_citation": 3,
+            "challenge_revise": 3,
+        }.get(case, int(case != "circuit"))
+        if case == "challenge_self":
+            assert record["audit"]["group"] == "self" and record["answer"] == expected
+            assert (
+                record["debate"] is None and record["review_status"] == "not_selected"
+            )
+            return
         if challenged:
             assert record["debate"]["original"] == expected
+            if case == "challenge_revise":
+                assert record["answer"]["action"] == "enter" and record["intent_id"]
+                assert record["debate"]["final"]["disposition"] == "revise"
+                grant = client.get(
+                    base + "/paper-risk/input",
+                    params={"decision_id": record["event_id"]},
+                ).json()
+                assert (
+                    grant["intent_id"] == record["intent_id"]
+                    and not grant["dispatch_authority"]
+                )
+                return
+            if case == "challenge_bad_citation":
+                assert not record["audit"]["citation_valid"]
+            if case != "challenge":
+                assert record["intent_id"] is None
             assert record["review_status"] == (
                 "completed" if case == "challenge" else "incomplete"
             )
@@ -670,6 +759,8 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             == {
                 "challenge": "journaled",
                 "challenge_missing": "invalid",
+                "challenge_bad_citation": "invalid",
+                "challenge_timeout": "timeout",
                 "accepted": "journaled",
                 "enter": "journaled",
                 "late": "expired",

@@ -41,9 +41,13 @@ def protocol(db, body, now):
         m.digest() == approval.digest
         and m.agent_id == approval.agent_id
         and exp
-        and exp.cohort == "generalist"
+        and exp.cohort in ("generalist", "architect")
         and exp.timing,
-        "Timed generalist required",
+        "Timed generalist or architect required",
+    )
+    check(
+        not exp.challenge or exp.challenge.sample_bps < 10000,
+        "Randomized comparisons require an untreated group",
     )
     start, end = millis(t.start), millis(t.end)
     check(
@@ -140,6 +144,10 @@ def protocol(db, body, now):
         "challenge": exp.challenge.model_dump() if exp.challenge else None,
         "commit": exp.source_commit,
     }
+    if exp.policy:
+        p["architect"] = exp.policy.model_dump(
+            exclude={"architect_signature", "reviewer_signature"}
+        )
     if not body.parent:
         check(
             body.factor == "baseline" and not exp.challenge,
@@ -148,7 +156,11 @@ def protocol(db, body, now):
     else:
         prev = plan_for(db, body.parent)
         mutable = {"start", "end", "parent", "agent", "mandate", "factor", "sources"}
-        changed = {k for k in p if k not in mutable and prev[k] != p[k]}
+        changed = {
+            k
+            for k in p.keys() | prev.keys()
+            if k not in mutable and prev.get(k) != p.get(k)
+        }
         check(
             body.factor != "baseline" and changed == {body.factor},
             "Change exactly the declared factor, or register a separate baseline",
@@ -229,6 +241,52 @@ def anchors(p, rows):
     return windows
 
 
+def assignment(p, r):
+    ctx = r["context"]
+    duration = ctx["challenge_ms"]
+    group = ctx.get("audit_group")
+    check(
+        group == ("challenge" if duration else "self")
+        and duration in (0, p["challenge"]["timeout_ms"]),
+        "Unbound review assignment",
+    )
+    return {
+        "group": group,
+        "reserved_cents": r["reserved_cents"],
+        "outcome": "unfinished",
+    }
+
+
+def audit_result(w, r, committed_ms):
+    audit = w["audit"]
+    meta = r.get("audit", {})
+    check(
+        meta.get("group") == audit["group"] and meta.get("snapshot") == w["snapshot"],
+        "Mismatched challenge evidence",
+    )
+    debate = r.get("debate") or {}
+    stages = meta["stages"]
+    audit.update(
+        outcome=r["reason"],
+        latency=max(r["finished_ms"], committed_ms) - w["cutoff"],
+        finding=debate.get("review", {}).get("finding"),
+        citation_valid=meta.get("citation_valid"),
+        disposition=debate.get("final", {}).get("disposition") if r["answer"] else None,
+    )
+    if "review_ms" in stages:
+        audit["review_ms"] = stages["review_ms"] - stages["review_start_ms"]
+    if meta.get("original_valid"):
+        a = debate["original"]
+        target = a["target_signed_cents"]
+        audit["original"] = {
+            "action": a["action"],
+            "listing": a["listing"],
+            "side": (target > 0) - (target < 0),
+            "latency": stages["original_ms"] - w["cutoff"],
+            "forecast": a["forecast"],
+        }
+
+
 def bundle(db, cohort, now):
     p = plan_for(db, cohort)
     hours = min(720, max(0, (now - p["start"]) // HOUR))
@@ -266,6 +324,8 @@ def bundle(db, cohort, now):
             if w and w["slot"] < hours and w["slot"] not in seen:
                 seen.add(w["slot"])
                 by_id[w["anchor"]] = w
+                if p["challenge"]:
+                    w["audit"] = assignment(p, r)
                 rules = r["context"]["account"]["rules"]
                 if (
                     set(rules) != set(p["universe"])
@@ -278,6 +338,8 @@ def bundle(db, cohort, now):
             a = r["answer"]
             outcomes[a["action"] if a else r["reason"]] += 1
             w = by_id.get(r["parent_event_id"])
+            if w and p["challenge"]:
+                audit_result(w, r, millis(row.committed_at))
             if not w or not a:
                 continue
             action = "veto" if r["decision_id"] in vetoes else a["action"]

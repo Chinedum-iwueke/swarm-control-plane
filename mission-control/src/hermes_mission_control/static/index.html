@@ -146,6 +146,16 @@
                 <summary>Configure objective</summary>
                 <label>Objective<textarea id="paper-objective" maxlength="1000" rows="3"></textarea></label>
                 <label>Mandate settings · JSON<textarea id="paper-terms" rows="9" spellcheck="false"></textarea></label>
+                <fieldset id="paper-audit" hidden>
+                  <legend>Independent challenge</legend>
+                  <label><input type="checkbox" id="paper-critic"> Sample flat decisions for one review and one reconsideration</label>
+                  <div class="paper-toolbar">
+                    <label>Rate (basis points)<input type="number" id="paper-rate" min="1" max="10000" step="1"></label>
+                    <label>Review timeout (ms)<input type="number" id="paper-timeout" min="1"></label>
+                    <label>Extra cost ceiling (USD cents)<input type="number" id="paper-extra" min="1"></label>
+                  </div>
+                  <small>5,000 basis points selects about half. Both groups retain self-criticism. All calls share the decision deadline. Protection continues independently.</small>
+                </fieldset>
                 <button id="paper-preview" class="secondary" type="button">Preview mandate</button>
                 <p id="paper-interpretation" role="status"></p>
               </details>

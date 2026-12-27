@@ -72,7 +72,8 @@ def registry(coverage_db, client, monkeypatch, tmp_path):
     or not os.getenv("ARM_A_EXPERIMENT_REPLAY"),
     reason="Requires VM1 replay fixture",
 )
-def test_prospective_registry(registry, client, monkeypatch, tmp_path):
+@pytest.mark.parametrize("critic", [False, True])
+def test_prospective_registry(registry, client, monkeypatch, tmp_path, critic):
     import sqlite3
 
     import arm_a_compare as vm1
@@ -97,6 +98,12 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path):
         "/v1/arm-a/roster", json=bundle["contract"]["registration"]
     ).json()["agent_id"]
     base = "/v1/arm-a/" + agent
+    if critic:
+        monkeypatch.setattr(arm_a, "now_utc", lambda: START - timedelta(days=32))
+        t.update(
+            start=(START - timedelta(days=31)).isoformat(),
+            end=(START - timedelta(days=1)).isoformat(),
+        )
     t["paper_risk"]["candidate"] = client.post(
         base + "/experiment/compile", json=t
     ).json()["candidate"]
@@ -124,7 +131,7 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path):
             "recommended_action": "admit",
             "failures": [],
             "automatic_transition": False,
-            "known_at": (START - timedelta(days=2)).isoformat(),
+            "known_at": (START - timedelta(days=33)).isoformat(),
             "expires_at": (START + timedelta(days=2)).isoformat(),
         }
         db.add(
@@ -141,6 +148,35 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path):
             )
         )
         db.commit()
+    if critic:
+        old = registration | {
+            "sources": {"B": src | {"start": NOW - 31 * DAY, "end": NOW - 30 * DAY}}
+        }
+        parent = client.post(url, json=old).json()["cohort"]
+        assert (
+            client.post(BASE + "/" + parent + "/register", json=old).status_code == 200
+        )
+        monkeypatch.setattr(arm_a, "now_utc", lambda: START - timedelta(hours=1))
+        t.update(start=START.isoformat(), end=(START + timedelta(days=30)).isoformat())
+        t["paper_risk"]["portfolio"] = str(uuid4())
+        t["experiment"]["challenge"] = {
+            "sample_bps": 5000,
+            "timeout_ms": 15000,
+            "extra_cost_cents": 2,
+        }
+        t["paper_risk"]["candidate"] = client.post(
+            base + "/experiment/compile", json=t
+        ).json()["candidate"]
+        proposal = client.post(base + "/preview", json=t).json()
+        assert client.post(base + "/confirm", json=proposal).status_code == 201
+        registration.update(
+            mandate=proposal["digest"], parent=parent, factor="challenge"
+        )
+        mandate = proposal["digest"]
+        assert (
+            client.post(url, json=registration | {"notional_cents": 4900}).status_code
+            == 409
+        )
     response = client.post(url, json=registration)
     assert response.status_code == 200, response.text[:200]
     cohort = response.json()["cohort"]
@@ -179,6 +215,8 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path):
         "deadline_ms": NOW + 60000,
         "horizon_ms": 900000,
     }
+    if critic:
+        context.update(challenge_ms=15000, audit_group="challenge")
     with Session(registry) as db:
         for i, (kind, fields) in enumerate(
             [
@@ -202,6 +240,30 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path):
                 ),
             ]
         ):
+            if critic and not i:
+                fields["reserved_cents"] = 3
+            if critic and i:
+                fields.update(
+                    reason="journaled",
+                    audit={
+                        "group": "challenge",
+                        "snapshot": context["snapshot"],
+                        "citation_valid": True,
+                        "stages": {
+                            "original_ms": NOW + 100,
+                            "review_start_ms": NOW + 110,
+                            "review_ms": NOW + 250,
+                            "final_ms": NOW + 450,
+                        },
+                        "original_valid": True,
+                    },
+                    debate={
+                        "original": fields["answer"]
+                        | {"action": "enter", "target_signed_cents": 500},
+                        "review": {"finding": "objection"},
+                        "final": {"disposition": "revise"},
+                    },
+                )
             db.add(
                 DecisionEvent(
                     id=UUID(anchor) if not i else uuid4(),
@@ -317,6 +379,11 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path):
         == 409
     )
     summary = client.get(BASE).json()[0]
+    if critic:
+        metrics = summary["report"]["challenge"]
+        assert metrics["alternatives"]["pairs"] == 1
+        assert metrics["challenge"]["revisions"] == 1
+        assert "missing_challenge_group" in summary["report"]["blockers"]
     assert summary["report"]["pairs"]["A-B"]["overlap"] == 1
     assert summary["report"]["pairs"]["A-C"]["overlap"] == 0
     assert summary["report"]["paper_account"]["fills"] == 0

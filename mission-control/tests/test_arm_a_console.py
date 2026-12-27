@@ -37,16 +37,17 @@ window.fetch=async(url,options)=>{
     plan:{factor:"baseline",objective:"<img src=x>",start:0,end:2592000000},cohort:"test",
     status:"collecting",review:"pending",failures:[],fresh:true,
     report:{matured:1,expected:720,as_of:3600000,paper_account:{fills:0,closes:0},diagnostics:{vetoes:0},
+    challenge:{self:{},challenge:{},alternatives:{}},
     hypothetical:{A:{},B:{},C:{},cash:{},rule:{}},pairs:{"A-B":{},"A-C":{},"A-cash":{},"A-rule":{}},skipped:{},blockers:["window_open"]}
   }]};
   const body=options.body&&JSON.parse(options.body);
   if(body)recorded.push([url,body]);
   return {ok:true,json:async()=>url.endsWith("fleet")?{mode:"paper_only",aggregate:{states:{active:5}},agents}:
     url.includes("episode")?{agent_id:"a2",mandate:"m2",episode_id:"e2",timeline:[
-      {observed_ms:1000,decision_id:"d",cutoff_ms:1000,stage:"Decision",answer:{listing:"BTC",action:"enter",forecast:"<img src=x>",horizon_ms:1000}},
+      {observed_ms:1000,decision_id:"d",cutoff_ms:1000,stage:"Decision",audit:{group:"challenge",snapshot:"abc"},debate:{review:{finding:"none_supported",explanation:"No new evidence <img src=x>"}},answer:{listing:"BTC",action:"enter",forecast:"<img src=x>",horizon_ms:1000}},
       {observed_ms:1200,stage:"Execution",execution:{listing:"BTC",fill_quantity:"1",fill_price:"102"}},
       {observed_ms:2000,decision_id:"d",stage:"Assessment",phase:"horizon",report:{forecast:"<img src=x>",unresolved:[],price_path:[{ms:1100,mid:"100"},{ms:2000,mid:"103"}]}}]}:
-    url.includes("settings")?{terms:{objective:"old"}}:{digest:"abc",interpretation:"bounded"}};
+    url.includes("settings")?{terms:{objective:"old",experiment:{cohort:"generalist"}}}:{digest:"abc",interpretation:"bounded"}};
 };
 window.addEventListener("error",e=>document.title=e.message);
 """
@@ -66,6 +67,15 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   if(!document.querySelector("#paper-replay canvas") || document.querySelector("img")) throw Error("chart");
   document.querySelector("#paper-config").open=true;
   await wait();
+  if(!document.querySelector("#paper-replay").textContent.includes("none_supported") || !document.querySelector("#paper-results").textContent.includes("Randomized challenge"))throw Error("audit");
+  document.querySelector("#paper-critic").click();
+  for(const [field,value] of [["rate",5000],["timeout",15000],["extra",40]]){
+    const el=document.querySelector("#paper-"+field);
+    el.value=value;
+    el.dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  if(JSON.parse(document.querySelector("#paper-terms").value).experiment.challenge.timeout_ms!==15000)throw Error("configure");
+  document.querySelector("#paper-critic").click();
   document.querySelector("#paper-objective").value="new";
   document.querySelector("#paper-preview").click();
   await wait();
@@ -75,7 +85,7 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   await wait();
   document.querySelector("#paper-kill").click();
   await wait();
-  if(recorded[0][1].terms.objective==="new" && recorded[0][1].agent_id==="a2" &&
+  if(recorded[0][1].terms.experiment.challenge===null && recorded[0][1].terms.objective==="new" && recorded[0][1].agent_id==="a2" &&
     recorded[1][1].mandate==="m2" && recorded[1][1].revision===12 &&
     Object.keys(recorded[2][1].revisions).length===5 && recorded[3][0].endsWith("stop-all"))
     document.title="console-passed";

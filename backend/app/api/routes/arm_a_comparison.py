@@ -74,7 +74,17 @@ class Effort(Contract):
     discoveries: list[Digest] = Field(max_length=100)
 
 
+class ChallengeEvidence(Contract):
+    # Founder evidence covers priced hourly assignments only. Do not convert
+    # subscription reservations into a fictitious marginal inference charge.
+    self_cost_micro_usdt: Natural
+    challenge_cost_micro_usdt: Natural
+    unsupported_objections: Natural
+    evidence: Digest
+
+
 class Operations(Contract):
+    challenge_evidence: ChallengeEvidence | None = None
     reconciled: bool = Field(strict=True)
     shutdown_tested: bool = Field(strict=True)
     unauthorized_orders: Natural
@@ -268,6 +278,19 @@ def check_windows(data, report):
             and pair.get("overlap") == len(common)
             and pair.get("windows_digest") == _digest(common)
         )
+    audit = report.get("challenge")
+    if data["plan"]["challenge"]:
+        check(isinstance(audit, dict) and audit.get("simulated") is True)
+        for group in ("self", "challenge"):
+            ids = {i for i, w in eligible.items() if w["audit"]["group"] == group}
+            row = audit.get(group, {})
+            check(
+                row.get("assigned") == len(ids)
+                and row.get("priced") == len(ids & slots["cash"])
+                and row.get("slots_digest") == _digest(sorted(ids))
+            )
+    else:
+        check(audit is None)
     check(type(report["paper_account"].get("open_or_pending")) is bool)
 
 
@@ -307,13 +330,20 @@ def operations(cohort: Digest, body: Operations, db: DB):
         now() >= p["end"] and set(body.effort) == {"A", *p["sources"]},
         "Final evidence must cover all registered arms",
     )
+    check(
+        not body.challenge_evidence or p["challenge"], "Unexpected challenge evidence"
+    )
     previous = head(db, cohort, "operations")
     check(
         (previous.digest if previous else None) == body.previous,
         "Stale operations version",
     )
     return save(
-        db, cohort, "operations", body.previous or "root", body.model_dump(mode="json")
+        db,
+        cohort,
+        "operations",
+        body.previous or "root",
+        body.model_dump(mode="json", exclude_unset=True),
     )
 
 
@@ -382,7 +412,12 @@ def review(cohort: Digest, body: Review, signature: Signature, db: DB):
         check(
             s["status"] == "ended"
             and not report["blockers"]
+            and (
+                not s["plan"]["challenge"]
+                or all(report["challenge"][g]["priced"] for g in ("self", "challenge"))
+            )
             and ops
+            and (not s["plan"]["challenge"] or ops.get("challenge_evidence"))
             and ops["reconciled"]
             and all(
                 e["operator_seconds"] is not None and e["spend_cents"] is not None

@@ -42,6 +42,18 @@
         pair.overlap+" matched · Δ "+amount(pair.delta_usdt)+" USDT · "+pair.same_direction+" aligned bets · "+pair.opposite_direction+" opposing":
         "No matched evidence"));
     }
+    if(r.challenge){
+      const report=r.challenge,c=report.challenge,a=report.alternatives;
+      add(card,"h4","Randomized challenge · simulated");
+      for(const [label,g] of [["Self-criticism",report.self],["With critic",c]]){
+        add(card,"p",label+" · "+g.assigned+" assigned · "+g.priced+" priced · "+g.no_signal+" without signal · "+g.vetoes+" vetoes · "+amount(g.mean_usdt)+" USDT per priced window · "+amount(g.mean_latency_ms)+" ms mean decision time");
+      }
+      add(card,"p","Difference per priced window "+amount(report.difference_per_window_usdt)+" USDT after trading costs. Missing decisions count as flat here. Missing quotes are excluded.");
+      const verified=r.operations?.challenge_evidence;
+      add(card,"p",verified?"After inference "+amount(report.after_inference_usdt)+" USDT per priced window · "+verified.unsupported_objections+" objections judged unsupported":"Inference costs and independent objection assessment pending.");
+      add(card,"p",c.revisions+" revised · "+c.maintained+" maintained · "+c.none_supported+" found no objection · "+c.unsupported_citations+" unsupported citations · "+amount(c.review_ms)+" ms mean review time · "+c.extra_reserved_cents+" extra cents reserved");
+      add(card,"p","Simulated original vs final · "+a.pairs+" pairs · Loss avoided "+amount(a.avoided_loss_usdt)+" · Gain missed "+amount(a.missed_gain_usdt)+" · Net change "+amount(a.net_change_usdt)+" USDT");
+    }
     add(card,"p","Reserved model budget "+amount(r.diagnostics.reserved_cost_cents/100)+" USD · Actual spend and operator time require separate evidence.");
     for(const [route,effort] of Object.entries(r.operations?.effort||{})){
       add(card,"p",names[route]+" · "+amount(effort.spend_cents)+" cents spent · "+amount(effort.operator_seconds)+" operator seconds · "+effort.interventions+" interventions · "+effort.discoveries.length+" discoveries");
