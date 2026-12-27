@@ -20,6 +20,7 @@ from app.models.evidence import CanonicalEvidenceObject
 from app.models.execution_telemetry import ExecutionTelemetryReplay
 from app.schemas.arm_a import Contract, Digest
 from app.schemas.arm_a_coverage import Number
+from app.services.arm_a_fleet import lanes
 from app.services.arm_a_reflection import VERSION, queue, recurring
 from app.services.lifecycle import is_active_expression
 from app.services.quantitative_receipt import _digest
@@ -65,6 +66,14 @@ class Correction(Contract):
 
 def authorize(agent, mandate, kind, body, signature):
     worker = read_secret(os.getenv("ARM_A_REFLECTION_KEY_FILE"))
+    scoped = os.getenv("ARM_A_REFLECTION_MANDATE") == mandate
+    if os.getenv("ARM_A_REFLECTION_FLEET_FILE"):
+        keys = {
+            digest: read_secret(path)
+            for digest, path in lanes("ARM_A_REFLECTION_FLEET_FILE").items()
+        }
+        worker = keys.get(mandate)
+        scoped = bool(worker) and len(set(keys.values())) == len(keys)
     reviewer = read_secret(os.getenv("ARM_A_REVIEW_KEY_FILE"))
     key = worker if kind in ("work", "assessment", "assess_failed") else reviewer
     token = _digest([VERSION, str(agent), mandate, kind, body])
@@ -72,10 +81,7 @@ def authorize(agent, mandate, kind, body, signature):
         not key
         or len(key) < 32
         or worker == reviewer
-        or (
-            kind in ("work", "assessment", "assess_failed")
-            and os.getenv("ARM_A_REFLECTION_MANDATE") != mandate
-        )
+        or (kind in ("work", "assessment", "assess_failed") and not scoped)
         or not hmac.compare_digest(
             hmac.digest(key.encode(), token.encode(), "sha256").hex().encode(),
             signature.encode(),

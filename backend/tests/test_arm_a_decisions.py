@@ -121,6 +121,13 @@ def test_evidence_and_actions():
             ),
         ),
         *(["false_premise"] if os.getenv("ARM_A_REFLECTION_REPLAY") else []),
+        pytest.param(
+            "fleet",
+            marks=pytest.mark.skipif(
+                not os.getenv("ARM_A_EXPERIMENT_REPLAY"),
+                reason="Requires paper fixture",
+            ),
+        ),
         "basket",
         "timed",
         "challenge",
@@ -170,13 +177,14 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         client.app.include_router(arm_a.projection_router)
         client.app.dependency_overrides[require_orchestrator] = lambda: None
         control = case == "self_managed"
-        experiment = case == "experimental" or control
+        experiment = case in ("experimental", "fleet") or control
         challenged = case.startswith("challenge")
         false_premise = case == "false_premise"
         reflection = (case == "execution" or false_premise) and os.getenv(
             "ARM_A_REFLECTION_REPLAY"
         )
         execution = case == "execution" or false_premise or experiment
+        fleet = case == "fleet"
         if execution:
             case = "enter"
             client.app.include_router(arm_a_execution.router)
@@ -214,6 +222,21 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "SWARM_OPENAI_BILLING_LANE": "subscription",
         }.items():
             monkeypatch.setenv(name, value)
+        if fleet:
+            from tests.arm_a_fleet_replay import replay
+
+            replay(
+                client,
+                coverage_db,
+                tmp_path,
+                monkeypatch,
+                bundle,
+                worker,
+                KEY,
+                NOW,
+                ANSWER,
+            )
+            return
         basket = case == "basket"
         selected = "bybit:linear:ETHUSDT" if basket else LISTING
         if basket:

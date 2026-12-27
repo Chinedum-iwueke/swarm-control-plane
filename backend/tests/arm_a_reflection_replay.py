@@ -187,4 +187,21 @@ def replay(client, monkeypatch, base, bundle, tmp_path, start, false_premise):
         journal()[-1]["body"]["report"]["net_usdt"]
         == latest["body"]["report"]["net_usdt"]
     )
+    from app.api.routes import arm_a_console, arm_a_pilot
+
+    client.app.include_router(arm_a_console.router)
+    client.app.dependency_overrides[arm_a_pilot.operator] = lambda: None
+    timeline = client.get(
+        f"/v1/arm-a/pilot/episode/{agent}/{mandate}/{event['episode']}"
+    ).json()["timeline"]
+    assert {e["stage"] for e in timeline} == {
+        "Trigger",
+        "Decision",
+        "Risk",
+        "Execution",
+        "Assessment",
+    }
+    assert sum(e.get("execution", {}).get("kind") == "closed" for e in timeline) == 1
+    assert any(e.get("report", {}).get("price_path") for e in timeline)
+    assert not any("context" in e or "signature" in e for e in timeline)
     cache.close()

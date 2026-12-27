@@ -29,7 +29,7 @@ def test_safety_gates_and_restart(monkeypatch, tmp_path):
         runner.status[flag] = False
         assert not runner.permitted()
         runner.status[flag] = True
-    for action in ("pause", "stop"):
+    for action in ("pause", "drain", "stop"):
         runner.status["action"] = action
         assert not runner.permitted()
     runner.status["action"] = "start"
@@ -153,3 +153,17 @@ def test_compressed_market_evidence_replay(tmp_path, monkeypatch):
     assert ops.archived_frame(ref) == packet
     ops.write(tmp_path / "old.json", packet)
     assert ops.archived_frame("old") == packet
+
+
+def test_fleet_private_book_and_codex_home(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ARM_A_SHARED_FRAME", str(tmp_path.parent / "frame.json"))
+    config = {"contract": {"agent_id": tmp_path.name}}
+    for key in ("ARM_A_RESERVATION_DB", "ARM_A_DECISION_SPOOL", "SWARM_CODEX_HOME"):
+        monkeypatch.setenv(key, str(tmp_path / key))
+    ops.isolated_paths(config)
+    for key in ("ARM_A_RESERVATION_DB", "ARM_A_DECISION_SPOOL", "SWARM_CODEX_HOME"):
+        with monkeypatch.context() as patch:
+            patch.setenv(key, str(tmp_path.parent / key))
+            with pytest.raises(ValueError, match="Foreign"):
+                ops.isolated_paths(config)

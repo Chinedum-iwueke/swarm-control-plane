@@ -29,6 +29,7 @@ from app.schemas.arm_a_coverage import Decision, Watch, verify_frame
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import advance, current, fresh
 from app.services.arm_a_experiment import authorize, compile_experiment
+from app.services.arm_a_fleet import lanes, parallel_allowed
 from app.services.arm_a_reflection import summary as reflection_summary
 from app.services.arm_a_risk import decision_parent, signature
 from app.services.quantitative_receipt import _digest
@@ -154,7 +155,7 @@ def preview(agent_id: UUID, body: Objective, db: Database) -> Confirmation:
 @router.post("/{agent_id}/confirm", status_code=201)
 def confirm(agent_id: UUID, body: Confirmation, db: Database):
     # Lock all five slots in a fixed order. Two different agents cannot
-    # concurrently acquire the experimental pilot window.
+    # race a portfolio binding or the default single pilot window.
     list(db.scalars(select(Standby).order_by(Standby.slot).with_for_update()))
     expected = preview(agent_id, body.proposal.terms, db)
     if body != expected:
@@ -189,6 +190,7 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
                     terms.experiment
                     and terms.start < prior.end
                     and prior.start < terms.end
+                    and not parallel_allowed(previous, expected.proposal)
                 )
             )
         ):
@@ -435,7 +437,7 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
         raise HTTPException(
             409, "VPS1 coverage degraded. Require a fresh complete observation."
         )
-    if approval.digest == os.getenv("ARM_A_PILOT_DIGEST"):
+    if approval.digest in lanes():
         from app.api.routes.arm_a_pilot import running
 
         running(db, contract)
@@ -469,7 +471,7 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
         if (
             contract.terms.experiment
             and contract.terms.experiment.timing
-            and approval.digest == os.getenv("ARM_A_PILOT_DIGEST")
+            and approval.digest in lanes()
         ):
             from app.api.routes.arm_a_pilot import state, store
 

@@ -1823,3 +1823,21 @@ main:has(.demo-banner:not([hidden])) .conversation-workspace { height: calc(100d
 #candidate-blockers-filter { flex-wrap: wrap; }
 #candidate-blockers-filter input { max-width: 100%; }
 @media (max-width: 640px) { .candidate-blocker .detail-grid { grid-template-columns: 1fr; } .candidate-blocker dd { margin: 0 0 12px; } }
+
+#paper-pilot { min-width:0; overflow-wrap:anywhere; }
+#paper-pilot .paper-toolbar {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:14px 0}
+#paper-pilot .paper-scroll {overflow-x:auto}
+.paper-fleet {width:100%; font-size:12px; font-variant-numeric:tabular-nums; border-collapse:collapse;white-space:nowrap}
+.paper-fleet td,.paper-fleet th {text-align:right;padding:9px 8px;border-bottom:1px solid var(--line-soft)}
+.paper-fleet th {color:var(--muted);font-weight:500}
+.paper-fleet :is(th,td):first-child {text-align:left}
+.paper-fleet tr[aria-selected=true] {background:color-mix(in srgb,currentColor 7%,transparent)}
+.paper-fleet button {text-align:left}
+#paper-pilot :is(textarea,select) {display:block;max-width:100%;background:transparent;color:inherit;border:1px solid var(--line-soft);border-radius:6px;padding:8px;margin:6px 0}
+#paper-pilot textarea {width:100%;resize:vertical}
+#paper-pilot :is(details,summary) {margin:10px 0}
+#paper-pilot summary {cursor:pointer;font-weight:600}
+#paper-replay {border-top:1px solid var(--line-soft);padding-top:12px}
+#paper-replay canvas {width:100%;max-width:900px}
+#paper-replay article {border-left:2px solid var(--line-soft);padding:5px 12px;font-size:12px}
+#paper-replay p,#paper-details {font-size:12px;color:var(--muted);line-height:1.6}

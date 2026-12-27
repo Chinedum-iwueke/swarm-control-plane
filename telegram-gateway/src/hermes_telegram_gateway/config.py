@@ -17,6 +17,7 @@ class GatewaySettings(BaseSettings):
     founder_user_id: int = Field(gt=0)
     founder_chat_id: int
     api_url: str
+    mission_control_url: str | None = Field(default=None,pattern=r"^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$")
     data_root: Path = Path("/var/lib/hermes-telegram-gateway")
     poll_timeout_seconds: int = Field(default=25, ge=5, le=50)
     notification_interval_seconds: float = Field(default=15, ge=5, le=300)

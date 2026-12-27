@@ -117,15 +117,43 @@
                 <div><p class="section-kicker">Arm A · Paper only</p><h2 id="paper-name">Agent health</h2></div>
                 <button class="text-button" type="button" id="paper-refresh">Refresh health</button>
               </div>
+              <div class="paper-toolbar">
+                <strong id="paper-total">Loading roster…</strong>
+                <button class="secondary danger" id="paper-kill" type="button">Emergency stop all</button>
+              </div>
+              <div class="paper-scroll"><table class="paper-fleet">
+                <thead><tr><th>Agent</th><th>State</th><th>Position</th><th>Net USDT</th><th>Fees</th><th>Vetoes</th><th>Reviews</th></tr></thead>
+                <tbody id="paper-roster"></tbody>
+              </table></div>
+              <div class="paper-toolbar">
+                <button class="secondary" data-group="start" type="button" disabled>Start eligible</button>
+                <button class="secondary" data-group="pause" type="button" disabled>Pause running</button>
+                <button class="secondary" data-group="drain" type="button" disabled>Drain all</button>
+              </div>
+              <p class="heading-context">Separate virtual accounts. Concurrent observations may share market conditions.</p>
               <p id="paper-state" role="status">Connecting to VM2…</p>
               <div class="metric-row" id="paper-health"></div>
               <p id="paper-account"></p>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="command" type="button" data-pilot="start" disabled>Start</button>
                 <button class="secondary" type="button" data-pilot="pause" disabled>Pause</button>
+                <button class="secondary" type="button" data-pilot="drain" disabled>Drain</button>
                 <button class="secondary danger" type="button" data-pilot="stop" disabled>Emergency Stop</button>
               </div>
-              <p class="heading-context">Pause blocks new decisions. Protection stays active. Emergency Stop locks this mandate and requests a protective exit on fresh depth.</p>
+              <p class="heading-context">Pause blocks new decisions. Protection stays active. Drain requests a protective exit and retires this mandate. Emergency Stop locks this mandate and requests a protective exit on fresh depth.</p>
+              <p id="paper-details"></p>
+              <details id="paper-config">
+                <summary>Configure objective</summary>
+                <label>Objective<textarea id="paper-objective" maxlength="1000" rows="3"></textarea></label>
+                <label>Mandate settings · JSON<textarea id="paper-terms" rows="9" spellcheck="false"></textarea></label>
+                <button id="paper-preview" class="secondary" type="button">Preview mandate</button>
+                <p id="paper-interpretation" role="status"></p>
+              </details>
+              <div class="paper-toolbar">
+                <label>Episode <select id="paper-episodes"></select></label>
+                <button class="text-button" id="paper-open" type="button">Inspect episode</button>
+              </div>
+              <section id="paper-replay" aria-label="Paper episode" hidden></section>
               <p id="paper-message" role="alert"></p>
             </section>
             <section class="operational-band">
@@ -151,6 +179,7 @@
                 <button class="text-button" data-navigate="execution">Open execution →</button>
               </div>
               <div id="command-venue-summary" class="metric-row"></div>
+              <p class="heading-context">Latest Arm A events across all agents. Select a roster episode above for a single account.</p>
               <div id="arm-a-risk" class="entity-list"></div>
               <div id="arm-a-decision" class="entity-list"></div>
               <div id="arm-a-execution" class="entity-list"></div>

@@ -64,31 +64,50 @@ def keys():
     }
 
 
+def isolated_paths(config):
+    """Every fleet service has a private state root. Only market input is shared."""
+    if not os.getenv("ARM_A_SHARED_FRAME"):
+        return
+    root = Path.cwd().resolve()
+    if root.name != config["contract"]["agent_id"]:
+        raise ValueError("Wrong agent directory")
+    for key in ("ARM_A_RESERVATION_DB", "ARM_A_DECISION_SPOOL", "SWARM_CODEX_HOME"):
+        path = Path(os.environ[key]).resolve()
+        if root not in path.parents:
+            raise ValueError("Foreign agent state")
+    if root in Path(os.environ["ARM_A_SHARED_FRAME"]).resolve().parents:
+        raise ValueError("Shared input must be outside agent state")
+
+
 def open_book():
     config = read("experiment.json")
-    commit = os.environ["ARM_A_BULLETPROOF_COMMIT"]
-    root = Path(os.environ["BT_ROOT"])
+    isolated_paths(config)
     if (
-        subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=root, text=True
-        ).strip()
-        != commit
-        or subprocess.check_output(
-            [
-                "git",
-                "status",
-                "--porcelain",
-                "--",
-                "src/bt",
-                "scripts/arm_a_coverage.py",
-            ],
-            cwd=root,
-        )
-        or config["policy"]["source_commit"] != commit
+        config["policy"]["source_commit"] != pinned_commit()
         or digest(config["contract"]) != os.environ["ARM_A_PILOT_DIGEST"]
     ):
         raise ValueError("Unpinned release")
     return PaperBook(Path(os.environ["ARM_A_RESERVATION_DB"]), keys=keys(), **config)
+
+
+def pinned_commit():
+    commit = os.environ["ARM_A_BULLETPROOF_COMMIT"]
+    root = Path(os.environ["BT_ROOT"])
+    if subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip() != commit or subprocess.check_output(
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "--",
+            "src/bt",
+            "scripts/arm_a_coverage.py",
+        ],
+        cwd=root,
+    ):
+        raise ValueError("Unpinned release")
+    return commit
 
 
 def head(book):
@@ -157,7 +176,19 @@ def feed(book):
         write(FRAME, frame)
         write("quote.json", {"stamp": stamp})
 
+    shared = os.getenv("ARM_A_SHARED_FRAME")
+    previous = None
     while True:
+        if shared:
+            try:
+                stamp = Path(shared).stat().st_mtime_ns
+                if stamp != previous:
+                    emit(read(shared))
+                    previous = stamp
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.1)
+            continue
         if recent("health.json", 3000).get("feed") or exposed(head(book)):
             try:
                 with vps1() as tunnel:
@@ -202,7 +233,9 @@ def watch(book):
                 connected=bool(recent("quote.json", 5000)),
                 quota_ok=h.get("quota_ok"),
                 journal_ok=h.get("journal_ok"),
-                manual_stop=bool(STOP.exists() or pause_cancel),
+                manual_stop=bool(
+                    STOP.exists() or pause_cancel or h.get("action") == "drain"
+                ),
             )
         write("watch.json", {"stamp": now()})
         time.sleep(0.1)
@@ -483,6 +516,8 @@ class Runner:
             b.path, intent=intent, context=ctx, approval=grant, keys=b.keys, clock=now
         )
         remember(risk)
+        if not self.permitted() or self.status["revision"] != revision:
+            raise ValueError("Paper control changed during reservation")
         b.submit(intent, risk, now())
         self.decision = "journaled"
 

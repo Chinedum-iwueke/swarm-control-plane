@@ -5,7 +5,7 @@ import os
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import func, select
 
 from app.api.routes import arm_a
@@ -24,9 +24,12 @@ from app.schemas.arm_a_decision import (
     Reserve,
 )
 from app.services.arm_a_attention import advance, current
+from app.services.arm_a_fleet import lanes, session_scope
 from app.services.quantitative_receipt import _digest
 
-router = APIRouter(prefix="/v1/arm-a/{agent_id}/session")
+router = APIRouter(
+    prefix="/v1/arm-a/{agent_id}/session", dependencies=[Depends(session_scope)]
+)
 Signature = Annotated[str, Header(alias="X-Arm-Signature")]
 VERSION = "arm-a-004/v1"
 
@@ -190,7 +193,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
     challenge_ms = 0
     calls = log.state["calls"]
     if experiment:
-        if head.digest == os.getenv("ARM_A_PILOT_DIGEST"):
+        if head.digest in lanes():
             from app.api.routes.arm_a_pilot import running
 
             running(db, mandate)

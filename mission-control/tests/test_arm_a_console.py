@@ -1,0 +1,92 @@
+"""Browser smoke with a completely local synthetic operator API."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.skipif(
+    not os.getenv("ARM_A_CHROMIUM"),
+    reason="Set ARM_A_CHROMIUM to a local headless browser",
+)
+def test_paper_console_browser(tmp_path):
+    static = Path(__file__).parents[1] / "src/hermes_mission_control/static"
+    controls = (
+        (static / "index.html")
+        .read_text()
+        .split('id="paper-pilot"', 1)[1]
+        .split('id="paper-message"', 1)[0]
+    )
+    page = tmp_path / "console.html"
+    page.write_text(
+        '<section id="paper-pilot"'
+        + controls
+        + 'id="paper-message"></p></section><script>'
+        + """
+const recorded=[];
+const agents=Array.from({length:5},(_,i)=>({
+  agent_id:"a"+i,slot:i+1,mandate:"m"+i,identity:"test"+i,configured:true,online:true,active:true,
+  revision:i+10,action:"start",state:"active",health:{quote_ms:1000,watchdog:true,journal:true,capacity:true,revision:i+10,quantity:"0"},
+  now_ms:1234,end_ms:5000,max_age:5000,calls:2,limit:10,episodes:["e"+i],margin:{},veto_reasons:[],universe:["BTC"],coverage:["BTC"],reviews:{pending:1}
+}));
+window.confirm=()=>true;
+window.fetch=async(url,options)=>{
+  const body=options.body&&JSON.parse(options.body);
+  if(body)recorded.push([url,body]);
+  return {ok:true,json:async()=>url.endsWith("fleet")?{mode:"paper_only",aggregate:{states:{active:5}},agents}:
+    url.includes("episode")?{agent_id:"a2",mandate:"m2",episode_id:"e2",timeline:[
+      {observed_ms:1000,decision_id:"d",cutoff_ms:1000,stage:"Decision",answer:{listing:"BTC",action:"enter",forecast:"<img src=x>",horizon_ms:1000}},
+      {observed_ms:1200,stage:"Execution",execution:{listing:"BTC",fill_quantity:"1",fill_price:"102"}},
+      {observed_ms:2000,decision_id:"d",stage:"Assessment",phase:"horizon",report:{forecast:"<img src=x>",unresolved:[],price_path:[{ms:1100,mid:"100"},{ms:2000,mid:"103"}]}}]}:
+    url.includes("settings")?{terms:{objective:"old"}}:{digest:"abc",interpretation:"bounded"}};
+};
+window.addEventListener("error",e=>document.title=e.message);
+"""
+        + (static / "arm-a-pilot.js").read_text()
+        + """
+const wait=()=>new Promise(r=>setTimeout(r,40));
+(async()=>{
+  await wait();
+  document.querySelectorAll("#paper-roster button")[2].click();
+  await wait();
+  document.querySelector("#paper-open").click();
+  await wait();
+  if(!document.querySelector("#paper-replay canvas") || document.querySelector("img")) throw Error("chart");
+  document.querySelector("#paper-config").open=true;
+  await wait();
+  document.querySelector("#paper-objective").value="new";
+  document.querySelector("#paper-preview").click();
+  await wait();
+  document.querySelector('[data-pilot="pause"]').click();
+  await wait();
+  document.querySelector('[data-group="pause"]').click();
+  await wait();
+  document.querySelector("#paper-kill").click();
+  await wait();
+  if(recorded[0][1].terms.objective==="new" && recorded[0][1].agent_id==="a2" &&
+    recorded[1][1].mandate==="m2" && recorded[1][1].revision===12 &&
+    Object.keys(recorded[2][1].revisions).length===5 && recorded[3][0].endsWith("stop-all"))
+    document.title="console-passed";
+})().catch(e=>document.title="failed "+e.message);
+</script>"""
+    )
+    result = subprocess.run(
+        [
+            os.environ["ARM_A_CHROMIUM"],
+            "--headless",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-background-networking",
+            "--user-data-dir=" + str(tmp_path / "profile"),
+            "--virtual-time-budget=1500",
+            "--dump-dom",
+            page.as_uri(),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    assert "<title>console-passed</title>" in result.stdout, result.stdout[:200]

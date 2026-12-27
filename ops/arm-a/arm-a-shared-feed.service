@@ -1,0 +1,14 @@
+[Unit]
+Description=Arm A public VPS1 market feed
+After=network-online.target
+StartLimitIntervalSec=0
+[Service]
+WorkingDirectory=%h/.local/share/arm-a/public
+EnvironmentFile=%h/.local/share/arm-a/public/feed.env
+ExecStart=%h/Projects/bulletproof_bt/.venv/bin/python -u -B %h/.local/share/arm-a/ops/arm_a_shared_feed.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+UMask=0027
+[Install]
+WantedBy=default.target

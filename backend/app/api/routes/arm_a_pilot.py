@@ -26,6 +26,7 @@ from app.schemas.arm_a import Contract, Digest, Mandate
 from app.schemas.arm_a_coverage import Frame, Watch
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import current
+from app.services.arm_a_fleet import authenticate, lanes
 from app.services.quantitative_receipt import (
     QuantitativeReceiptConflict,
     register_receipt,
@@ -52,7 +53,10 @@ def operator(x_pilot_control: str = Header(default="")):
 def worker(authorization: str = Header(default="")):
     if not authorization.startswith("Bearer "):
         raise HTTPException(403, "Worker authentication required")
+    if os.getenv("ARM_A_FLEET_FILE"):
+        return authenticate(authorization)
     check_secret("SUPERVISOR", authorization[7:])
+    return os.getenv("ARM_A_PILOT_DIGEST")
 
 
 controls = [Depends(require_orchestrator), Depends(operator)]
@@ -83,7 +87,7 @@ def store():
 class Command(Contract):
     mandate: Digest
     revision: int = Field(strict=True, ge=0)
-    action: Literal["start", "pause", "stop"]
+    action: Literal["start", "pause", "drain", "stop"]
 
 
 class Health(Contract):
@@ -118,8 +122,14 @@ class Health(Contract):
     net: str = Field(pattern=r"^-?\d+(\.\d+)?$", max_length=64)
 
 
-def configured(db):
-    record = db.get(Approval, os.environ["ARM_A_PILOT_DIGEST"])
+def configured(db, digest=None):
+    configured_lanes = lanes()
+    digest = (
+        digest or os.getenv("ARM_A_PILOT_DIGEST") or next(iter(configured_lanes), None)
+    )
+    if digest not in configured_lanes:
+        raise HTTPException(409, "Unconfigured paper mandate")
+    record = db.get(Approval, digest)
     if not record:
         raise HTTPException(409, "Configured approval unavailable")
     m = Mandate.model_validate(record.contract)
@@ -153,6 +163,8 @@ def state(con, digest):
 
 def transition(con, cmd, active):
     s = state(con, cmd.mandate)
+    if s["action"] == "drain" and cmd.action not in ("drain", "stop"):
+        raise HTTPException(409, "Drain is latched for this mandate")
     if s["action"] == "stop" and cmd.action != "stop":
         raise HTTPException(409, "Emergency stop is latched for this mandate")
     if cmd.action == "start" and (
@@ -226,7 +238,7 @@ def status(db: DB):
 
 @router.post("/command", dependencies=controls)
 def command(cmd: Command, db: DB):
-    m = configured(db)
+    m = configured(db, cmd.mandate)
     if cmd.mandate != m.digest():
         raise HTTPException(409, "Refresh the mandate")
     active = False
@@ -248,8 +260,8 @@ def capacity(db):
 
 
 @router.post("/heartbeat", dependencies=workers)
-def heartbeat(body: Health, db: DB):
-    m = configured(db)
+def heartbeat(body: Health, db: DB, digest: str = Depends(worker)):
+    m = configured(db, digest)
     if body.mandate != m.digest() or abs(body.stamp - millis()) > 4000:
         raise HTTPException(409, "Invalid heartbeat")
     with store() as con:
@@ -286,9 +298,22 @@ def running(db, m):
 
 
 @router.get("/permit", dependencies=workers)
-def permit(db: DB):
-    running(db, configured(db))
+def permit(db: DB, digest: str = Depends(worker)):
+    running(db, configured(db, digest))
     return {"allowed": capacity(db)}
+
+
+def shared_receipt(db, payload):
+    """A simultaneous sibling wake can win insertion of the same public frame."""
+    try:
+        return register_receipt(db, payload)
+    except QuantitativeReceiptConflict:
+        if payload.receipt.milestone != "ARM-A-002" or db.is_active:
+            raise
+        db.rollback()
+        # Replay verification and digest lookup. A conflicting timestamp with
+        # different content still fails the unique market-frame constraint.
+        return register_receipt(db, payload)
 
 
 class ObservedWake(Contract):
@@ -310,8 +335,12 @@ def unpack(data):
 
 
 @router.post("/wake", dependencies=workers)
-def wake(db: DB, data: bytes = Body(media_type="application/octet-stream")):
-    m = configured(db)
+def wake(
+    db: DB,
+    digest: str = Depends(worker),
+    data: bytes = Body(media_type="application/octet-stream"),
+):
+    m = configured(db, digest)
     running(db, m)
     bundle = unpack(data)
     body = bundle.watch
@@ -327,7 +356,7 @@ def wake(db: DB, data: bytes = Body(media_type="application/octet-stream")):
     # Register and schedule in a single transaction. Only reuse the verified
     # inventory inside this request, and only while it is still the latest.
     try:
-        record = register_receipt(db, obs)
+        record = shared_receipt(db, obs)
     except QuantitativeReceiptConflict as exc:
         raise HTTPException(409, "Observation rejected") from exc
     ref = record.receipt_digest
@@ -340,22 +369,21 @@ def wake(db: DB, data: bytes = Body(media_type="application/octet-stream")):
 
 
 @router.get("/grant/{decision}", dependencies=workers)
-def grant(decision: UUID, db: DB):
-    m = configured(db)
+def grant(decision: UUID, db: DB, digest: str = Depends(worker)):
+    m = configured(db, digest)
     running(db, m)
     return arm_a.paper_input(m.agent_id, db, decision)
 
 
 @router.post("/evidence", dependencies=workers)
-def evidence(payload: QuantitativeReceiptCreate, db: DB):
+def evidence(payload: QuantitativeReceiptCreate, db: DB, digest: str = Depends(worker)):
     doc = payload.receipt
     if doc.milestone not in ("ARM-A-002", "ARM-A-003") or (
-        doc.milestone == "ARM-A-003"
-        and doc.result.get("mandate") != os.environ["ARM_A_PILOT_DIGEST"]
+        doc.milestone == "ARM-A-003" and doc.result.get("mandate") != digest
     ):
         raise HTTPException(403, "Only signed pilot evidence accepted")
     try:
-        r = register_receipt(db, payload)
+        r = shared_receipt(db, payload)
         digest = r.receipt_digest
         db.commit()
         return {"digest": digest}

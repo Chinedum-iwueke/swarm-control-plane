@@ -102,6 +102,7 @@ from app.api.routes import (
     workload_identities_router,
 )
 from app.api.routes.arm_a import projection_router as arm_a_projection_router
+from app.api.routes.arm_a_console import router as arm_a_console_router
 from app.api.routes.arm_a_decisions import router as arm_a_decision_router
 from app.api.routes.arm_a_execution import router as arm_a_execution_router
 from app.api.routes.arm_a_pilot import router as arm_a_pilot_router
@@ -132,6 +133,7 @@ app.include_router(arm_a_projection_router)
 app.include_router(arm_a_decision_router)
 app.include_router(arm_a_execution_router)
 app.include_router(arm_a_pilot_router)
+app.include_router(arm_a_console_router)
 app.include_router(arm_a_reflection_router)
 app.include_router(authority_router)
 app.include_router(causal_pipelines_router)

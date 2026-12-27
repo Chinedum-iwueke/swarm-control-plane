@@ -723,6 +723,30 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown proposal action.")
         return await client.decide_proposal(proposal_id, action, payload)
 
+    @app.get("/api/arm-a/fleet")
+    async def paper_fleet():
+        return await client.paper_pilot(route="fleet")
+
+    @app.get("/api/arm-a/settings/{agent_id}")
+    async def paper_settings(agent_id: UUID):
+        return await client.paper_pilot(route=f"settings/{agent_id}")
+
+    @app.get("/api/arm-a/episode/{agent_id}/{mandate}/{episode_id}")
+    async def paper_episode(agent_id: UUID, mandate: Annotated[str, ApiPath(pattern=r"^[a-f0-9]{64}$")], episode_id: UUID):
+        return await client.paper_pilot(route=f"episode/{agent_id}/{mandate}/{episode_id}")
+
+    @app.post("/api/arm-a/preview", dependencies=[Depends(_mutation_intent)])
+    async def paper_preview(payload: dict):
+        return await client.paper_pilot(payload,route="objective-preview")
+
+    @app.post("/api/arm-a/group", dependencies=[Depends(_mutation_intent)])
+    async def paper_group(payload: dict):
+        return await client.paper_pilot(payload,route="group")
+
+    @app.post("/api/arm-a/stop-all", dependencies=[Depends(_mutation_intent)])
+    async def paper_stop_all():
+        return await client.paper_pilot({},route="stop-all")
+
     @app.get("/api/arm-a/status")
     async def paper_status():
         return await client.paper_pilot()
@@ -730,7 +754,7 @@ def create_app(
     @app.post("/api/arm-a/command", dependencies=[Depends(_mutation_intent)])
     async def paper_command(payload: dict):
         if (set(payload) != {"action", "revision", "mandate"}
-            or payload["action"] not in ("start", "pause", "stop")):
+            or payload["action"] not in ("start", "pause", "drain", "stop")):
             raise HTTPException(status_code=422, detail="Invalid paper command")
         return await client.paper_pilot(payload)
 

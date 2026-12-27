@@ -6,19 +6,23 @@ from decimal import Decimal, localcontext
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
 from sqlalchemy import select
 
 from app.api.routes import arm_a
 from app.api.routes.arm_a_decisions import check, publish
 from app.models.arm_a import Approval, DecisionEvent, RiskEvent, Standby
+from app.models.governance import FounderNotification
 from app.schemas.arm_a import Contract, Digest, Mandate
 from app.schemas.arm_a_coverage import Clock, Key, Number
+from app.services.arm_a_fleet import session_scope
 from app.services.arm_a_risk import signature
 from app.services.quantitative_receipt import _digest
 
-router = APIRouter(prefix="/v1/arm-a/{agent_id}/session")
+router = APIRouter(
+    prefix="/v1/arm-a/{agent_id}/session", dependencies=[Depends(session_scope)]
+)
 
 
 class Execution(Contract):
@@ -300,6 +304,26 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             source_id=e.event_id,
             request_digest=e.event_id,
         )
+        if os.getenv("ARM_A_EPISODE_ALERTS") == "1" and e.kind in (
+            "closed",
+            "veto",
+            "halt",
+        ):
+            db.add(
+                FounderNotification(
+                    kind="arm_a_episode",
+                    entity_id=row.id,
+                    deduplication_key=f"arm-a:{e.event_id}",
+                    state="pending",
+                    payload={
+                        "agent_id": str(agent_id),
+                        "mandate": e.mandate,
+                        "episode_id": str(e.episode),
+                        "event": e.kind,
+                        "slot": agent.slot,
+                    },
+                )
+            )
         publish(
             db,
             row,

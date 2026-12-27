@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 from typing import Any
+from urllib.parse import urlencode
 
 from .channel_security import prohibited_input_reason
 from .config import GatewaySettings
@@ -154,6 +155,17 @@ class RestrictedTelegramGateway:
                     self._settings.founder_chat_id,
                     f"Task ready for execution\n"
                     f"{payload['task_number']} · {payload['task_title']}",
+                )
+            elif kind == "arm_a_episode":
+                origin=self._settings.mission_control_url
+                if not origin:
+                    continue
+                query=urlencode({"arm_agent":payload["agent_id"],"arm_mandate":payload["mandate"],"arm_episode":payload["episode_id"]})
+                sent=await self._telegram.send(
+                    self._settings.founder_chat_id,
+                    f"Arm A · paper only · slot {payload['slot']} · {payload['event']}",
+                    button_text="Inspect episode",
+                    button_url=origin.rstrip("/")+"/?"+query,
                 )
             elif kind == "fleet_incident":
                 evidence = payload.get("evidence") or {}

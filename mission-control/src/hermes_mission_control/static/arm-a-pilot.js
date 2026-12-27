@@ -1,76 +1,235 @@
+// A selection is always a UUID. A command is bound to the displayed mandate and revision.
 (() => {
   const root = document.getElementById("paper-pilot");
   if (!root) return;
-  const el = id => document.getElementById("paper-" + id);
-  const button = key => root.querySelector('[data-pilot="' + key + '"]');
-  let current, sequence = 0, busy = false;
-  function render(s) {
-    current = s;
-    const h = s.health, fresh = s.online, age = s.now_ms - h.quote_ms;
-    const stopped = s.action === "stop" || !!h.halt;
-    const expired = s.now_ms >= Date.parse(s.end);
-    const status = value => ({ timeout:"Decision timed out", capacity:"Subscription unavailable",
-      exhausted:"Call budget exhausted", mandate_expired:"Mandate expired",
-      expired:"Decision window elapsed", observation_invalidated:"Observation invalidated" }[value] || value);
-    const exhausted = s.calls >= s.limit && !["calling","revalidating"].includes(h.decision);
-    const label = expired ? "Mandate expired" : !fresh ? "VM1 offline" : h.revision !== s.revision ? "Awaiting VM1" :
-      stopped ? "Stopped" : !s.active ? "Outside window" :
-      s.action === "pause" ? "Paused" : h.fault ? "Degraded" :
-      exhausted ? "Call budget exhausted" :
-      age >= 0 && age <= 5000 && h.watchdog && h.journal ? "Running" : "Waiting for health";
-    el("name").textContent = s.identity + " · " + s.symbol;
-    el("state").textContent = [label, "Requested " + s.action, h.halt || h.fault,
-      expired && exhausted ? "Call budget exhausted" : "", expired ? "Expired " + new Date(s.end).toISOString().slice(11,16) + " UTC" : "Expires " + new Date(s.end).toISOString().slice(11,16) + " UTC"].filter(Boolean).join(" · ");
-    el("health").replaceChildren(...[
-      ["VPS1 quote", age >= 0 && age <= 5000 ? age + " ms" : "Stale"],
-      ["Watchdog", h.watchdog ? "Active" : "Missing"],
-      ["Codex", expired ? "Mandate expired" : !h.capacity ? "Subscription unavailable" : exhausted ? "Call budget exhausted" : status(h.decision)],
-      ["VM2 journal", h.journal ? "Synced" : h.pending + " pending"]
-    ].map(([key, value]) => {
-      const cell = document.createElement("div"), text = document.createElement("strong");
-      cell.className = "metric";
-      text.textContent = fresh ? value : "Unknown";
-      cell.append(key, document.createElement("br"), text);
-      return cell;
-    }));
-    el("account").textContent = s.model + " · " + s.calls + "/" + s.limit +
-      " wakes · Last decision " + (status(s.outcome) || "none") +
-      (fresh ? " · Position " + h.quantity + " · Realized net " + h.net + " USDT" : "");
-    button("start").disabled = busy || stopped || !fresh || !s.active || !h.watchdog ||
-      !h.journal || s.action === "start" || s.calls >= s.limit;
-    button("pause").disabled = busy || stopped || s.action !== "start";
-    button("stop").disabled = s.action === "stop";
+  const el = name => document.getElementById("paper-" + name);
+  const button = name => root.querySelector('[data-pilot="' + name + '"]');
+  const node = (tag,text) => {
+    const n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const args = new URLSearchParams(location.search);
+  let selected = args.get("arm_agent"), current, generation = 0, busy = false, replayRequest = 0, draft = 0;
+  let initial = true;
+  const groups = root.querySelectorAll("[data-group]");
+  const label = x => ({timeout:"Decision timed out",capacity:"Subscription unavailable",
+    exhausted:"Call budget exhausted",mandate_expired:"Mandate expired",
+    expired:"Decision window elapsed",observation_invalidated:"Observation invalidated"}[x] || x || "—");
+  const stamp = ms => new Date(ms).toISOString().slice(11,23) + " UTC";
+  const count = r => ["pending","late","missing","failed","quarantined"].reduce((n,k)=>n+(r?.[k]||0),0);
+  async function api(path,body) {
+    const response = await fetch("/api/arm-a/"+path, {
+      cache:"no-store",signal:AbortSignal.timeout(8000),
+      ...(body ? {method:"POST",headers:{"Content-Type":"application/json","X-Hermes-Intent":"founder-action"},body:JSON.stringify(body)} : {})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail==="string" ? data.detail : "Invalid request");
+    return data;
   }
-  async function update(action) {
-    if (action && !current) return;
-    if (!action && busy) return;
-    if (action === "start" && !window.confirm("Start subscription-backed paper decisions for " + current.identity + "?")) return;
-    const id = ++sequence;
-    if (action) { busy = true; render(current); el("message").textContent = "Sending command…"; }
+  function select(agent) {
+    if(busy)return;
+    ++draft; ++replayRequest;
+    selected = agent; current = null;
+    el("replay").hidden = true;
+    el("open").disabled=true;
+    root.querySelectorAll("[data-pilot]").forEach(b=>b.disabled=true);
+    el("config").open = false;
+    el("message").textContent = "";
+    el("terms").value = el("objective").value = "";
+    refresh();
+  }
+  function render(data) {
+    const a = data.aggregate;
+    el("total").textContent = [data.agents.length+"/5 slots", (a.states.active||0)+" active", a.calls+" wakes", a.vetoes+" vetoes",a.pending+" reviews"].join(" · ");
+    if(a.reported_books) el("total").textContent+=" · "+a.reported_books+" journaled books · "+a.open_books+" open · "+a.realized_net+" net USDT · "+a.fees+" fees";
+    if (!selected) selected = (data.agents.find(x=>x.configured) || data.agents[0])?.agent_id;
+    current = data.agents.find(x=>x.agent_id===selected);
+    el("roster").replaceChildren(...data.agents.map(s=>{
+      const tr=node("tr"),td=node("td"),b=node("button",s.slot+" · "+s.identity);
+      b.className="text-button"; b.disabled=busy; b.onclick=()=>select(s.agent_id);
+      td.append(b);tr.append(td);tr.setAttribute("aria-selected",String(selected===s.agent_id));
+      for(const v of [s.state,s.online?s.health.quantity:"—",s.execution?.net,s.execution?.fees,s.vetoes,count(s.reviews)]) tr.append(node("td",v??"—"));
+      return tr;
+    }));
+    for(const b of groups){
+      const action=b.dataset.group;
+      const targets=data.agents.filter(r=>r.configured&&!["stop","drain"].includes(r.action)&&
+        (action==="start" ? r.active&&r.online&&r.action==="pause"&&r.health.journal&&r.health.watchdog&&!r.health.halt&&r.calls<r.limit :
+         action==="pause" ? r.action==="start" : true));
+      b.disabled=busy||!targets.length;
+      b.onclick=()=>command(action,targets);
+    }
+    const s=current, h=s?.health||{}, age=s?.now_ms-h.quote_ms;
+    const ready = !busy && s?.configured && s?.mandate && !["stop","drain"].includes(s.action);
+    button("start").disabled=!ready || !s.active || !s.online || h.halt || !h.watchdog || !h.journal || s.calls>=s.limit || s.action==="start";
+    button("pause").disabled=!ready || s.action!=="start";
+    button("drain").disabled=!ready;
+    button("stop").disabled=!s?.configured || s.action==="stop";
+    el("name").textContent=s ? s.identity+" · "+(s.cohort||"standby") : "No selected agent";
+    el("state").textContent=!s?.mandate ? "Standby · No approved mandate" :
+      [s.state==="expired"?"Mandate expired":s.state,s.configured?"Requested "+s.action:"No configured worker",
+       s.online&&h.revision!==s.revision?"Awaiting VM1 acknowledgement":"",h.halt||h.fault,
+       "Window ends "+new Date(s.end_ms).toISOString()].filter(Boolean).join(" · ");
+    el("health").replaceChildren(...(!s?.mandate ? [] : [
+      ["VPS1 quote",age>=0&&age<=s.max_age?age+" ms":"Stale"],
+      ["Watchdog",h.watchdog?"Active":"Missing"],
+      ["Codex",!h.capacity?"Subscription unavailable":s.calls>=s.limit?"Call budget exhausted":label(h.decision)],
+      ["VM2 journal",h.journal?"Synced":h.pending+" pending"]
+    ]).map(([key,value])=>{
+      const cell=node("div",key);cell.className="metric";
+      cell.append(node("br"),node("strong",s.online?value:"Unknown")); return cell;
+    }));
+    el("account").textContent=s?.mandate ? [s.model,s.calls+"/"+s.limit+" wakes",s.symbol,
+      "Last decision "+label(s.last?.action || s.outcome),s.last?.listing,
+      s.online?"Position "+h.quantity+" · Realized net "+h.net+" USDT":"Current position unknown"].filter(Boolean).join(" · ") : "";
+    el("details").textContent=s?.mandate ? [s.objective,"Virtual USDT "+s.endowment/100,
+      "Last review coverage "+s.coverage.length+"/"+s.universe.length+(s.coverage_ms?" at "+stamp(s.coverage_ms):""),
+      "Initial margin "+(s.margin.initial_margin??"—"),"Maintenance "+(s.margin.maintenance??"—"),"Headroom "+(s.margin.headroom??"—"),
+      "Funding "+(s.execution?.funding??"—"),"Last veto "+(s.veto_reasons.join(", ")||"—"),
+      "Reviews "+Object.entries(s.reviews).map(([k,v])=>k+" "+v).join(", ")].join(" · "):"";
+    el("config").hidden=!s;
+    const choices=el("episodes"), before=choices.value;
+    choices.replaceChildren(...(s?.episodes||[]).map(id=>new Option(id,id)));
+    if (s?.episodes?.includes(before)) choices.value=before;
+    el("open").disabled=!choices.value;
+    if (initial && args.get("arm_episode") && selected) {
+      initial=false;
+      inspect(selected,args.get("arm_mandate"),args.get("arm_episode"));
+    }
+    initial=false;
+  }
+  async function refresh() {
+    if(busy)return;
+    const version=++generation;
     try {
-      const res = await fetch("/api/arm-a/" + (action ? "command" : "status"), {
-        cache: "no-store", signal: AbortSignal.timeout(5000),
-        ...(action ? {method:"POST", headers:{"Content-Type":"application/json","X-Hermes-Intent":"founder-action"},
-          body:JSON.stringify({action, revision:current.revision, mandate:current.mandate})} : {})
-      });
-      const data = await res.json();
-      if (!res.ok || data.mode !== "paper_only") throw new Error(data.detail || "Invalid status");
-      if (sequence !== id) return;
-      busy = false;
-      render(data);
-      if (action) el("message").textContent = "VM2 recorded " + action + ". Check VM1 acknowledgement above.";
-    } catch (error) {
-      if (sequence !== id) return;
-      busy = false;
-      button("start").disabled = true;
-      el("state").textContent = "Health unavailable. No command acknowledgement assumed.";
+      const data=await api("fleet");
+      if (generation===version && data.mode==="paper_only") render(data);
+    } catch {
+      if(generation!==version)return;
+      el("state").textContent="VM2 disconnected · last snapshot unverified";
       el("health").replaceChildren();
-      el("account").textContent = "";
-      if (action) el("message").textContent = "Command unconfirmed. " + error.message;
+      el("roster").replaceChildren();
+      el("total").textContent="Roster unavailable";
+      el("account").textContent=el("details").textContent="";
+      button("start").disabled=true;
+      groups.forEach(b=>b.disabled=true);
     }
   }
-  root.querySelectorAll("[data-pilot]").forEach(b => b.onclick = () => update(b.dataset.pilot));
-  el("refresh").onclick = () => update();
-  update();
-  setInterval(() => { if (!document.hidden) update(); }, 3000);
+  async function command(action,targets) {
+    const all=action==="stop-all", s=current;
+    if (!all && !targets && !s?.configured) return;
+    if (busy && !all && action!=="stop")return;
+    if(targets && !confirm(action+" · "+targets.map(t=>t.identity).join(", ")+"?"))return;
+    if (!targets && ["start","drain","stop-all"].includes(action) && !confirm(all?"Latch emergency stop for every configured paper mandate?":action+" "+s.identity+" under the displayed mandate?"))return;
+    const version=++generation;
+    busy=true;
+    el("message").textContent="Sending "+action+"…";
+    try {
+      if(targets)await api("group",{action,revisions:Object.fromEntries(targets.map(t=>[t.mandate,t.revision]))});
+      else await api(all?"stop-all":"command",all?{}:{action,mandate:s.mandate,revision:s.revision});
+      if(version===generation)el("message").textContent="VM2 recorded "+action+". Check worker acknowledgement and flat inventory.";
+    } catch(e) {
+      if(version===generation)el("message").textContent="Command unconfirmed. "+e.message;
+    } finally {
+      if(version===generation){busy=false;refresh();}
+    }
+  }
+  function chart(container,report,fills,decision) {
+    const points=report.price_path||[];
+    if(!points.length){container.append(node("p","No observed midpoint path available."));return;}
+    const canvas=node("canvas");canvas.width=820;canvas.height=230;
+    canvas.setAttribute("role","img");canvas.setAttribute("aria-label","Observed midpoints and simulated fills over UTC time");
+    container.append(canvas);
+    const ctx=canvas.getContext("2d"), horizon=decision.cutoff_ms+decision.answer.horizon_ms;
+    const rows=points.map(p=>[p.ms,Number(p.mid)]);
+    const trades=fills.map(p=>[p.observed_ms,Number(p.execution.fill_price)]);
+    const all=rows.concat(trades), prices=all.map(p=>p[1]);
+    const target=/^mid\s*(?:>=|<=|>|<)\s*(\d+(?:\.\d+)?)(?: \| |$)/.exec(report.forecast);
+    if(target)prices.push(Number(target[1]));
+    const low=Math.min(...prices),high=Math.max(...prices),start=decision.cutoff_ms,end=Math.max(horizon,...all.map(p=>p[0]));
+    const x=t=>85+690*(t-start)/Math.max(1,end-start), y=p=>185-150*(p-low)/(high-low||1);
+    if(target){
+      ctx.strokeStyle="#888";ctx.setLineDash([4,4]);ctx.beginPath();
+      ctx.moveTo(x(start),y(Number(target[1])));ctx.lineTo(x(horizon),y(Number(target[1])));ctx.stroke();ctx.setLineDash([]);
+    }
+    ctx.strokeStyle="#3987cf";ctx.lineWidth=2;ctx.beginPath();
+    rows.forEach(([t,p],i)=>i?ctx.lineTo(x(t),y(p)):ctx.moveTo(x(t),y(p)));ctx.stroke();
+    ctx.fillStyle="#3987cf";rows.forEach(([t,p])=>ctx.fillRect(x(t)-1,y(p)-1,3,3));
+    ctx.fillStyle="#e08a35";trades.forEach(([t,p])=>{ctx.beginPath();ctx.arc(x(t),y(p),5,0,Math.PI*2);ctx.fill();});
+    ctx.fillStyle=getComputedStyle(root).color;ctx.font="13px sans-serif";
+    ctx.fillText(high,2,36);ctx.fillText(low,2,187);
+    ctx.fillText(stamp(start),85,215);ctx.fillText(stamp(end),654,215);
+    ctx.fillRect(x(horizon),23,1,166);ctx.fillText("Horizon",x(horizon)-30,16);
+    container.append(node("p","Blue · sampled midpoint   /   Orange · simulated fill   /   "+report.forecast_status+" · "+report.forecast));
+  }
+  async function inspect(agent,mandate,episode) {
+    const seq=++replayRequest, panel=el("replay");
+    panel.hidden=false;panel.textContent="Loading episode…";
+    try {
+      const data=await api("episode/"+[agent,mandate,episode].map(encodeURIComponent).join("/"));
+      if(seq!==replayRequest)return;
+      if(data.agent_id!==agent || data.mandate!==mandate || data.episode_id!==episode)throw new Error("Episode mismatch");
+      const rows=data.timeline, fills=rows.filter(r=>Number(r.execution?.fill_quantity));
+      const link=node("a","Episode "+episode);
+      link.href="?"+new URLSearchParams({arm_agent:agent,arm_mandate:mandate,arm_episode:episode});
+      panel.replaceChildren(link,node("p","Mandate "+mandate));
+      for(const d of rows.filter(r=>r.answer)){
+        const reports=rows.filter(r=>r.decision_id===d.decision_id&&r.report);
+        const r=reports.filter(r=>r.phase==="horizon").pop()||reports.pop();
+        if(r)chart(panel,r.report,fills.filter(f=>f.observed_ms>=d.cutoff_ms&&f.execution.listing===d.answer.listing),d);
+        else panel.append(node("p","Assessment pending · "+d.answer.forecast));
+      }
+      for(const r of rows) {
+        const line=node("article"), a=r.answer,e=r.execution,p=r.report;
+        line.append(node("strong",stamp(r.observed_ms)+" · "+r.stage+" · "+(e?.kind||a?.action||r.phase||r.status||r.kind)));
+        const detail=a?[a.listing,a.why_now,a.forecast,a.assumptions,a.strongest_objection,a.alternative_explanation,a.invalidation]:
+          e?[e.listing,"Position "+e.quantity,Number(e.fill_quantity)?e.fill_quantity+" at "+e.fill_price:"","Fee "+e.fee,"Net "+e.net,e.halt]:
+          p?[p.assessment,p.follow_up,...p.unresolved]:[r.listings?.join(", "),r.reason,r.reasons?.join(", "),r.verdict,r.failure,r.fill_price,r.wake];
+        line.append(node("p",detail.filter(Boolean).join(" · ")));
+        if(r.stage==="Decision")line.id="paper-decision-"+r.decision_id;
+        if(e?.kind==="closed")line.id="paper-close-"+r.event_id;
+        if(r.decision_id) {
+          const ref=node("small","Decision "+r.decision_id+" ");
+          const close=rows.find(item=>item.execution?.kind==="closed");
+          const target=r.stage==="Decision"?(close&&"paper-close-"+close.event_id):"paper-decision-"+r.decision_id;
+          if(target){
+            const jump=node("button",r.stage==="Decision"?"Go to close":"Go to decision");
+            jump.className="text-button";jump.onclick=()=>document.getElementById(target)?.scrollIntoView({block:"center"});
+            ref.append(jump);
+          }
+          line.append(ref);
+        }
+        panel.append(line);
+      }
+      panel.scrollIntoView({block:"nearest"});
+    } catch {if(seq===replayRequest)panel.textContent="Episode unavailable or access denied.";}
+  }
+  el("config").ontoggle=async()=>{
+    if (!el("config").open||!current)return;
+    const seq=++draft;
+    el("interpretation").textContent="Loading settings…";
+    try{
+      const {terms}=await api("settings/"+current.agent_id);
+      if(seq!==draft)return;
+      el("objective").value=terms?.objective||"";
+      const rest={...terms};delete rest.objective;
+      el("terms").value=JSON.stringify(rest,null,2);
+      el("interpretation").textContent="Preview only. Exact founder confirmation is required before activation.";
+    }catch{if(seq===draft)el("interpretation").textContent="Settings unavailable";}
+  };
+  el("objective").oninput=el("terms").oninput=()=>{++draft;el("interpretation").textContent="Unconfirmed edits";};
+  el("preview").onclick=async()=>{
+    const seq=++draft;
+    try{
+      const terms={...JSON.parse(el("terms").value),objective:el("objective").value};
+      const r=await api("preview",{agent_id:current.agent_id,terms});
+      if(seq===draft)el("interpretation").textContent=r.interpretation+" · Unapproved digest "+r.digest;
+    }catch(e){if(seq===draft)el("interpretation").textContent="Preview failed. "+e.message;}
+  };
+  root.querySelectorAll("[data-pilot]").forEach(b=>b.onclick=()=>command(b.dataset.pilot));
+  el("kill").onclick=()=>command("stop-all");
+  el("open").onclick=()=>inspect(selected,current.mandate,el("episodes").value);
+  el("refresh").onclick=refresh;
+  refresh();setInterval(()=>{if(!document.hidden)refresh();},3000);
 })();

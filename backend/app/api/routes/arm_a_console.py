@@ -1,0 +1,399 @@
+"""Operator-only paper comparison and redacted episode replay."""
+
+from collections import Counter
+from decimal import Decimal
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from pydantic import Field
+from sqlalchemy import select
+
+from app.api.routes import arm_a
+from app.api.routes import arm_a_pilot as pilot
+from app.models.arm_a import Approval, AttentionLog, DecisionEvent, RiskEvent, Standby
+from app.schemas.arm_a import Contract, Digest, Mandate, Objective
+from app.services.arm_a_attention import current
+from app.services.arm_a_experiment import compile_experiment
+from app.services.arm_a_fleet import lanes
+from app.services.arm_a_reflection import queue
+from app.services.quantitative_receipt import _digest
+
+router = APIRouter(prefix="/v1/arm-a/pilot", dependencies=pilot.controls)
+DB = arm_a.Database
+
+
+def classify(s):
+    if not s.get("mandate"):
+        return "standby"
+    if s["now_ms"] >= s["end_ms"]:
+        return "expired"
+    if s["action"] in ("stop", "drain"):
+        return "blocked"
+    if s["now_ms"] < s["start_ms"]:
+        return "waiting"
+    if not s["configured"]:
+        return "standby"
+    if not s["online"]:
+        return "disconnected"
+    h = s["health"]
+    if (
+        h.get("halt")
+        or h.get("fault")
+        or not h.get("journal")
+        or not h.get("watchdog")
+        or not h.get("capacity")
+        or s["calls"] >= s["limit"]
+    ):
+        return "blocked"
+    if s["action"] != "start" or h.get("revision") != s["revision"]:
+        return "waiting"
+    if not 0 <= s["now_ms"] - h.get("quote_ms", 0) <= s["max_age"]:
+        return "blocked"
+    return "active"
+
+
+def decisions(agent, mandate):
+    return select(DecisionEvent.record).where(
+        DecisionEvent.agent_id == agent,
+        DecisionEvent.record["mandate"].as_string() == mandate,
+    )
+
+
+def risks(agent, mandate):
+    return select(RiskEvent.projection).where(
+        RiskEvent.agent_id == agent,
+        RiskEvent.projection["mandate"].as_string() == mandate,
+    )
+
+
+def pick(data, *keys):
+    return {k: data[k] for k in keys if k in data}
+
+
+def card(db, row, pins):
+    approval = current(db, row.id)
+    basic = {
+        "slot": row.slot,
+        "agent_id": row.id,
+        "identity": row.identity,
+        "endowment": row.virtual_usdt_cents,
+        "configured": False,
+        "mandate": None,
+        "state": "standby",
+    }
+    if not approval:
+        return basic
+    m = Mandate.model_validate(approval.contract)
+    if m.agent_id != row.id or m.digest() != approval.digest:
+        raise HTTPException(409, "Mandate integrity failure")
+    t = m.terms
+    digest = approval.digest
+    s = pilot.snapshot(db, m)
+    query = decisions(row.id, digest).order_by(DecisionEvent.sequence.desc())
+    last = db.scalar(query.where(DecisionEvent.kind == "finish").limit(1))
+    execution = db.scalar(query.where(DecisionEvent.kind == "execution").limit(1))
+    risk = list(db.scalars(risks(row.id, digest).order_by(RiskEvent.sequence.desc())))
+    latest = risk[0] if risk else {}
+    log = db.scalar(
+        select(AttentionLog)
+        .where(
+            AttentionLog.agent_id == row.id,
+            AttentionLog.mandate == digest,
+            AttentionLog.event["status"].as_string() == "review",
+        )
+        .order_by(AttentionLog.revision.desc())
+        .limit(1)
+    )
+    episodes = list(
+        dict.fromkeys(
+            db.scalars(
+                select(DecisionEvent.record["episode_id"].as_string())
+                .where(
+                    DecisionEvent.agent_id == row.id,
+                    DecisionEvent.record["mandate"].as_string() == digest,
+                    DecisionEvent.kind == "reserve",
+                )
+                .order_by(DecisionEvent.sequence.desc())
+            )
+        )
+    )
+    reviews = Counter(item["state"] for item in queue(db, approval, s["now_ms"]))
+    data = (
+        basic
+        | s
+        | {
+            "configured": digest in pins and bool(t.experiment),
+            "cohort": t.experiment.cohort if t.experiment else "research",
+            "start_ms": int(t.start.timestamp() * 1000),
+            "end_ms": int(t.end.timestamp() * 1000),
+            "max_age": t.max_quote_age_ms,
+            "objective": t.objective,
+            "universe": t.listings,
+            "episodes": episodes,
+            "reviews": dict(reviews),
+            "coverage": [item["listing"] for item in log.event.get("seen", [])]
+            if log
+            else [],
+            "coverage_ms": log.at_ms if log else None,
+            "last": pick(last["answer"] or {}, "action", "listing", "forecast")
+            if last
+            else None,
+            "execution": pick(
+                execution["execution"],
+                "kind",
+                "listing",
+                "quantity",
+                "fees",
+                "funding",
+                "net",
+                "observed_ms",
+                "halt",
+                "remaining",
+            )
+            if execution
+            else None,
+            "margin": pick(
+                latest.get("metrics", {}),
+                "initial_margin",
+                "maintenance",
+                "headroom",
+                "costs",
+                "gross",
+            ),
+            "risk_ms": latest.get("observed_ms"),
+            "vetoes": sum(r["status"] == "veto" for r in risk),
+            "veto_reasons": next(
+                (r["reasons"] for r in risk if r["status"] == "veto"), []
+            ),
+        }
+    )
+    data["state"] = classify(data)
+    return data
+
+
+@router.get("/fleet")
+def fleet(db: DB):
+    pins = lanes()
+    agents = [
+        card(db, r, pins) for r in db.scalars(select(Standby).order_by(Standby.slot))
+    ]
+    ledgers = [row["execution"] for row in agents if row.get("execution")]
+    return {
+        "mode": "paper_only",
+        "agents": agents,
+        "aggregate": {
+            "states": dict(Counter(r["state"] for r in agents)),
+            "reported_books": len(ledgers),
+            "realized_net": str(sum(Decimal(e["net"]) for e in ledgers))
+            if ledgers
+            else None,
+            "fees": str(sum(Decimal(e["fees"]) for e in ledgers)) if ledgers else None,
+            "open_books": sum(bool(Decimal(e["quantity"])) for e in ledgers),
+            "calls": sum(r.get("calls", 0) for r in agents),
+            "vetoes": sum(r.get("vetoes", 0) for r in agents),
+            "pending": sum(
+                sum(
+                    r.get("reviews", {}).get(k, 0)
+                    for k in ("missing", "late", "failed", "quarantined", "pending")
+                )
+                for r in agents
+            ),
+        },
+        "now_ms": pilot.millis(),
+    }
+
+
+class GroupCommand(Contract):
+    action: Literal["start", "pause", "drain"]
+    revisions: dict[Digest, Annotated[int, Field(strict=True, ge=0)]] = Field(
+        min_length=1, max_length=5
+    )
+
+
+@router.post("/group")
+def group(body: GroupCommand, db: DB):
+    pins = lanes()
+    if not set(body.revisions) <= set(pins):
+        raise HTTPException(409, "Refresh the roster")
+    commands = []
+    for digest, rev in body.revisions.items():
+        m = pilot.configured(db, digest)
+        if body.action == "start":
+            arm_a.admission(m)
+            if not pilot.valid(db, m) or pilot.calls(db, m) >= m.terms.max_calls:
+                raise HTTPException(409, "Ineligible paper mandate")
+        commands.append(pilot.Command(mandate=digest, action=body.action, revision=rev))
+    with pilot.store() as con:
+        for cmd in commands:
+            pilot.transition(con, cmd, body.action == "start")
+    return {"mode": "paper_only", "updated": len(commands)}
+
+
+@router.post("/stop-all")
+def stop_all():
+    pins = lanes()
+    with pilot.store() as con:
+        for digest in pins:
+            pilot.transition(
+                con, pilot.Command(mandate=digest, revision=0, action="stop"), False
+            )
+    return {"mode": "paper_only", "stopped": len(pins)}
+
+
+class Preview(Contract):
+    agent_id: UUID
+    terms: Objective
+
+
+@router.post("/objective-preview")
+def preview(body: Preview, db: DB):
+    terms = body.terms
+    if terms.experiment:
+        policy, _ = compile_experiment(terms)
+        terms = terms.model_copy(
+            update={
+                "paper_risk": terms.paper_risk.model_copy(
+                    update={"candidate": _digest(policy)}
+                )
+            }
+        )
+    result = arm_a.preview(body.agent_id, terms, db)
+    return {
+        "digest": result.digest,
+        "interpretation": result.proposal.interpretation,
+        "mode": "paper_only",
+        "approved": False,
+    }
+
+
+@router.get("/settings/{agent_id}")
+def settings(agent_id: UUID, db: DB):
+    head = current(db, agent_id)
+    if not head:
+        return {"terms": None}
+    terms = Mandate.model_validate(head.contract).terms.model_dump(mode="json")
+    return {"terms": terms}
+
+
+@router.get("/episode/{agent_id}/{mandate}/{episode_id}")
+def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
+    approval = db.get(Approval, mandate)
+    if not approval or approval.agent_id != agent_id:
+        raise HTTPException(404, "Unknown agent mandate")
+    eid = str(episode_id)
+    rows = list(
+        db.scalars(
+            decisions(agent_id, mandate)
+            .where(DecisionEvent.record["episode_id"].as_string() == eid)
+            .order_by(DecisionEvent.sequence)
+        )
+    )
+    if not any(r["kind"] == "reserve" for r in rows):
+        raise HTTPException(404, "Unknown episode")
+    timeline = []
+    for r in rows:
+        item = pick(
+            r,
+            "event_id",
+            "parent_event_id",
+            "decision_id",
+            "observed_ms",
+            "sequence",
+            "kind",
+            "intent_id",
+            "fill_id",
+        )
+        if r["kind"] == "reserve":
+            item.update(
+                stage="Trigger",
+                wake=r["wake"],
+                listings=[m["listing"] for m in r["context"]["market"]],
+            )
+        elif r["kind"] == "finish":
+            item.update(
+                stage="Decision",
+                **pick(r, "answer", "cutoff_ms", "status", "reason", "review_status"),
+            )
+        elif r["kind"] == "execution":
+            item.update(
+                stage="Execution",
+                execution=pick(
+                    r["execution"],
+                    "kind",
+                    "listing",
+                    "quantity",
+                    "entry",
+                    "net",
+                    "fees",
+                    "funding",
+                    "fill_price",
+                    "fill_quantity",
+                    "fee",
+                    "halt",
+                    "protecting",
+                ),
+            )
+        elif r["kind"] == "protect":
+            item.update(stage="Risk", **pick(r, "rule", "action"))
+        elif r["kind"] in (
+            "assessment",
+            "assess_failed",
+            "assess_review",
+            "assess_fix",
+        ):
+            item.update(
+                stage="Assessment",
+                **pick(r, "phase", "subject", "due"),
+                **pick(r["body"], "verdict", "failure", "fill", "fill_price", "fee"),
+            )
+            if r["kind"] == "assessment":
+                item["report"] = pick(
+                    r["body"]["report"],
+                    "assessment",
+                    "net_usdt",
+                    "forecast",
+                    "forecast_status",
+                    "claims",
+                    "unresolved",
+                    "anomalies",
+                    "price_path",
+                    "follow_up",
+                    "costs",
+                    "favorable",
+                    "adverse",
+                )
+        else:
+            continue
+        timeline.append(item)
+    for r in db.scalars(
+        risks(agent_id, mandate).where(
+            RiskEvent.projection["episode"].as_string() == eid
+        )
+    ):
+        timeline.append(
+            dict(
+                stage="Risk",
+                kind="risk",
+                **pick(
+                    r,
+                    "observed_ms",
+                    "parent",
+                    "intent_id",
+                    "status",
+                    "reasons",
+                    "listing_id",
+                ),
+                metrics=pick(
+                    r["metrics"], "initial_margin", "maintenance", "headroom", "costs"
+                ),
+            )
+        )
+    timeline.sort(key=lambda x: x["observed_ms"])
+    return {
+        "mode": "paper_only",
+        "agent_id": agent_id,
+        "mandate": mandate,
+        "episode_id": eid,
+        "timeline": timeline,
+    }
