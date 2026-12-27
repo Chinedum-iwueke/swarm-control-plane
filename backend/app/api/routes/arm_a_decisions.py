@@ -207,11 +207,13 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
                 "positions",
                 "orders",
                 "qualified_until",
+                "spec_validation",
             },
         )
         scope = _digest([head.digest, entry.digest, proof])
         check(
-            body.qualification
+            bool(experiment.competency_revision) == bool(body.spec_validation)
+            and body.qualification
             and body.qualified_until
             and now < body.qualified_until
             and hmac.compare_digest(

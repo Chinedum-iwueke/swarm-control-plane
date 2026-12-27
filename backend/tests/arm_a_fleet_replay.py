@@ -10,6 +10,8 @@ from uuid import uuid4
 from app.api.routes import arm_a, arm_a_console
 from app.api.routes import arm_a_pilot as pilot
 
+from tests.arm_a_onboarding import record_pass
+
 
 def replay(client, engine, root, monkeypatch, bundle, worker, key, now, answer):
     client.app.include_router(pilot.router)
@@ -37,6 +39,7 @@ def replay(client, engine, root, monkeypatch, bundle, worker, key, now, answer):
         ).json()
         agent = row["agent_id"]
         t = deepcopy(bundle["contract"]["terms"])
+        t["experiment"]["competency_revision"] = "a" * 64
         t["paper_risk"]["portfolio"] = str(uuid4())
         if slot == 5:
             t["experiment"]["cohort"] = "self_managed"
@@ -52,6 +55,7 @@ def replay(client, engine, root, monkeypatch, bundle, worker, key, now, answer):
                 cluster_cents=30000,
                 loss_cents=30000,
             )
+        record_pass(client, monkeypatch, root, agent, t, fleet=True)
         preview = client.post(
             api + "objective-preview",
             headers=headers,
@@ -91,6 +95,8 @@ def replay(client, engine, root, monkeypatch, bundle, worker, key, now, answer):
             "quote_ms": now - 1,
             "revision": 0,
             "watchdog": True,
+            "competency_ok": True,
+            "specs_until": now + 900000,
             "journal": True,
             "capacity": True,
             "pending": 0,
@@ -133,6 +139,7 @@ def replay(client, engine, root, monkeypatch, bundle, worker, key, now, answer):
         event = response.json()
         proof = dict(bundle["preflight"])
         proof.pop("qualification")
+        proof["spec_validation"] = "b" * 64
         scope = worker.digest([digest, event["receipt"], proof])
         account = proof | {
             "qualification": arm_a.signature(

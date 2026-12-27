@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tests import test_arm_a
+from tests.arm_a_onboarding import record_pass
 from tests.test_arm_a import START
 
 engine = test_arm_a.engine
@@ -83,6 +84,7 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path, critic):
 
     bundle = json.loads(Path(os.environ["ARM_A_EXPERIMENT_REPLAY"]).read_text())
     t = bundle["contract"]["terms"]
+    t["experiment"]["competency_revision"] = "a" * 64
     t["end"] = (START + timedelta(days=30)).isoformat()
     t["experiment"]["timing"] = {
         "reasoning_seconds": 60,
@@ -98,6 +100,7 @@ def test_prospective_registry(registry, client, monkeypatch, tmp_path, critic):
         "/v1/arm-a/roster", json=bundle["contract"]["registration"]
     ).json()["agent_id"]
     base = "/v1/arm-a/" + agent
+    record_pass(client, monkeypatch, tmp_path, agent, t)
     if critic:
         monkeypatch.setattr(arm_a, "now_utc", lambda: START - timedelta(days=32))
         t.update(

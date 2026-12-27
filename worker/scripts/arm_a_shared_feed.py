@@ -2,10 +2,27 @@
 
 import fcntl
 import os
+import threading
+import time
 from pathlib import Path
 
 from arm_a_coverage import run, vps1
-from arm_a_supervisor import pinned_commit, write
+from arm_a_supervisor import now, pinned_commit, write
+from bt.institutional import arm_a_competency as competency
+
+
+def collect_specs(path, symbols, key):
+    while True:
+        try:
+            with vps1() as tunnel:
+                data = competency.capture(tunnel, symbols, now, key)
+            write(path, data)
+        except Exception as exc:  # noqa: BLE001 - invalidate the snapshot on any collection error
+            write(path, {"blocked": True, "stamp": now()})
+            print("Specification collection blocked", type(exc).__name__, flush=True)
+            time.sleep(30)
+        else:
+            time.sleep(competency.REFRESH_MS / 1000)
 
 
 def main():
@@ -15,6 +32,11 @@ def main():
     commit = pinned_commit()
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        threading.Thread(
+            target=collect_specs,
+            args=(path.with_suffix(".specs"), symbols, key),
+            daemon=True,
+        ).start()
         with vps1() as tunnel:
             run(
                 tunnel,

@@ -48,6 +48,7 @@ class Venue(Contract):
 
 
 class Reserve(Contract):
+    spec_validation: Digest | None = None
     qualification: Digest | None = None
     qualified_until: Millis | None = None
 

@@ -83,12 +83,15 @@ class DecisionTiming(Contract):
 
 
 class Experiment(Contract):
+    competency_revision: Digest | None = None
     timing: DecisionTiming | None = None
     flat_scan_seconds: int | None = Field(default=None, strict=True, ge=15, le=3600)
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
+        if self.competency_revision is None:
+            data.pop("competency_revision", None)
         if self.flat_scan_seconds is None:
             data.pop("flat_scan_seconds", None)
         if self.timing is None:
@@ -290,6 +293,8 @@ class Mandate(Contract):
                 f" Compare the basket every {terms.experiment.flat_scan_seconds}s when flat. "
                 "One shared virtual balance, one position at a time. Abstention permitted."
             )
+        if terms.experiment and terms.experiment.competency_revision:
+            timing += " Model competency required. VM1 validates public rules through VPS1 continuously and checks each paper order."
         if t and terms.experiment.cohort == "self_managed":
             timing += " Slot five chooses its own allocation and risk management. Fixed virtual endowment, 1x, no top-ups, Architect or critic. Insolvency ends this account."
         if terms.experiment and terms.experiment.challenge:

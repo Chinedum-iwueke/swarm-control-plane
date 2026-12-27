@@ -269,6 +269,7 @@ def self_terms(body, db):
         and current(db, m.agent_id) == source
         and t.experiment
         and t.experiment.timing
+        and t.experiment.competency_revision
         and t.experiment.cohort == "architect"
         and not t.experiment.challenge
         and arm_a.now_utc() < t.start
@@ -278,7 +279,7 @@ def self_terms(body, db):
     ):
         raise HTTPException(
             409,
-            "Use a future Architect baseline, equal endowment and independent portfolio and exam",
+            "Use a future Architect baseline, equal endowment, independent portfolio and agent competency digest",
         )
     data = t.model_dump(mode="json")
     amount = agent.virtual_usdt_cents

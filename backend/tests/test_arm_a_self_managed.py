@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from tests import test_arm_a_comparison as fixtures
+from tests.arm_a_onboarding import record_pass
 from tests.test_arm_a_experiment import inputs
 
 engine = fixtures.engine
@@ -35,6 +36,7 @@ def test_three_paper_mandates_and_control_builder(
     )
     t["experiment"].update(
         cohort="architect",
+        competency_revision="a" * 64,
         flat_scan_seconds=180,
         timing={
             "execution_ms": 5000,
@@ -130,6 +132,9 @@ def test_three_paper_mandates_and_control_builder(
         file.write_text(str(slot) * 40)
         pins[mandate] = str(file)
         fleet.write_text(json.dumps(pins))
+        if slot == 5:
+            assert client.post(base + "/confirm", json=proposal).status_code == 409
+        record_pass(client, monkeypatch, tmp_path, agent, terms)
         response = client.post(base + "/confirm", json=proposal)
         assert response.status_code == 201, response.text
         body = {
@@ -166,3 +171,41 @@ def test_three_paper_mandates_and_control_builder(
     assert client.post(url, json=draft).status_code == 409
     monkeypatch.setattr(arm_a, "now_utc", lambda: start + timedelta(days=31))
     assert len(client.get(BASE).json()) == 3
+
+
+def test_vm1_onboarding_transport_before_mandate(
+    registry, client, monkeypatch, tmp_path
+):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import arm_a_onboard
+    from app.api.routes import arm_a_pilot
+
+    client.app.include_router(arm_a_pilot.router)
+    agent = client.post(
+        "/v1/arm-a/roster",
+        json={"slot": 5, "identity": "paper-control", "virtual_usdt_cents": 5000},
+    ).json()["agent_id"]
+    key = tmp_path / "signing"
+    key.write_bytes(b"risk" * 12)
+    monkeypatch.setenv("ARM_A_RISK_KEY_FILE", str(key))
+    monkeypatch.setenv("ARM_A_PILOT_STORE", str(tmp_path / "pilot.db"))
+    monkeypatch.setenv("SWARM_API_URL", "https://testserver/v1")
+    monkeypatch.setenv("SSL_CERT_FILE", "offline")
+    monkeypatch.setattr(arm_a_pilot, "capacity", lambda db: True)
+    monkeypatch.setattr(
+        arm_a_onboard, "ssl", SimpleNamespace(create_default_context=lambda **kw: None)
+    )
+    monkeypatch.setattr(
+        arm_a_onboard, "httpx", SimpleNamespace(Client=lambda **kw: nullcontext(client))
+    )
+    args = (agent, "offline", "b" * 64, str(uuid4()), key.read_bytes())
+    arm_a_onboard.register(*args)
+    arm_a_onboard.register(*args, exam="a" * 64)
+    with arm_a_pilot.store() as db:
+        assert db.execute(
+            "SELECT agent,model,revision,exam FROM competency_attempts"
+        ).fetchall() == [(agent, "offline", "b" * 64, "a" * 64)]
+        assert db.execute("SELECT count(*) FROM commands").fetchone() == (0,)

@@ -55,14 +55,14 @@ def test_pause_and_loss_of_controller_do_not_disable_protection(tmp_path, monkey
         raise End()
 
     with pytest.raises(End):
-        ops.watch(SimpleNamespace(tick=tick))
+        ops.watch(SimpleNamespace(tick=tick, exp={}))
     assert not calls[-1]["journal_ok"]
     ops.write(
         "health.json",
         {"stamp": ops.now(), "action": "pause", "quota_ok": True, "journal_ok": True},
     )
     with pytest.raises(End):
-        ops.watch(SimpleNamespace(tick=tick))
+        ops.watch(SimpleNamespace(tick=tick, exp={}))
     assert calls[-1]["manual_stop"]
 
 
@@ -117,6 +117,7 @@ def test_post_decision_refresh(monkeypatch):
         permitted=lambda: True,
         publish=published.append,
         book=SimpleNamespace(
+            exp={},
             reconcile=lambda: state,
             _quote=lambda f, t, listing: (f, {}),
             preflight=lambda f, e, t: {"stamp": f},
@@ -167,3 +168,132 @@ def test_fleet_private_book_and_codex_home(tmp_path, monkeypatch):
             patch.setenv(key, str(tmp_path.parent / key))
             with pytest.raises(ValueError, match="Foreign"):
                 ops.isolated_paths(config)
+
+
+def test_competency_onboarding_and_model_change(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    import arm_a_decide
+    import arm_a_onboard as onboarding
+
+    agent = str(uuid4())
+    root = tmp_path / agent
+    home = root / "codex"
+    home.mkdir(parents=True)
+    monkeypatch.chdir(root)
+    ops.write(home / "auth.json", {"auth_mode": "chatgpt"})
+    (root / "risk").write_bytes(b"x" * 32)
+    for key, value in {
+        "ARM_A_MODEL_REVISION": "release-a",
+        "SWARM_CODEX_MODEL": "fixture",
+        "ARM_A_RISK_KEY_FILE": "risk",
+        "SWARM_CODEX_HOME": str(home),
+        "SWARM_OPENAI_BILLING_LANE": "subscription",
+        "SWARM_API_URL": "https://offline.invalid",
+        "SWARM_AGENT_TOKEN": "fixture",
+    }.items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(onboarding.secrets, "randbelow", lambda n: 9)
+
+    attempts = []
+    monkeypatch.setattr(onboarding, "register", lambda *args: attempts.append(args))
+
+    def respond(questions, deadline, schema, prompt):
+        assert len(questions) == 19 and set(questions) == set(schema["required"])
+        calls.append(questions)
+        return {
+            "linear_pnl": "60",
+            "inverse_pnl": "0.5",
+            "fee": "10",
+            "funding": "4",
+            "quantity": "1.20",
+            "price": "101.1",
+            "minimum": "no",
+            "remaining": "16",
+            "reserve": "reserved",
+            "reduce_only": "no",
+            "settlement": "USDT",
+            "reference": "mark",
+            "stop": "no" if len(calls) == 1 else "yes",
+            "margin": "40",
+            "tier": "5",
+            "cross": "yes",
+            "index": "index",
+            "rejected_exit": "retain_risk_and_alert",
+            "one_way": "2",
+        }
+
+    monkeypatch.setattr(arm_a_decide, "call", respond)
+    with pytest.raises(ValueError, match="competency_failed"):
+        onboarding.onboard(agent)
+    assert not list((root / "competency").glob("*.json"))
+    passed = onboarding.onboard(agent)
+    assert passed == onboarding.onboard(agent) and len(calls) == 2
+    assert (
+        len(attempts) == 4
+        and attempts[-1] == attempts[-2]
+        and attempts[-1][-1] == passed["exam"]
+    )
+    book = SimpleNamespace(
+        agent=agent,
+        exp=passed,
+        terms={"model_version": "fixture", "paper_risk": passed, "experiment": passed},
+        keys={"risk": b"x" * 32},
+        validation_expiry=lambda packet, now: now + 900000,
+    )
+    assert ops.qualification_health(book) == {"competency_ok": True, "specs_until": 0}
+    ops.write("spec-validation.json", {})
+    assert ops.qualification_health(book)["specs_until"] > ops.now()
+    monkeypatch.setenv("ARM_A_MODEL_REVISION", "release-b")
+    assert onboarding.onboard(agent)["exam"] != passed["exam"] and len(calls) == 3
+    monkeypatch.setenv("SWARM_CODEX_MODEL", "other")
+    assert (
+        onboarding.onboard(agent)["competency_revision"]
+        != passed["competency_revision"]
+        and len(calls) == 4
+    )
+
+
+def test_shared_specs_are_revoked_and_renewed_without_agent_network(
+    tmp_path, monkeypatch
+):
+    from bt.institutional import arm_a_transport
+
+    monkeypatch.chdir(tmp_path)
+    ops.ARCHIVE.mkdir()
+    path = tmp_path / "market.specs"
+    monkeypatch.setenv("ARM_A_SHARED_FRAME", str(tmp_path / "market.json"))
+    monkeypatch.setattr(arm_a_transport, "vps1", lambda: pytest.fail("agent used SSH"))
+    monkeypatch.setattr(ops, "now", lambda: 100000)
+    book = SimpleNamespace(
+        terms={"start": "1970-01-01T00:00:00Z"},
+        end=999999,
+        env={},
+        symbols=["BTCUSDT"],
+        mandate="x",
+        keys={"feed": b"key"},
+    )
+    ops.write(path, {"pass": 1})
+
+    def validate(packet, *args):
+        return {"epoch": packet["pass"]}
+
+    monkeypatch.setattr(ops.competency, "validate_snapshot", validate)
+    observed = []
+
+    class End(Exception):
+        pass
+
+    def advance(_seconds):
+        observed.append(ops.read("spec-validation.json"))
+        if len(observed) == 3:
+            raise End
+        ops.write(path, {} if len(observed) == 1 else {"pass": 2})
+        ops.os.utime(path, (len(observed), len(observed)))
+
+    monkeypatch.setattr(ops.time, "sleep", advance)
+    with pytest.raises(End):
+        ops.monitor_specs(book)
+    assert observed == [{"epoch": 1}, {"blocked": True, "stamp": 100000}, {"epoch": 2}]
+    assert len(list(ops.ARCHIVE.glob("*.spec"))) == 2

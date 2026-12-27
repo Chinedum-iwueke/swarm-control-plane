@@ -123,7 +123,8 @@ def protocol(db, body, now):
         "timezone": t.reporting_timezone,
         "execution_ms": timing.execution_ms,
         "max_drift_bps": timing.max_drift_bps,
-        "model": [t.model, t.model_version],
+        "model": [t.model, t.model_version]
+        + ([exp.competency_revision] if exp.competency_revision else []),
         "calls": t.max_calls,
         "budget_cents": t.max_cost_usd_cents,
         "cadence": exp.flat_scan_seconds or t.review_seconds,

@@ -14,6 +14,8 @@ On VM2 install the API, Mission Control and Telegram gateway changes together. R
 
 ## VM1
 
+Follow [model onboarding and rule validation](arm-a-qualification.md) for each new experiment. Give workers read-only access to the collector’s signed .specs file beside the shared frame.
+
 Install the worker scripts in ~/.local/share/arm-a/ops for each service account. Pin the clean Bulletproof checkout and Python dependencies as in the pilot runbook. Use separate OS service accounts and private home directories for the agents. Do not share their SQLite files, Codex homes, decision buffers, STOP files, health files or writable workspace.
 
 Use one collector account with the approved VPS1 transport. Install arm-a-shared-feed.service and create ~/.local/share/arm-a/public/feed.env with BT_ROOT, PYTHONPATH, ARM_A_BULLETPROOF_COMMIT, ARM_A_SIGNING_KEY_FILE, ARM_A_SHARED_SYMBOLS (comma-separated union of qualified contracts) and ARM_A_SHARED_FRAME (absolute output path). Give the collector write access and agent services read-only group access to the frame directory. The feed service is independent of any agent's start or stop state. No agent service should have private venue permissions or direct exchange egress.

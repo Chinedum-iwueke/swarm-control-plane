@@ -18,6 +18,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
+from bt.institutional import arm_a_competency as competency
 from bt.institutional.arm_a_execution import PaperBook, transaction
 from bt.institutional.arm_a_risk import decision_intent, paper_risk_receipt
 from bt.institutional.receipt import digest
@@ -207,6 +208,100 @@ def feed(book):
         time.sleep(0.4)
 
 
+def qualification(book):
+    revision = book.exp.get("competency_revision")
+    if not revision:
+        return read("exam.json")
+    return {
+        "competency": read(Path("competency") / (revision + ".json"))["competency"],
+        "validation": read("spec-validation.json"),
+    }
+
+
+def watchdog_qualification(book):
+    if book.exp.get("competency_revision"):
+        try:
+            return qualification(book)
+        except (ValueError, OSError, KeyError, TypeError):
+            return None
+
+
+def qualification_health(book):
+    revision = book.exp.get("competency_revision")
+    if not revision:
+        return {}
+    status = {"competency_ok": False, "specs_until": 0}
+    try:
+        cert = read(Path("competency") / (revision + ".json"))["competency"]
+        competency.verify_certificate(
+            cert, book.agent, book.terms, now(), book.keys["risk"]
+        )
+        status["competency_ok"] = True
+        status["specs_until"] = book.validation_expiry(qualification(book), now())
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ArithmeticError,
+        AttributeError,
+        OverflowError,
+    ):
+        pass
+    return status
+
+
+def validate_specs(book, feed):
+    lease = competency.refresh(
+        feed, book.env, book.symbols, book.mandate, now, book.keys["feed"]
+    )
+    save_validation(lease)
+
+
+def save_validation(lease):
+    write(ARCHIVE / (digest(lease) + ".spec"), lease)
+    write("spec-validation.json", lease)
+
+
+def monitor_specs(book):
+    from datetime import datetime
+
+    from bt.institutional.arm_a_transport import vps1
+
+    shared = os.getenv("ARM_A_SHARED_FRAME")
+    path = Path(shared).with_suffix(".specs") if shared else None
+    previous = None
+    start = int(datetime.fromisoformat(book.terms["start"]).timestamp() * 1000)
+    while True:
+        if now() < start - competency.REFRESH_MS or now() >= book.end:
+            time.sleep(5)
+            continue
+        try:
+            if path:
+                stamp = path.stat().st_mtime_ns
+                if stamp != previous:
+                    lease = competency.validate_snapshot(
+                        read(path),
+                        book.env,
+                        book.symbols,
+                        book.mandate,
+                        now,
+                        book.keys["feed"],
+                    )
+                    save_validation(lease)
+                    previous = stamp
+            else:
+                with vps1() as tunnel:
+                    validate_specs(book, tunnel)
+        except Exception as exc:  # noqa: BLE001 - revoke on any transport or rule failure
+            write("spec-validation.json", {"blocked": True, "stamp": now()})
+            print("Public specification check blocked", describe(exc), flush=True)
+            previous = None
+            time.sleep(5 if path else 30)
+        else:
+            time.sleep(1 if path else competency.REFRESH_MS / 1000)
+
+
 def watch(book):
     frame = None
     last = None
@@ -232,6 +327,7 @@ def watch(book):
                 frame,
                 connected=bool(recent("quote.json", 5000)),
                 quota_ok=h.get("quota_ok"),
+                qualification=watchdog_qualification(book),
                 journal_ok=h.get("journal_ok"),
                 manual_stop=bool(
                     STOP.exists() or pause_cancel or h.get("action") == "drain"
@@ -290,7 +386,7 @@ def risk_context(book, state, frame, proof, grant):
     }
     return {
         "environment": book.env,
-        "exam": read("exam.json"),
+        "exam": qualification(book),
         "account": account,
         "frame": frame,
         "commit": book.policy["source_commit"],
@@ -395,7 +491,7 @@ class Runner:
                 for k in ("quantity", "remaining", "entry", "net", "episode")
             ):
                 raise ValueError("Account changed during decision")
-            proof = self.book.preflight(frame, read("exam.json"), now())
+            proof = self.book.preflight(frame, qualification(self.book), now())
             remember(frame)
             self.publish(frame)
             return state, frame, proof
@@ -412,7 +508,7 @@ class Runner:
         revision = self.status["revision"]
         self.decision = "preflight"
         frame = read(FRAME)
-        proof = b.preflight(frame, read("exam.json"), now())
+        proof = b.preflight(frame, qualification(b), now())
         basket = b.terms["experiment"].get("flat_scan_seconds")
         if proof["qualified_until"] - now() < (2950 if basket else 3600):
             return
@@ -562,6 +658,14 @@ class Runner:
         threads = [
             threading.Thread(target=f, daemon=True) for f in (self.journal, self.loop)
         ]
+        if self.book.exp.get("competency_revision"):
+            from arm_a_onboard import revision
+
+            if revision() != self.book.exp["competency_revision"]:
+                raise ValueError("Model changed. Requalify before activation.")
+            threads.append(
+                threading.Thread(target=monitor_specs, args=(self.book,), daemon=True)
+            )
         for t in threads:
             t.start()
         while all(t.is_alive() for t in threads):
@@ -587,6 +691,7 @@ class Runner:
                         "mandate": self.book.mandate,
                         "stamp": now(),
                         "revision": s.get("revision", 0),
+                        **qualification_health(self.book),
                         "watchdog": bool(recent("watch.json")),
                         "quote_ms": quote,
                         "journal": journal and not self.pending,

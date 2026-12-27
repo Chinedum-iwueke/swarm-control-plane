@@ -22,13 +22,14 @@ from app.core.config import read_secret
 from app.core.security import require_orchestrator
 from app.models.arm_a import Approval, AttentionLog, DecisionEvent
 from app.models.provider_capacity import ProviderCapacityCircuit
-from app.schemas.arm_a import Contract, Digest, Mandate
+from app.schemas.arm_a import Contract, Digest, Label, Mandate
 from app.schemas.arm_a_coverage import Frame, Watch
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import current
 from app.services.arm_a_fleet import authenticate, lanes
 from app.services.quantitative_receipt import (
     QuantitativeReceiptConflict,
+    _digest,
     register_receipt,
 )
 
@@ -80,8 +81,68 @@ def store():
         con.execute(
             "CREATE TABLE IF NOT EXISTS grants (decision TEXT PRIMARY KEY, frame TEXT NOT NULL)"
         )
+        con.execute("""CREATE TABLE IF NOT EXISTS competency_attempts(
+            attempt TEXT PRIMARY KEY, agent TEXT, model TEXT, revision TEXT,
+            issued INTEGER, exam TEXT)""")
         con.execute("BEGIN IMMEDIATE")
         yield con
+
+
+class Onboarding(Contract):
+    agent: UUID
+    model: Label
+    revision: Digest
+    attempt: UUID
+    stamp: int = Field(strict=True)
+    exam: Digest | None
+
+
+@router.post("/onboarding")
+def onboarding(body: Onboarding, db: DB, x_arm_signature: str = Header(default="")):
+    """An authenticated capacity check and pass receipt before a mandate exists."""
+    scope = "arm-a-onboarding/v1:" + _digest(body.model_dump(mode="json"))
+    expected = arm_a.signature("ARM_A_RISK_KEY_FILE", scope)
+    if not hmac.compare_digest(expected.encode(), x_arm_signature.encode()):
+        raise HTTPException(403, "VM1 onboarding signature required")
+    now = millis()
+    if abs(now - body.stamp) > 15000 or not db.get(arm_a.Standby, body.agent):
+        raise HTTPException(409, "Registered agent and current request required")
+    identity = (str(body.attempt), str(body.agent), body.model, body.revision)
+    if not body.exam and not capacity(db):
+        raise HTTPException(409, "Subscription unavailable")
+    with store() as con:
+        if not body.exam:
+            saved = con.execute(
+                "INSERT OR IGNORE INTO competency_attempts VALUES(?,?,?,?,?,NULL)",
+                (*identity, now),
+            )
+            if not saved.rowcount:
+                raise HTTPException(409, "Onboarding call already reserved")
+        else:
+            saved = con.execute(
+                """UPDATE competency_attempts SET exam=?
+                WHERE attempt=? AND agent=? AND model=? AND revision=?
+                AND (exam IS NULL OR exam=?)""",
+                (body.exam, *identity, body.exam),
+            )
+            if not saved.rowcount:
+                raise HTTPException(409, "No matching onboarding reservation")
+    return {"attempt": body.attempt, "exam": body.exam, "allowed": body.exam is None}
+
+
+def require_competency(agent_id, terms):
+    with store() as con:
+        if not con.execute(
+            """SELECT 1 FROM competency_attempts
+            WHERE agent=? AND model=? AND revision=? AND exam=?""",
+            (
+                str(agent_id),
+                terms.model_version,
+                terms.experiment.competency_revision,
+                terms.paper_risk.exam,
+            ),
+        ).fetchone():
+            raise HTTPException(409, "Require a matching VM1 model competency pass")
 
 
 class Command(Contract):
@@ -91,6 +152,8 @@ class Command(Contract):
 
 
 class Health(Contract):
+    competency_ok: bool | None = Field(default=None, strict=True)
+    specs_until: int | None = Field(default=None, strict=True, ge=0)
     mandate: Digest
     revision: int = Field(strict=True, ge=0)
     stamp: int
@@ -171,6 +234,11 @@ def transition(con, cmd, active):
         not active
         or not s["online"]
         or s["health"].get("halt")
+        or s["health"].get("competency_ok") is False
+        or (
+            s["health"].get("specs_until") is not None
+            and s["health"]["specs_until"] <= millis()
+        )
         or not s["health"].get("watchdog")
         or not s["health"].get("journal")
     ):
@@ -278,6 +346,10 @@ def capacity(db):
 @router.post("/heartbeat", dependencies=workers)
 def heartbeat(body: Health, db: DB, digest: str = Depends(worker)):
     m = configured(db, digest)
+    if m.terms.experiment.competency_revision and (
+        body.competency_ok is None or body.specs_until is None
+    ):
+        raise HTTPException(409, "Qualification status required")
     if body.mandate != m.digest() or abs(body.stamp - millis()) > 4000:
         raise HTTPException(409, "Invalid heartbeat")
     with store() as con:
@@ -305,6 +377,13 @@ def running(db, m):
         and s["online"]
         and s["action"] == "start"
         and h.get("revision") == s["revision"]
+        and (
+            not m.terms.experiment.competency_revision
+            or (
+                h.get("competency_ok") is True
+                and (h.get("specs_until") or 0) > millis()
+            )
+        )
         and h.get("watchdog")
         and h.get("journal")
         and not h.get("halt")

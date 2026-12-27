@@ -20,9 +20,10 @@ at 1×. No broker account, demo, API order keys, capital or promotion.
    experimental window may run at once. An approved self-managed
    endowment cannot be replenished or reissued.
 2. Route public listing, risk rules and quotes through VPS1. VM1 retains
-   the dated environment, independently completed exam and signed 002
-   frames. Bind their actual environment and exam digests to paper_risk.
-   Never generate exam answers from the grading key. Configure the same
+   the frozen environment, model competency record and signed 002
+   frames. Follow [three-layer qualification](arm-a-qualification.md)
+   before compiling. Use its actual revision and certificate digest.
+   Configure the same
    clean ARM_A_BULLETPROOF_COMMIT on VM1 and VM2. Provision a distinct
    ARM_A_EXPERIMENT_KEY_FILE of at least 32 random ASCII bytes for the
    VM2 signer and trusted VM1 book only. Keep it outside the Codex process.
@@ -35,6 +36,7 @@ at 1×. No broker account, demo, API order keys, capital or promotion.
   "experiment": {
     "version": "arm-a-experiment/v1",
     "cohort": "generalist",
+    "competency_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "latency_ms": 250,
     "impact_bps": 1,
@@ -54,9 +56,9 @@ at 1×. No broker account, demo, API order keys, capital or promotion.
    objective is untrusted data. Only explicit fields confer limits.
 5. GET /experiment on the founder channel. Transfer the returned contract,
    policy, admission and null dossier to the trusted VM1 directory as
-   experiment.json with the exact environment added. Keep exam.json
-   beside it. Start register and the separate supervised watch process
-   using scripts/arm_a_execution.py. Follow 005 for health and STOP.
+   experiment.json with the exact environment added. Keep the private
+   competency directory beside it. Install the runner, feed and separate
+   watchdog per [007](arm-a-007.md). Follow 005 for health and STOP.
 6. For each attention wake run preflight with the current frame.json.
    Merge its signed account fields into the trusted 004 reserve request.
    Include remaining limits, session, episode, wake, portfolio, mandate,
@@ -64,8 +66,8 @@ at 1×. No broker account, demo, API order keys, capital or promotion.
    preflight. A failed check or expired window cannot start a model call.
    Only a journaled final decision can obtain /paper-risk/input. Use
    that full response as approval for submit. Exclude portfolio dossiers
-   and dependencies from the context. Supply the VM1 account, independent
-   exam, environment, signed frame, clocks and decision binding per 003.
+   and dependencies from the context. Supply the VM1 account, signed
+   competency and rule validation, environment, frame and decision binding.
 7. Publish, acknowledge, reconcile and seal as in 005. Retain the journal
    and observations for abstentions, missing reviews, vetoes, outages
    and losses as well as successful fills. A simulated liquidation latches
@@ -115,14 +117,13 @@ revisions. Do not delete approval or journal history. No database migration.
 
 ### Generalist basket extension
 
-A timed, unchallenged generalist can also compare two to eight USDT
+A timed experimental agent can compare two to eight USDT
 perpetuals in a single experimental book. List every symbol in the
 mandate. Set experiment.flat_scan_seconds at least as long as the
 position review interval. Omission preserves single-contract semantics.
-Use an environment with a members object keyed by symbol and a separate
-exam object keyed by the same symbols. Bind both complete object digests.
-Each exam must match its own dated environment, the same agent and the
-common rule version. Recheck against subscribed signed VPS1 data.
+Use an environment with a members object keyed by symbol and one agent
+competency record. Each symbol must match the common rule version and
+current signed VPS1 evidence. Recheck the complete basket before entry.
 
 The budget, equity, drawdown and reservation pool apply once to the
 whole basket. Require the complete basket at decision time and bind the

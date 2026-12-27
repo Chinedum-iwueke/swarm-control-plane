@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from tests import test_arm_a
+from tests.arm_a_onboarding import record_pass
 from tests.test_arm_a import START
 
 engine = test_arm_a.engine
@@ -294,6 +295,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             terms["experiment"] = {
                 "version": "arm-a-experiment/v1",
                 "cohort": "generalist",
+                "competency_revision": "a" * 64,
                 "source_commit": bundle["frame"]["receipt"]["source_commit"],
                 "latency_ms": 50,
                 "impact_bps": 1,
@@ -341,9 +343,27 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             compiled = client.post(base + "/experiment/compile", json=terms).json()
             terms["paper_risk"]["candidate"] = compiled["candidate"]
         proposal = client.post(base + "/preview", json=terms).json()
-        assert client.post(base + "/confirm", json=proposal).status_code == 201, (
-            proposal
-        )
+        if timed or challenged:
+            record_pass(client, monkeypatch, tmp_path, ident, terms)
+        if experiment:
+            # Previously signed replay fixtures remain readable. They cannot
+            # authorize a new legacy experiment after the qualification upgrade.
+            assert client.post(base + "/confirm", json=proposal).status_code == 409
+            with Session(coverage_db) as db:
+                db.add(
+                    arm_a.Approval(
+                        digest=proposal["digest"],
+                        agent_id=UUID(ident),
+                        parent="root",
+                        contract=proposal["proposal"],
+                        approved_at=arm_a.now_utc(),
+                    )
+                )
+                db.commit()
+        else:
+            assert client.post(base + "/confirm", json=proposal).status_code == 201, (
+                proposal
+            )
         if experiment:
             assert (
                 client.get(base + "/experiment").json()["admission"]
@@ -460,6 +480,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 if basket:
                     account["rules"][selected] = account["rules"][LISTING]
                 account["qualified_until"] = NOW + 1000
+                account["spec_validation"] = "b" * 64
                 proof = {
                     k: account[k]
                     for k in (
@@ -469,6 +490,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                         "positions",
                         "orders",
                         "qualified_until",
+                        "spec_validation",
                     )
                 }
                 scope = worker.digest(

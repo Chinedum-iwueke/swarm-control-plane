@@ -15,7 +15,7 @@ https://{$PILOT_IP}:8796 {
     handle @comparison {
         reverse_proxy {$PILOT_IP}:8787
     }
-    @paper path /v1/arm-a/pilot/heartbeat /v1/arm-a/pilot/wake /v1/arm-a/pilot/evidence /v1/arm-a/pilot/grant/* /v1/arm-a/*/session/*
+    @paper path /v1/arm-a/pilot/onboarding /v1/arm-a/pilot/heartbeat /v1/arm-a/pilot/wake /v1/arm-a/pilot/evidence /v1/arm-a/pilot/grant/* /v1/arm-a/*/session/*
     handle @paper {
         reverse_proxy {$PILOT_IP}:8787
     }

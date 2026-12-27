@@ -49,6 +49,7 @@ class PaperDecision(Contract):
     listing_id: Key
     environment: Digest
     exam: Digest
+    spec_validation: Digest | None = None
     rule_version: Label
     portfolio: UUID
     leverage: Literal[1]
@@ -170,6 +171,12 @@ def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecisio
     )
     if (
         result.experiment != (result.mandate if mandate.terms.experiment else None)
+        or bool(result.spec_validation)
+        != bool(
+            result.status == "reserved"
+            and mandate.terms.experiment
+            and mandate.terms.experiment.competency_revision
+        )
         or not source
         or source.dataset_digest != doc.dataset_digest
         or source.source_commit != doc.source_commit

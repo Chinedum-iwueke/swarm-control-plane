@@ -41,6 +41,10 @@
     el("terms").value = el("objective").value = "";
     refresh();
   }
+  function qualified(s){
+    const h=s.health||{};
+    return h.competency_ok==null || (h.competency_ok && h.specs_until>s.now_ms);
+  }
   function render(data) {
     const a = data.aggregate;
     el("total").textContent = [data.agents.length+"/5 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" vetoes",a.pending+" reviews"].join(" · ");
@@ -57,14 +61,14 @@
     for(const b of groups){
       const action=b.dataset.group;
       const targets=data.agents.filter(r=>r.configured&&!["stop","drain"].includes(r.action)&&
-        (action==="start" ? r.active&&r.online&&r.action==="pause"&&r.health.journal&&r.health.watchdog&&!r.health.halt&&r.calls<r.limit :
+        (action==="start" ? r.active&&r.online&&qualified(r)&&r.action==="pause"&&r.health.journal&&r.health.watchdog&&!r.health.halt&&r.calls<r.limit :
          action==="pause" ? r.action==="start" : true));
       b.disabled=busy||!targets.length;
       b.onclick=()=>command(action,targets);
     }
     const s=current, h=s?.health||{}, age=s?.now_ms-h.quote_ms;
     const ready = !busy && s?.configured && s?.mandate && !["stop","drain"].includes(s.action);
-    button("start").disabled=!ready || !s.active || !s.online || h.halt || !h.watchdog || !h.journal || s.calls>=s.limit || s.action==="start";
+    button("start").disabled=!ready || !qualified(s) || !s.active || !s.online || h.halt || !h.watchdog || !h.journal || s.calls>=s.limit || s.action==="start";
     button("pause").disabled=!ready || s.action!=="start";
     button("drain").disabled=!ready;
     button("stop").disabled=!s?.configured || s.action==="stop";
@@ -74,6 +78,10 @@
        s.online&&h.revision!==s.revision?"Awaiting VM1 acknowledgement":"",h.halt||h.fault,
        "Window ends "+new Date(s.end_ms).toISOString()].filter(Boolean).join(" · ");
     el("health").replaceChildren(...(!s?.mandate ? [] : [
+      ...(h.competency_ok==null?[]:[
+        ["Competency",h.competency_ok?"Passed":"Required"],
+        ["Venue rules",h.specs_until>s.now_ms?"Valid until "+stamp(h.specs_until):"Awaiting validation"]
+      ]),
       ["VPS1 quote",age>=0&&age<=s.max_age?age+" ms":"Stale"],
       ["Watchdog",h.watchdog?"Active":"Missing"],
       ["Codex",!h.capacity?"Subscription unavailable":s.calls>=s.limit?"Call budget exhausted":label(h.decision)],

@@ -163,6 +163,14 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
     terms = expected.proposal.terms
     approved_at = now_utc()
     if terms.experiment:
+        if not terms.experiment.competency_revision:
+            raise HTTPException(
+                409,
+                "New experimental mandates require model competency and automatic specification checks",
+            )
+        from app.api.routes.arm_a_pilot import require_competency
+
+        require_competency(agent_id, terms)
         admission(expected.proposal)
     for old in db.scalars(select(Approval)):
         previous = Mandate.model_validate(old.contract)

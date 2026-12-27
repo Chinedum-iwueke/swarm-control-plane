@@ -10,7 +10,7 @@ The evaluator has no trading, promotion, admission or inference interface.
 1. Complete supervised commissioning and obtain a separately confirmed
    timed generalist mandate for exactly 30 UTC days beginning on an hour.
    Verify budget, watch cadence, depth for the complete basket, current
-   venue exams and protection. Budget for reviews as well as scans.
+   [model competency and current rules](arm-a-qualification.md) and protection. Budget for reviews as well as scans.
    Preserve the signed ARM-A-006 cache for the entire pilot. Require
    a fresh paper account, no prior orders and one position at most.
 2. On VM2 migrate through ae008ace0008 and install the API, Mission

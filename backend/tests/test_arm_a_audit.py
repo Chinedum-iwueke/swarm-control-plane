@@ -15,6 +15,7 @@ from app.services.arm_a_reflection import census
 from sqlalchemy.orm import Session
 
 from tests import test_arm_a_comparison as fixtures
+from tests.arm_a_onboarding import record_pass
 
 engine = fixtures.engine
 client_fixture = fixtures.client_fixture
@@ -38,6 +39,7 @@ def test_audit_gate_replay_correction(registry, client, monkeypatch, tmp_path):
     client.app.include_router(api.router)
     bundle = json.loads(Path(os.environ["ARM_A_EXPERIMENT_REPLAY"]).read_text())
     t = bundle["contract"]["terms"]
+    t["experiment"]["competency_revision"] = "a" * 64
     commit = t["experiment"]["source_commit"]
     monkeypatch.setenv("ARM_A_BULLETPROOF_COMMIT", commit)
     key = b"auditor" * 6
@@ -54,6 +56,7 @@ def test_audit_gate_replay_correction(registry, client, monkeypatch, tmp_path):
         "/v1/arm-a/roster", json=bundle["contract"]["registration"]
     ).json()["agent_id"]
     base = "/v1/arm-a/" + agent
+    record_pass(client, monkeypatch, tmp_path, agent, t)
     t["paper_risk"]["candidate"] = client.post(
         base + "/experiment/compile", json=t
     ).json()["candidate"]

@@ -17,8 +17,8 @@ policy, external critic, prescribed stop or return target is added.
    key per account. No order credentials or shared collateral. Keep the
    independent watchdog, expiry, pause, emergency stop and reconciliation.
 2. Register a fresh slot-five standby on VM2 with the intended fixed
-   endowment. Use an independently qualified portfolio and current venue
-   exam covering the basket and simulation costs. At 1× the initial
+   endowment. Use a private portfolio and [model competency record](arm-a-qualification.md).
+   Verify the basket and simulated costs. At 1× the initial
    endowment is also the absolute notional ceiling. The agent can hold
    one position at a time across up to eight perpetuals. Margin, lot size,
    depth, freshness, funding, fees, impact and latency still apply.
@@ -27,7 +27,7 @@ policy, external critic, prescribed stop or return target is added.
 3. For a matched trial, confirm a future timed Architect baseline first.
    In Mission Control select the unused fifth slot and open configuration.
    Enter the same natural-language objective, baseline mandate digest,
-   distinct portfolio UUID and exam digest. Build the draft. Check the
+   distinct portfolio UUID and slot-five competency digest. Build the draft. Check the
    basket, clocks, virtual balance, model and budget. The builder copies
    those conditions and removes the policy and challenge. For a standalone
    pilot use the existing founder experiment compile and preview workflow

@@ -18,7 +18,10 @@ def configured(monkeypatch, tmp_path):
     monkeypatch.setattr(pilot, "millis", lambda: 100000)
     monkeypatch.setattr(pilot, "valid", lambda db, m: True)
     return SimpleNamespace(
-        digest=lambda: DIGEST, terms=SimpleNamespace(max_quote_age_ms=5000)
+        digest=lambda: DIGEST,
+        terms=SimpleNamespace(
+            max_quote_age_ms=5000, experiment=SimpleNamespace(competency_revision=None)
+        ),
     )
 
 
@@ -63,7 +66,14 @@ def test_pause_resume_stop_and_late_retries(configured):
 
 
 @pytest.mark.parametrize(
-    "bad", [{"halt": "loss"}, {"watchdog": False}, {"journal": False}]
+    "bad",
+    [
+        {"halt": "loss"},
+        {"watchdog": False},
+        {"journal": False},
+        {"competency_ok": False},
+        {"specs_until": 100000},
+    ],
 )
 def test_unhealthy_cannot_start(configured, bad):
     with pilot.store() as con:

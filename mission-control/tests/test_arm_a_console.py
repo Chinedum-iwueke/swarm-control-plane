@@ -28,7 +28,7 @@ def test_paper_console_browser(tmp_path):
 const recorded=[];
 const agents=Array.from({length:5},(_,i)=>({
   agent_id:"a"+i,slot:i+1,mandate:"m"+i,identity:"test"+i,configured:true,online:true,active:true,
-  revision:i+10,action:"start",state:"active",health:{quote_ms:1000,watchdog:true,journal:true,capacity:true,revision:i+10,quantity:"0"},
+  revision:i+10,action:"start",state:"active",health:{competency_ok:true,specs_until:900000,quote_ms:1000,watchdog:true,journal:true,capacity:true,revision:i+10,quantity:"0"},
   now_ms:1234,end_ms:5000,max_age:5000,calls:2,limit:10,episodes:["e"+i],margin:{},veto_reasons:[],universe:["BTC"],coverage:["BTC"],reviews:{pending:1}
 }));
 window.confirm=()=>true;
@@ -66,6 +66,7 @@ window.addEventListener("error",e=>document.title=e.message);
 const wait=()=>new Promise(r=>setTimeout(r,40));
 (async()=>{
   await wait();
+  if(!document.querySelector("#paper-health").textContent.includes("Valid until"))throw Error("specification health");
   document.querySelector("#paper-audits").open=true;
   await wait();
   if(!document.querySelector("#paper-audit-results").textContent.includes("Insufficient history") || !document.querySelector("#paper-audit-results a").href.includes("arm_episode=e2"))throw Error("audit history");
