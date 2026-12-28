@@ -119,3 +119,16 @@ class ComparisonEvent(Base):
     mandate: Mapped[str] = mapped_column(ForeignKey("arm_a_approvals.digest"))
     observed_ms: Mapped[int] = mapped_column(BigInteger)
     record: Mapped[dict] = mapped_column(JSON)
+
+
+class RiskPolicyEvent(Base):
+    __tablename__ = "arm_risk_policies"
+    __table_args__ = (UniqueConstraint("stream", "sequence"),)
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stream: Mapped[str] = mapped_column(String(64))
+    sequence: Mapped[int]
+    kind: Mapped[str] = mapped_column(String(16))
+    parent: Mapped[str] = mapped_column(String(64))
+    observed_ms: Mapped[int] = mapped_column(BigInteger)
+    record: Mapped[dict] = mapped_column(JSON)
+    signature: Mapped[str] = mapped_column(String(128))

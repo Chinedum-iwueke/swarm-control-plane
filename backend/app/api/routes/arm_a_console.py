@@ -92,6 +92,8 @@ def card(db, row, pins):
     s = pilot.snapshot(db, m)
     query = decisions(row.id, digest).order_by(DecisionEvent.sequence.desc())
     last = db.scalar(query.where(DecisionEvent.kind == "finish").limit(1))
+    reserve = db.scalar(query.where(DecisionEvent.kind == "reserve").limit(1))
+    as_of = reserve["context"]["account"] if reserve else {}
     execution = db.scalar(query.where(DecisionEvent.kind == "execution").limit(1))
     risk = list(db.scalars(risks(row.id, digest).order_by(RiskEvent.sequence.desc())))
     latest = risk[0] if risk else {}
@@ -163,6 +165,17 @@ def card(db, row, pins):
                 "gross",
             ),
             "risk_ms": latest.get("observed_ms"),
+            "registry": t.experiment.policy.registry
+            if t.experiment and t.experiment.policy
+            else None,
+            "sizing": latest.get("sizing"),
+            "remaining": pick(
+                as_of,
+                "as_of_ms",
+                "remaining_exposure_cents",
+                "remaining_daily_loss_cents",
+                "remaining_total_loss_cents",
+            ),
             "vetoes": sum(r["status"] == "veto" for r in risk),
             "veto_reasons": next(
                 (r["reasons"] for r in risk if r["status"] == "veto"), []
@@ -371,6 +384,16 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
         if r["kind"] == "reserve":
             item.update(
                 stage="Trigger",
+                frame=r["context"].get("snapshot"),
+                qualification=pick(
+                    r["context"].get("account", {}),
+                    "spec_validation",
+                    "qualified_until",
+                    "as_of_ms",
+                    "remaining_exposure_cents",
+                    "remaining_daily_loss_cents",
+                    "remaining_total_loss_cents",
+                ),
                 wake=r["wake"],
                 listings=[m["listing"] for m in r["context"]["market"]],
             )
@@ -458,6 +481,9 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
                     "status",
                     "reasons",
                     "listing_id",
+                    "sizing",
+                    "spec_validation",
+                    "frame",
                 ),
                 metrics=pick(
                     r["metrics"], "initial_margin", "maintenance", "headroom", "costs"
@@ -465,10 +491,137 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
             )
         )
     timeline.sort(key=lambda x: x["observed_ms"])
+    exp = approval.contract["terms"].get("experiment") or {}
     return {
         "mode": "paper_only",
         "agent_id": agent_id,
         "mandate": mandate,
         "episode_id": eid,
+        "policy": (exp.get("policy") or {}).get("registry"),
         "timeline": timeline,
     }
+
+
+@router.get("/risk-policies")
+def risk_policies(db: DB):
+    """Read-only projection. Missing signatures remain visible and never confer authority."""
+    from app.api.routes import arm_risk
+
+    event = arm_risk.Event
+    at = pilot.millis()
+    output = []
+    for a in db.scalars(
+        select(event)
+        .where(event.kind == "authority")
+        .order_by(event.observed_ms.desc(), event.digest)
+        .limit(50)
+    ):
+        trail = []
+        verified = True
+        previous = a.parent
+        for e in db.scalars(
+            select(event)
+            .where(event.stream == a.stream, event.sequence >= a.sequence)
+            .order_by(event.sequence)
+            .limit(4)
+        ):
+            if e.kind == "authority" and e.digest != a.digest:
+                break
+            try:
+                arm_risk.load(db, e.digest)
+                verified = verified and e.parent == previous
+            except HTTPException:
+                verified = False
+            previous = e.digest
+            row = {
+                "kind": e.kind,
+                "digest": e.digest,
+                "parent": e.parent,
+                "recorded_ms": e.observed_ms,
+            }
+            if e.kind == "proposal":
+                report = e.record["report"]
+                row.update(
+                    choice=e.record["choice"],
+                    model=e.record["model"],
+                    at=e.record["at"],
+                    report=pick(
+                        report,
+                        "status",
+                        "input_digest",
+                        "frame",
+                        "qualification",
+                        "rules",
+                        "rules_until",
+                        "history",
+                        "alternatives",
+                        "paths",
+                        "reasons",
+                    ),
+                    cases={
+                        k: {
+                            "sizing": pick(
+                                v["sizing"],
+                                "requested",
+                                "permitted",
+                                "binding",
+                                "distance_bps",
+                                "effective_bps",
+                            ),
+                            "stress": pick(
+                                v["stress"],
+                                "gross_cents",
+                                "initial_margin_cents",
+                                "worst_headroom_cents",
+                                "matrix",
+                            ),
+                        }
+                        for k, v in report.get("cases", {}).items()
+                    },
+                )
+            elif e.kind == "review":
+                row.update(
+                    pick(
+                        e.record,
+                        "verdict",
+                        "challenge",
+                        "findings",
+                        "model",
+                        "reproduction",
+                        "independent",
+                    )
+                )
+            trail.append(row)
+        state = trail[-1]["kind"]
+        if not verified:
+            state = "unverified"
+        elif at >= a.record["end_ms"]:
+            state = "expired"
+        elif arm_risk.head(db, a.stream).digest != previous:
+            state = "superseded"
+        elif state == "review":
+            state = (
+                "awaiting founder" if trail[-1]["verdict"] == "accept" else "rejected"
+            )
+        elif state == "proposal":
+            state = (
+                "awaiting reviewer"
+                if trail[-1]["report"]["status"] == "proposed"
+                else trail[-1]["report"]["status"]
+            )
+        elif state == "authority":
+            state = "awaiting architect"
+        if state.startswith("awaiting"):
+            if at >= a.record["start_ms"] or (
+                len(trail) > 1 and at >= trail[1]["report"]["rules_until"]
+            ):
+                state = "expired evidence"
+        output.append(
+            {
+                "authority": a.record,
+                "state": state,
+                "verified": verified,
+                "events": trail,
+            }
+        )
+    return {"as_of": at, "policies": output, "order_rights": False}

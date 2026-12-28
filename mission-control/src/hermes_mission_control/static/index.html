@@ -172,6 +172,11 @@
                 <button class="text-button" id="paper-open" type="button">Inspect episode</button>
               </div>
               <section id="paper-replay" aria-label="Paper episode" hidden></section>
+              <details id="paper-policies">
+                <summary>Risk Architect · authority and independent review</summary>
+                <button id="paper-policy-refresh" class="text-button" type="button">Refresh policies</button>
+                <div id="paper-policy-results" aria-live="polite"></div>
+              </details>
               <details id="paper-audits">
                 <summary>Retrospective audits</summary>
                 <button id="paper-audit-refresh" class="text-button" type="button">Refresh audits</button>
@@ -879,6 +884,7 @@
   <script src="/static/live-inspection.js" defer></script>
   <script src="/static/research-desk.js" defer></script>
   <script src="/static/arm-a-pilot.js" defer></script>
+  <script src="/static/arm-risk.js" defer></script>
   <script src="/static/arm-a-audit.js" defer></script>
   <script src="/static/arm-a-comparison.js" defer></script>
 </body>

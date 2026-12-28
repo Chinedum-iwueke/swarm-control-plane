@@ -77,14 +77,15 @@ at 1×. No broker account, demo, API order keys, capital or promotion.
 
 ## Policy and optional challenge
 
-Generalists choose within founder limits. For architect, provide
+Generalists choose within founder limits. New architect experiments require
+the approved [Risk Architect registry record](arm-risk.md). Copy the exact
+policy including policy.registry from the approval. The record supplies
 policy.architect and policy.reviewer identities, explicit assumptions,
 evidence, fractional_vs_volatility and independent_calculation digests,
 allocation_bps and stressed_loss_bps of current equity. Review the
 underlying artifacts independently. VM1 applies the tighter of founder
 and policy ceilings. The API verifies signatures and the native risk
-engine enforces limits. Human or separately operated policy authors and
-reviewers supply the evidence and signatures.
+engine enforces limits. The two independent roles must also sign the final experiment scopes.
 
 Use distinct Ed25519 keys. VM2 reads raw public keys encoded as hex from
 ARM_A_ARCHITECT_PUBLIC_FILE and ARM_A_REVIEWER_PUBLIC_FILE. Each role

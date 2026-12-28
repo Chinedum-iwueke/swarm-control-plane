@@ -1,0 +1,737 @@
+{
+  "account": {
+    "as_of": 1893456000000,
+    "equity_cents": 5000,
+    "free_cents": 5000,
+    "held_cents": 0,
+    "isolated_cents": 0,
+    "pending_cents": 0,
+    "reserved_cents": 0
+  },
+  "capture": {
+    "body": {
+      "rows": {
+        "BTCUSDT": {
+          "instruments-info": [
+            1893456000000,
+            {
+              "result": {
+                "category": "linear",
+                "list": [
+                  {
+                    "contractType": "LinearPerpetual",
+                    "fundingInterval": "480",
+                    "lotSizeFilter": {
+                      "maxOrderQty": "100",
+                      "minNotionalValue": "5",
+                      "minOrderQty": "0.1",
+                      "qtyStep": "0.1"
+                    },
+                    "lowerFundingRate": "-0.001",
+                    "priceFilter": {
+                      "tickSize": "0.1"
+                    },
+                    "quoteCoin": "USDT",
+                    "settleCoin": "USDT",
+                    "status": "Trading",
+                    "symbol": "BTCUSDT",
+                    "upperFundingRate": "0.001"
+                  }
+                ],
+                "nextPageCursor": ""
+              },
+              "retCode": 0,
+              "time": 1893456000000
+            }
+          ],
+          "risk-limit": [
+            1893456000000,
+            {
+              "result": {
+                "category": "linear",
+                "list": [
+                  {
+                    "id": 1,
+                    "isLowestRisk": 1,
+                    "maintenanceMargin": "0.05",
+                    "maxLeverage": "10",
+                    "mmDeduction": "",
+                    "riskLimitValue": "10000",
+                    "symbol": "BTCUSDT"
+                  }
+                ],
+                "nextPageCursor": ""
+              },
+              "retCode": 0,
+              "time": 1893456000000
+            }
+          ]
+        },
+        "ETHUSDT": {
+          "instruments-info": [
+            1893456000000,
+            {
+              "result": {
+                "category": "linear",
+                "list": [
+                  {
+                    "baseCoin": "ETH",
+                    "contractType": "LinearPerpetual",
+                    "fundingInterval": "480",
+                    "lotSizeFilter": {
+                      "maxOrderQty": "100",
+                      "minNotionalValue": "5",
+                      "minOrderQty": "0.1",
+                      "qtyStep": "0.1"
+                    },
+                    "lowerFundingRate": "-0.001",
+                    "priceFilter": {
+                      "tickSize": "0.1"
+                    },
+                    "quoteCoin": "USDT",
+                    "settleCoin": "USDT",
+                    "status": "Trading",
+                    "symbol": "ETHUSDT",
+                    "upperFundingRate": "0.001"
+                  }
+                ],
+                "nextPageCursor": ""
+              },
+              "retCode": 0,
+              "time": 1893456000000
+            }
+          ],
+          "risk-limit": [
+            1893456000000,
+            {
+              "result": {
+                "category": "linear",
+                "list": [
+                  {
+                    "id": 1,
+                    "isLowestRisk": 1,
+                    "maintenanceMargin": "0.05",
+                    "maxLeverage": "10",
+                    "mmDeduction": "",
+                    "riskLimitValue": "10000",
+                    "symbol": "ETHUSDT"
+                  }
+                ],
+                "nextPageCursor": ""
+              },
+              "retCode": 0,
+              "time": 1893456000000
+            }
+          ]
+        }
+      },
+      "started": 1893456000000
+    },
+    "signature": "7808970b5745fc00b3fec365f0a598da437b10d9a45160cc4191de72e5268ae7"
+  },
+  "environment": {
+    "members": {
+      "BTCUSDT": {
+        "account": "cross_one_way",
+        "expires_ms": 1893283200000,
+        "fee_rate": "0.001",
+        "funding_cap": "0.001",
+        "funding_interval_hours": "8",
+        "listing": {
+          "contractType": "LinearPerpetual",
+          "fundingInterval": "480",
+          "lotSizeFilter": {
+            "maxOrderQty": "100",
+            "minNotionalValue": "5",
+            "minOrderQty": "0.1",
+            "qtyStep": "0.1"
+          },
+          "lowerFundingRate": "-0.001",
+          "priceFilter": {
+            "tickSize": "0.1"
+          },
+          "quoteCoin": "USDT",
+          "settleCoin": "USDT",
+          "status": "Trading",
+          "symbol": "BTCUSDT",
+          "upperFundingRate": "0.001"
+        },
+        "mode": "paper",
+        "observed_ms": 1893196800000,
+        "tiers": [
+          {
+            "maintenance_amount": "0",
+            "maintenance_margin_rate": "0.05",
+            "maximum_leverage": "10",
+            "notional_cap": "10000",
+            "notional_floor": "0",
+            "tier": 1
+          }
+        ],
+        "venue": "bybit",
+        "version": "test-linear-1"
+      },
+      "ETHUSDT": {
+        "account": "cross_one_way",
+        "expires_ms": 1893283200000,
+        "fee_rate": "0.001",
+        "funding_cap": "0.001",
+        "funding_interval_hours": "8",
+        "listing": {
+          "baseCoin": "ETH",
+          "contractType": "LinearPerpetual",
+          "fundingInterval": "480",
+          "lotSizeFilter": {
+            "maxOrderQty": "100",
+            "minNotionalValue": "5",
+            "minOrderQty": "0.1",
+            "qtyStep": "0.1"
+          },
+          "lowerFundingRate": "-0.001",
+          "priceFilter": {
+            "tickSize": "0.1"
+          },
+          "quoteCoin": "USDT",
+          "settleCoin": "USDT",
+          "status": "Trading",
+          "symbol": "ETHUSDT",
+          "upperFundingRate": "0.001"
+        },
+        "mode": "paper",
+        "observed_ms": 1893196800000,
+        "tiers": [
+          {
+            "maintenance_amount": "0",
+            "maintenance_margin_rate": "0.05",
+            "maximum_leverage": "10",
+            "notional_cap": "10000",
+            "notional_floor": "0",
+            "tier": 1
+          }
+        ],
+        "venue": "bybit",
+        "version": "test-linear-1"
+      }
+    }
+  },
+  "frame": {
+    "receipt": {
+      "artifact_digest": "de034c7849d466a00b2d05b847e5252e3fc7c5a613fdc455d01649b61208f1f3",
+      "authority": {
+        "allocation": false,
+        "capital": false,
+        "orders": false,
+        "promotion": false
+      },
+      "configuration_digest": "5068647e6dd58525e941ca5db05b7e98fca871e1ba996d13286143bf505edf4f",
+      "dataset_digest": "21bd33e15a9951f40af5123ede53bec38b1850ef5b4d987a6f4c15a21240ed97",
+      "input_digest": "2d027f82c7689de4e78124f2783297bbbb67cebd70f7ddac078b6323a7156af7",
+      "milestone": "ARM-A-002",
+      "producer": "bt.institutional.arm_a.coverage_receipt",
+      "producer_version": "1.0.0",
+      "receipt_digest": "b1630f53682bf77ea25a9600bc2a37f26def8671253943b190c189bed839b36c",
+      "result": {
+        "as_of": 1893456000000,
+        "groups": {
+          "LinearPerpetual": {
+            "excluded": 2,
+            "fresh": 0,
+            "listed": 2,
+            "reasons": {
+              "unsupported": 2
+            },
+            "stale": 0,
+            "subscribed": 0,
+            "supported": 0,
+            "unobserved": 0
+          },
+          "linear_usdt_perpetual": {
+            "excluded": 0,
+            "fresh": 1,
+            "listed": 1,
+            "reasons": {
+              "fresh": 1
+            },
+            "stale": 0,
+            "subscribed": 1,
+            "supported": 1,
+            "unobserved": 0
+          },
+          "spot": {
+            "excluded": 0,
+            "fresh": 0,
+            "listed": 1,
+            "reasons": {
+              "listed": 1
+            },
+            "stale": 0,
+            "subscribed": 0,
+            "supported": 1,
+            "unobserved": 1
+          }
+        },
+        "inventory": {
+          "inverse": "ok",
+          "linear": "ok",
+          "option": "ok",
+          "spot": "ok"
+        },
+        "rows": [
+          {
+            "available_at": 1893456000000,
+            "bars": [],
+            "category": "inverse",
+            "event": "listed",
+            "instrument_id": "bybit:inverse:BTCUSDT",
+            "listing_id": "bybit:inverse:BTCUSDT",
+            "observed_at": 1893456000000,
+            "product": "LinearPerpetual",
+            "quote": null,
+            "reason": "unsupported",
+            "revision": "6804e0894e94118bb86fa2253f30a64410ca5af415fb18d25404a13fc9259e11",
+            "state": "excluded",
+            "status": "Trading",
+            "stream": "off",
+            "symbol": "BTCUSDT",
+            "venue_id": "bybit"
+          },
+          {
+            "available_at": 1893456000000,
+            "bars": [
+              [
+                31557600,
+                "100.5",
+                "100.5",
+                "100.5",
+                "100.5"
+              ]
+            ],
+            "category": "linear",
+            "event": "listed",
+            "instrument_id": "bybit:linear:BTCUSDT",
+            "listing_id": "bybit:linear:BTCUSDT",
+            "observed_at": 1893456000000,
+            "product": "linear_usdt_perpetual",
+            "quote": {
+              "exchange_time": 1893456000000,
+              "receive_time": 1893456000000,
+              "sequence": 1,
+              "source_time": 1893456000000,
+              "view": {
+                "ask": "101",
+                "ask_size": "4",
+                "bid": "100",
+                "bid_size": "2",
+                "fundingRate": "0.0001",
+                "indexPrice": "100.3",
+                "lastPrice": "100.5",
+                "markPrice": "100.4",
+                "spread": "1"
+              }
+            },
+            "reason": "fresh",
+            "revision": "1ce1eab054f9a6cd20a20f351d00f537b570c68f7a01bb145f643337f9b32d4b",
+            "state": "fresh",
+            "status": "Trading",
+            "stream": "subscribed",
+            "symbol": "BTCUSDT",
+            "venue_id": "bybit"
+          },
+          {
+            "available_at": 1893456000000,
+            "bars": [],
+            "category": "option",
+            "event": "listed",
+            "instrument_id": "bybit:option:BTCUSDT",
+            "listing_id": "bybit:option:BTCUSDT",
+            "observed_at": 1893456000000,
+            "product": "LinearPerpetual",
+            "quote": null,
+            "reason": "unsupported",
+            "revision": "6804e0894e94118bb86fa2253f30a64410ca5af415fb18d25404a13fc9259e11",
+            "state": "excluded",
+            "status": "Trading",
+            "stream": "off",
+            "symbol": "BTCUSDT",
+            "venue_id": "bybit"
+          },
+          {
+            "available_at": 1893456000000,
+            "bars": [],
+            "category": "spot",
+            "event": "listed",
+            "instrument_id": "bybit:spot:BTCUSDT",
+            "listing_id": "bybit:spot:BTCUSDT",
+            "observed_at": 1893456000000,
+            "product": "spot",
+            "quote": null,
+            "reason": "listed",
+            "revision": "6804e0894e94118bb86fa2253f30a64410ca5af415fb18d25404a13fc9259e11",
+            "state": "unobserved",
+            "status": "Trading",
+            "stream": "off",
+            "symbol": "BTCUSDT",
+            "venue_id": "bybit"
+          },
+          {
+            "available_at": 1893456000000,
+            "bars": [
+              [
+                31557600,
+                "100.5",
+                "100.5",
+                "100.5",
+                "100.5"
+              ]
+            ],
+            "category": "linear",
+            "event": "listed",
+            "instrument_id": "bybit:linear:ETHUSDT",
+            "listing_id": "bybit:linear:ETHUSDT",
+            "observed_at": 1893456000000,
+            "product": "linear_usdt_perpetual",
+            "quote": {
+              "exchange_time": 1893456000000,
+              "receive_time": 1893456000000,
+              "sequence": 1,
+              "source_time": 1893456000000,
+              "view": {
+                "ask": "101",
+                "ask_size": "4",
+                "bid": "100",
+                "bid_size": "2",
+                "fundingRate": "0.0001",
+                "indexPrice": "100.3",
+                "lastPrice": "100.5",
+                "markPrice": "100.4",
+                "spread": "1"
+              }
+            },
+            "reason": "fresh",
+            "revision": "605216304fbdb11f8eac0f1882145a13f4e468211839b52254eb330386f5d945",
+            "state": "fresh",
+            "status": "Trading",
+            "stream": "subscribed",
+            "symbol": "ETHUSDT",
+            "venue_id": "bybit"
+          }
+        ],
+        "schema": "arm-a-002/v1"
+      },
+      "result_digest": "addf7698bd768650a547bb0a70813fce10fe8397470bdacb237a6824d1eb0a46",
+      "schema_version": "bulletproof-producer-receipt-v1.0.0",
+      "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "signature": "6a104a5e6866b8e825873d566eff4637a72c64b344d45ec55f0caef435309670"
+  },
+  "history": [
+    [
+      1893455999900,
+      -30,
+      -1
+    ],
+    [
+      1893455999901,
+      -20,
+      0
+    ],
+    [
+      1893455999902,
+      -10,
+      1
+    ],
+    [
+      1893455999903,
+      0,
+      2
+    ],
+    [
+      1893455999904,
+      10,
+      -1
+    ],
+    [
+      1893455999905,
+      20,
+      0
+    ],
+    [
+      1893455999906,
+      30,
+      1
+    ],
+    [
+      1893455999907,
+      -30,
+      2
+    ],
+    [
+      1893455999908,
+      -20,
+      -1
+    ],
+    [
+      1893455999909,
+      -10,
+      0
+    ],
+    [
+      1893455999910,
+      0,
+      1
+    ],
+    [
+      1893455999911,
+      10,
+      2
+    ],
+    [
+      1893455999912,
+      20,
+      -1
+    ],
+    [
+      1893455999913,
+      30,
+      0
+    ],
+    [
+      1893455999914,
+      -30,
+      1
+    ],
+    [
+      1893455999915,
+      -20,
+      2
+    ],
+    [
+      1893455999916,
+      -10,
+      -1
+    ],
+    [
+      1893455999917,
+      0,
+      0
+    ],
+    [
+      1893455999918,
+      10,
+      1
+    ],
+    [
+      1893455999919,
+      20,
+      2
+    ],
+    [
+      1893455999920,
+      30,
+      -1
+    ],
+    [
+      1893455999921,
+      -30,
+      0
+    ],
+    [
+      1893455999922,
+      -20,
+      1
+    ],
+    [
+      1893455999923,
+      -10,
+      2
+    ],
+    [
+      1893455999924,
+      0,
+      -1
+    ],
+    [
+      1893455999925,
+      10,
+      0
+    ],
+    [
+      1893455999926,
+      20,
+      1
+    ],
+    [
+      1893455999927,
+      30,
+      2
+    ],
+    [
+      1893455999928,
+      -30,
+      -1
+    ],
+    [
+      1893455999929,
+      -20,
+      0
+    ],
+    [
+      1893455999930,
+      -10,
+      1
+    ],
+    [
+      1893455999931,
+      0,
+      2
+    ],
+    [
+      1893455999932,
+      10,
+      -1
+    ],
+    [
+      1893455999933,
+      20,
+      0
+    ],
+    [
+      1893455999934,
+      30,
+      1
+    ],
+    [
+      1893455999935,
+      -30,
+      2
+    ],
+    [
+      1893455999936,
+      -20,
+      -1
+    ],
+    [
+      1893455999937,
+      -10,
+      0
+    ],
+    [
+      1893455999938,
+      0,
+      1
+    ],
+    [
+      1893455999939,
+      10,
+      2
+    ],
+    [
+      1893455999940,
+      20,
+      -1
+    ],
+    [
+      1893455999941,
+      30,
+      0
+    ],
+    [
+      1893455999942,
+      -30,
+      1
+    ],
+    [
+      1893455999943,
+      -20,
+      2
+    ],
+    [
+      1893455999944,
+      -10,
+      -1
+    ],
+    [
+      1893455999945,
+      0,
+      0
+    ],
+    [
+      1893455999946,
+      10,
+      1
+    ],
+    [
+      1893455999947,
+      20,
+      2
+    ],
+    [
+      1893455999948,
+      30,
+      -1
+    ],
+    [
+      1893455999949,
+      -30,
+      0
+    ],
+    [
+      1893455999950,
+      -20,
+      1
+    ],
+    [
+      1893455999951,
+      -10,
+      2
+    ],
+    [
+      1893455999952,
+      0,
+      -1
+    ],
+    [
+      1893455999953,
+      10,
+      0
+    ],
+    [
+      1893455999954,
+      20,
+      1
+    ],
+    [
+      1893455999955,
+      30,
+      2
+    ],
+    [
+      1893455999956,
+      -30,
+      -1
+    ],
+    [
+      1893455999957,
+      -20,
+      0
+    ],
+    [
+      1893455999958,
+      -10,
+      1
+    ],
+    [
+      1893455999959,
+      0,
+      2
+    ]
+  ],
+  "source": {
+    "artifact": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "available_ms": 1893456000000,
+    "benchmark": "synthetic",
+    "history": "deeff9ede3283ad874f8542ddd633b43f350e8f6f8935c376edef3f6e5a8207d",
+    "horizon_seconds": 3600,
+    "unit": "net_bps"
+  }
+}

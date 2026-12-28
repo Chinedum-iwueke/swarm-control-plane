@@ -44,6 +44,11 @@ def protocol(db, body, now):
         and exp.timing,
         "Timed experimental paper agent required",
     )
+    if exp.policy and exp.policy.registry:
+        check(
+            body.policy == exp.policy.registry,
+            "Comparison must reference approved registry policy",
+        )
     check(
         not exp.challenge or exp.challenge.sample_bps < 10000,
         "Randomized comparisons require an untreated group",

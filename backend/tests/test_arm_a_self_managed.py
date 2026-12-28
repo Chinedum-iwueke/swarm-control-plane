@@ -25,7 +25,7 @@ def test_three_paper_mandates_and_control_builder(
     registry, client, monkeypatch, tmp_path
 ):
     client.app.include_router(arm_a_console.router)
-    start = fixtures.START
+    start = fixtures.START + timedelta(hours=1)
     t = inputs()["terms"]
     t.update(
         start=start.isoformat(),
@@ -73,8 +73,9 @@ def test_three_paper_mandates_and_control_builder(
     monkeypatch.setenv("ARM_A_FLEET_FILE", str(fleet))
     pins = {}
     plans = []
+    agents = {}
     for slot in (1, 2, 5):
-        agent = client.post(
+        agents[slot] = client.post(
             "/v1/arm-a/roster",
             json={
                 "slot": slot,
@@ -82,6 +83,10 @@ def test_three_paper_mandates_and_control_builder(
                 "virtual_usdt_cents": 5000,
             },
         ).json()["agent_id"]
+    from tests.arm_risk_registry import prepare
+
+    prepare(client, monkeypatch, tmp_path, t, signers, agents, start)
+    for slot, agent in agents.items():
         base = "/v1/arm-a/" + agent
         terms = deepcopy(t)
         if slot == 5:
@@ -135,6 +140,12 @@ def test_three_paper_mandates_and_control_builder(
         if slot == 5:
             assert client.post(base + "/confirm", json=proposal).status_code == 409
         record_pass(client, monkeypatch, tmp_path, agent, terms)
+        if slot == 1:
+            wrong = deepcopy(terms)
+            wrong["experiment"]["policy"]["allocation_bps"] += 1
+            preview = client.post(base + "/preview", json=wrong).json()
+            refusal = client.post(base + "/confirm", json=preview)
+            assert refusal.status_code == 409 and "policy" in refusal.json()["detail"]
         response = client.post(base + "/confirm", json=proposal)
         assert response.status_code == 201, response.text
         body = {
@@ -143,7 +154,9 @@ def test_three_paper_mandates_and_control_builder(
             "notional_cents": 1000,
             "minimum_coverage_pct": 80,
             "sources": {},
-            "policy": "d" * 64,
+            "policy": "d" * 64
+            if slot == 5
+            else terms["experiment"]["policy"]["registry"],
             "parent": _digest(plans[0]) if plans else None,
             "factor": {1: "baseline", 2: "challenge", 5: "self_managed"}[slot],
         }

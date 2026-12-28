@@ -33,6 +33,10 @@ const agents=Array.from({length:5},(_,i)=>({
 }));
 window.confirm=()=>true;
 window.fetch=async(url,options)=>{
+  if(url.endsWith("risk-policies"))return {ok:true,json:async()=>({order_rights:false,as_of:1500,policies:[{
+    state:"awaiting founder",verified:true,authority:{agents:["a2"],products:["BTCUSDT"],start_ms:2000,end_ms:9000,objective:"<img src=x>",contract:"paper"},
+    events:[{kind:"proposal",recorded_ms:500,digest:"signed",choice:{},report:{history:{},alternatives:{},rules_until:1000,reasons:[]},
+      cases:{BTC:{sizing:{binding:"depth"},stress:{matrix:{outage:{headroom_cents:300}}}}}}]}]})};
   if(url.endsWith("audits")){
     const plan={agent:"a2",mandate:"m2",spread_bps:1,abstention_bps:5000,benchmark:"BTC"};
     return {ok:true,json:async()=>[
@@ -53,6 +57,7 @@ window.fetch=async(url,options)=>{
   return {ok:true,json:async()=>url.endsWith("fleet")?{mode:"paper_only",aggregate:{states:{active:5}},agents}:
     url.includes("episode")?{agent_id:"a2",mandate:"m2",episode_id:"e2",timeline:[
       {observed_ms:1000,decision_id:"d",cutoff_ms:1000,stage:"Decision",audit:{group:"challenge",snapshot:"abc"},debate:{review:{finding:"none_supported",explanation:"No new evidence <img src=x>"}},answer:{listing:"BTC",action:"enter",forecast:"<img src=x>",horizon_ms:1000}},
+      {observed_ms:1100,stage:"Risk",sizing:{binding:"tier",permitted:0.2,requested:1,worst_headroom_cents:200},metrics:{maintenance:"3"}},
       {observed_ms:1200,stage:"Execution",execution:{listing:"BTC",fill_quantity:"1",fill_price:"102"}},
       {observed_ms:2000,decision_id:"d",stage:"Assessment",phase:"horizon",report:{forecast:"<img src=x>",unresolved:[],price_path:[{ms:1100,mid:"100"},{ms:2000,mid:"103"}]}}]}:
     url.includes("settings")?{terms:{objective:"old",experiment:{cohort:"generalist"}}}:{digest:"abc",interpretation:"bounded"}};
@@ -60,6 +65,7 @@ window.fetch=async(url,options)=>{
 window.addEventListener("error",e=>document.title=e.message);
 """
         + (static / "arm-a-pilot.js").read_text()
+        + (static / "arm-risk.js").read_text()
         + (static / "arm-a-comparison.js").read_text()
         + (static / "arm-a-audit.js").read_text()
         + """
@@ -67,6 +73,10 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
 (async()=>{
   await wait();
   if(!document.querySelector("#paper-health").textContent.includes("Valid until"))throw Error("specification health");
+  document.querySelector("#paper-policies").open=true;
+  await wait();
+  const policy=document.querySelector("#paper-policy-results").textContent;
+  if(!policy.includes("awaiting founder")||!policy.includes("outage")||!policy.includes("Historical or stale")||document.querySelector("img"))throw Error("policy");
   document.querySelector("#paper-audits").open=true;
   await wait();
   if(!document.querySelector("#paper-audit-results").textContent.includes("Insufficient history") || !document.querySelector("#paper-audit-results a").href.includes("arm_episode=e2"))throw Error("audit history");
@@ -77,6 +87,7 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   await wait();
   document.querySelector("#paper-open").click();
   await wait();
+  if(!document.querySelector("#paper-replay").textContent.includes("binding rule tier")) throw Error("sizing");
   if(!document.querySelector("#paper-replay canvas") || document.querySelector("img")) throw Error("chart");
   document.querySelector("#paper-config").open=true;
   await wait();

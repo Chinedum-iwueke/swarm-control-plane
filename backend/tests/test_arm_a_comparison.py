@@ -39,6 +39,11 @@ def registry(coverage_db, client, monkeypatch, tmp_path):
     spec = importlib.util.spec_from_file_location(
         "migration", next((root / "alembic/versions").glob("ae008ace*.py"))
     )
+    risk_spec = importlib.util.spec_from_file_location(
+        "risk_migration", next((root / "alembic/versions").glob("ae009ace*.py"))
+    )
+    risk_migration = importlib.util.module_from_spec(risk_spec)
+    risk_spec.loader.exec_module(risk_migration)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     with (
@@ -48,6 +53,7 @@ def registry(coverage_db, client, monkeypatch, tmp_path):
         DecisionEvent.__table__.create(conn)
         RiskEvent.__table__.create(conn)
         migration.upgrade()
+        risk_migration.upgrade()
     try:
         client.app.include_router(api.router)
         client.app.dependency_overrides[require_orchestrator] = lambda: None
@@ -63,6 +69,7 @@ def registry(coverage_db, client, monkeypatch, tmp_path):
             coverage_db.begin() as conn,
             Operations.context(MigrationContext.configure(conn)),
         ):
+            risk_migration.downgrade()
             migration.downgrade()
             RiskEvent.__table__.drop(conn)
             DecisionEvent.__table__.drop(conn)

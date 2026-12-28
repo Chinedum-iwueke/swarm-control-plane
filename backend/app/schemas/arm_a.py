@@ -63,6 +63,15 @@ class Challenge(Contract):
 
 
 class ReviewedPolicy(Contract):
+    registry: Digest | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_old_signatures(self, handler):
+        data = handler(self)
+        if self.registry is None:
+            data.pop("registry", None)
+        return data
+
     architect: Label
     reviewer: Label
     assumptions: str = Field(min_length=20, max_length=1000)

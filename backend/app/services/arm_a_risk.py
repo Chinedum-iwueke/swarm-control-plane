@@ -32,7 +32,18 @@ class Metrics(Contract):
     risk_receipt: Digest | None = None
 
 
+class LotSizing(Contract):
+    requested: Number
+    permitted: Number
+    binding: Label
+    effective_bps: int
+    distance_bps: int | None
+    worst_headroom_cents: int
+    worst_loss_cents: int
+
+
 class PaperDecision(Contract):
+    sizing: LotSizing | None = None
     version: Literal["arm-a-003/v1"] = Field(alias="schema")
     mode: Literal["paper"]
     host: Literal["VM1"]

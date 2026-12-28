@@ -1,0 +1,70 @@
+(() => {
+  const panel=document.getElementById("paper-policies");
+  if(!panel)return;
+  const result=document.getElementById("paper-policy-results");
+  const add=(root,tag,text)=>{
+    const el=document.createElement(tag);
+    el.textContent=text??"";
+    root.append(el);
+    return el;
+  };
+  const date=ms=>new Date(ms).toISOString();
+  function render(item,at){
+    const a=item.authority;
+    const card=add(result,"article");
+    add(card,"h3",a.architect+" / "+a.reviewer+" · "+item.state+" · "+(a.contract==="study"?"Simulation only":"Paper"));
+    add(card,"p",a.objective);
+    add(card,"p",a.products.join(" · ")+" · "+date(a.start_ms)+" to "+date(a.end_ms));
+    add(card,"p","Virtual USDT "+a.budget_cents/100+" per agent · loss "+a.loss_cents/100+" · daily "+a.daily_cents/100+" · total "+a.total_cents/100+" · venue "+a.venue_leverage+"× "+a.margin+" · gross ceiling "+a.ceiling_bps/10000+"×");
+    add(card,"p",(item.verified?"Signatures verified":"Signature or history unavailable")+" · "+a.agents.join(" · "));
+    for(const row of item.events){
+      const detail=add(card,"details");
+      add(detail,"summary",row.kind+" · "+date(row.recorded_ms)+" · "+row.digest.slice(0,12));
+      add(detail,"p",row.digest+" · parent "+row.parent);
+      if(row.kind==="authority")add(detail,"p","Source "+a.source+" · history "+a.history+" · rule "+a.rule_version+" · environment "+a.environment);
+      if(row.kind==="review"){
+        add(detail,"strong",row.model+" · "+row.verdict);
+        add(detail,"p",row.challenge+" "+row.findings);
+        add(detail,"p","Reproduction "+row.reproduction);
+      }
+      if(row.kind!=="proposal")continue;
+      const r=row.report,c=row.choice,h=r.history,p=r.paths;
+      add(detail,"p",row.model+" · "+r.status+" · "+c.method+" · allocation "+c.allocation_bps/100+"% · stressed loss "+c.stressed_loss_bps/100+"%");
+      for(const field of ["assumptions","alternatives","reward_risk","hedging","rationale"])add(detail,"p",c[field]);
+      add(detail,"p","Fixed fractional "+(r.alternatives.fixed_fractional_bps??"unknown")+" bp · volatility target "+(r.alternatives.volatility_target_bps??"unknown")+" bp");
+      add(detail,"p","Paired observations "+h.observations+" · correlation "+(h.correlation_bps==null?"unknown":h.correlation_bps/10000)+" · expected shortfall "+(h.expected_shortfall_bps??"unknown")+" bp");
+      if(h.win_interval_bps)add(detail,"p","Win rate "+h.win_bps/100+"% · descriptive interval "+h.win_interval_bps.join("–")+" bp · mean win "+(h.mean_win_bps??"unknown")+" bp · mean loss "+(h.mean_loss_bps??"unknown")+" bp");
+      add(detail,"p","Study inputs "+r.input_digest+" · frame "+r.frame+" · qualification "+r.qualification+" · "+(r.rules_until>at?"Fresh at refresh":"Historical or stale"));
+      if(p)add(detail,"p","Peak drawdown "+p.drawdown_bps+" bp · worst 5% mean "+p.tail_drawdown_bps+" bp · simulated ruin "+p.ruined+"/"+p.paths+" · descriptive interval "+p.ruin_interval_bps.join("–")+" bp");
+      if(r.reasons.length)add(detail,"p",r.reasons.join(" · "));
+      for(const [name,test] of Object.entries(row.cases)){
+        const s=test.sizing;
+        add(detail,"strong",name+" · "+s.requested+" requested · "+s.permitted+" permitted · "+s.binding);
+        add(detail,"p","Effective "+s.effective_bps/10000+"× · initial margin "+test.stress.initial_margin_cents/100+" USDT · liquidation distance "+(s.distance_bps??"unknown")+" bp");
+        const scroll=add(detail,"div");scroll.className="paper-scroll";
+        const table=add(scroll,"table");table.className="paper-fleet";
+        const header=add(table,"tr");
+        for(const title of ["Full request stress","Loss","Equity","Maintenance","Headroom (USDT)"])add(header,"th",title);
+        for(const [shock,m] of Object.entries(test.stress.matrix)){
+          const tr=add(table,"tr");add(tr,"td",shock+(m.liquidated?" · liquidation":""));
+          for(const k of ["loss_cents","stressed_equity_cents","maintenance_cents","headroom_cents"])add(tr,"td",m[k]/100);
+        }
+      }
+    }
+  }
+  let seq=0;
+  async function refresh(){
+    const id=++seq;
+    result.textContent="Checking policy history…";
+    try {
+      const response=await fetch("/api/arm-a/risk-policies",{cache:"no-store",signal:AbortSignal.timeout(8000)});
+      const data=await response.json();
+      if(id!==seq)return;
+      if(!response.ok||data.order_rights!==false)throw Error();
+      result.textContent=data.policies.length?"Latest 50 authorities · as of "+date(data.as_of):"No recorded risk authorities.";
+      for(const item of data.policies)render(item,data.as_of);
+    }catch{if(id===seq)result.textContent="Policy history unavailable. Check VM2 and operator access.";}
+  }
+  panel.ontoggle=()=>{if(panel.open)refresh();};
+  document.getElementById("paper-policy-refresh").onclick=refresh;
+})();

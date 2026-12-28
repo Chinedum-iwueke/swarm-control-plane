@@ -1,0 +1,173 @@
+"""Offline cross-service policy issuance for two matched managed accounts."""
+
+import json
+from copy import deepcopy
+from datetime import timedelta
+from pathlib import Path
+
+from app.api.routes import arm_a, arm_risk
+from app.services.quantitative_receipt import _digest
+
+from tests.test_arm_a import START
+
+BASE = "/v1/arm-a/risk/"
+
+
+def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
+    import arm_risk_policy as worker
+
+    data = json.loads(
+        Path(__file__).with_name("fixtures").joinpath("arm_risk.json").read_text()
+    )
+    client.app.include_router(arm_risk.router)
+    secret = tmp_path / "registry"
+    secret.write_bytes(b"r" * 48)
+    monkeypatch.setenv("ARM_RISK_REGISTRY_KEY_FILE", str(secret))
+    monkeypatch.setattr(arm_a, "now_utc", lambda: START + timedelta(milliseconds=100))
+    at = arm_risk.now()
+    t["paper_risk"].update(
+        environment=_digest(data["environment"]),
+        divergence_bps=100,
+        rule_version="test-linear-1",
+    )
+    authority = {
+        "agents": [agents[1], agents[2]],
+        "contract": "paper",
+        "objective": t["objective"],
+        "budget_cents": 5000,
+        "gross_cents": 5000,
+        "loss_cents": 100,
+        "daily_cents": 100,
+        "total_cents": 300,
+        "buffer_cents": 100,
+        "start_ms": int(start.timestamp() * 1000),
+        "end_ms": int((start + timedelta(days=30)).timestamp() * 1000),
+        "hold_seconds": 3600,
+        "products": ["BTCUSDT", "ETHUSDT"],
+        "margin": "cross",
+        "venue_leverage": 1,
+        "ceiling_bps": 10000,
+        "gap_bps": 100,
+        "slippage_bps": 10,
+        "divergence_bps": 100,
+        "vol_target_bps": 50,
+        "age_ms": 5000,
+        "environment": t["paper_risk"]["environment"],
+        "history": _digest(data["history"]),
+        "source": _digest(data["source"]),
+        "commit": "a" * 40,
+        "architect": "author",
+        "reviewer": "independent",
+        "previous": None,
+        "rule_version": "test-linear-1",
+    }
+
+    def post(path, x, status=200):
+        r = client.post(BASE + path, json=x)
+        assert r.status_code == status, r.text[:500]
+        return r.json()
+
+    for change in (
+        {"venue_leverage": 3},
+        {"ceiling_bps": 30000},
+        {"loss_cents": 400},
+        {"reviewer": "author"},
+    ):
+        post("authority-preview", authority | change, 422)
+    post("authority-preview", authority | {"agents": [agents[5]]}, 409)
+    post("authority-preview", authority | {"start_ms": at}, 409)
+    ref = post("authority-preview", authority)["digest"]
+    post("authority/" + ref, authority | {"buffer_cents": 120}, 409)
+    auth = post("authority/" + ref, authority)
+    post("authority/" + ref, authority, 409)
+    # Separate study authority can never change the paper contract.
+    study = authority | {
+        "contract": "study",
+        "venue_leverage": 3,
+        "ceiling_bps": 20000,
+        "margin": "isolated",
+    }
+    pre = post("authority-preview", study)
+    revision = post("authority/" + pre["digest"], study)
+    study.update(previous=revision["digest"], ceiling_bps=15000)
+    pre = post("authority-preview", study)
+    post("authority/" + pre["digest"], study)
+    post("authority-preview", study, 409)
+    key = b"feed" * 12
+
+    def propose(*args):
+        return {
+            "allocation_bps": 3000,
+            "stressed_loss_bps": 200,
+            "method": "fixed_fractional_bps",
+            "assumptions": "Adverse funding and full exposure at a gap.",
+            "alternatives": "Volatility targeting adds no capacity here.",
+            "hedging": "No diversification credit for paired moves.",
+            "reward_risk": "Observed payoff may not persist after costs.",
+            "rationale": "Keep most capital unallocated during a shock.",
+        }
+
+    def challenge(*args):
+        return {
+            "verdict": "accept",
+            "challenge": "Small sample and correlated losses could bias the tail.",
+            "findings": "Reproduced the conservative outage bound and lot constraints.",
+        }
+
+    proposal = worker.propose(
+        auth, data, at, key, "test", propose, signers["architect"].sign
+    )
+    tampered = deepcopy(proposal)
+    tampered["body"]["choice"]["allocation_bps"] += 1
+    post("submit", tampered, 409)
+    unsafe = deepcopy(proposal["body"])
+    unsafe["report"]["cases"]["BTCUSDT:buy"]["sizing"]["permitted"] = "0"
+    post(
+        "submit",
+        worker.packet(
+            "proposal", proposal["parent"], unsafe, signers["architect"].sign
+        ),
+        409,
+    )
+    post("submit", proposal)
+    verify = signers["architect"].public_key().verify
+
+    def review(source, role):
+        return worker.review(
+            auth, source, proposal, key, "review", challenge, signers[role].sign, verify
+        )
+
+    post("submit", review(data, "architect"), 409)
+    assert review(data | {"history": []}, "reviewer")["body"]["verdict"] == "reject"
+    valid = review(data, "reviewer")
+    bad = deepcopy(valid["body"])
+    bad["independent"]["tail_bps"] += 1
+    post(
+        "submit",
+        worker.packet("review", valid["parent"], bad, signers["reviewer"].sign),
+        409,
+    )
+    reviewed = post("submit", valid)
+
+    def queue():
+        response = client.get("/v1/arm-a/pilot/risk-policies")
+        assert response.status_code == 200, response.text
+        return response.json()["policies"]
+
+    assert {p["state"] for p in queue()} == {
+        "awaiting founder",
+        "awaiting architect",
+        "superseded",
+    }
+    approval = post("decision/" + reviewed["digest"] + "/approved", None)
+    row = next(p for p in queue() if p["state"] == "approved")
+    assert (
+        row["verified"]
+        and len(row["events"]) == 4
+        and len(row["events"][1]["cases"]) == 4
+    )
+    with monkeypatch.context() as patch:
+        patch.setenv("ARM_A_ARCHITECT_PUBLIC_FILE", str(tmp_path / "missing"))
+        assert "unverified" in {p["state"] for p in queue()}
+    post("decision/" + reviewed["digest"] + "/approved", None, 409)
+    t["experiment"]["policy"].update(approval["record"]["policy"])

@@ -171,6 +171,10 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
         from app.api.routes.arm_a_pilot import require_competency
 
         require_competency(agent_id, terms)
+        if terms.experiment.policy:
+            from app.api.routes.arm_risk import require_policy
+
+            require_policy(db, agent_id, terms)
         admission(expected.proposal)
     for old in db.scalars(select(Approval)):
         previous = Mandate.model_validate(old.contract)

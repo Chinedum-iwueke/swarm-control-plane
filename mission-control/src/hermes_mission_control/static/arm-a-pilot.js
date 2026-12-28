@@ -18,6 +18,14 @@
     expired:"Decision window elapsed",observation_invalidated:"Observation invalidated"}[x] || x || "—");
   const stamp = ms => new Date(ms).toISOString().slice(11,23) + " UTC";
   const count = r => ["pending","late","missing","failed","quarantined"].reduce((n,k)=>n+(r?.[k]||0),0);
+  function sizing(s){
+    return s ? "Quantity requested "+s.requested+" · permitted "+s.permitted+" · binding rule "+s.binding+" · worst headroom "+s.worst_headroom_cents/100+" USDT" : "";
+  }
+  function remaining(r,now,age) {
+    if(!r?.as_of_ms)return "Remaining limits unavailable";
+    const status=now>=r.as_of_ms && now-r.as_of_ms<=age ? "Last reserve" : "Stale reserve";
+    return status+" "+stamp(r.as_of_ms)+" · remaining exposure "+r.remaining_exposure_cents/100+" · daily loss "+r.remaining_daily_loss_cents/100+" · total loss "+r.remaining_total_loss_cents/100+" USDT";
+  }
   async function api(path,body) {
     const response = await fetch("/api/arm-a/"+path, {
       cache:"no-store",signal:AbortSignal.timeout(8000),
@@ -95,6 +103,7 @@
       s.online?"Position "+h.quantity+" · Realized net "+h.net+" USDT":"Current position unknown"].filter(Boolean).join(" · ") : "";
     el("details").textContent=s?.mandate ? [s.objective,"Virtual USDT "+s.endowment/100,
       s.cohort==="self_managed"?"Self-managed · No top-ups · 1× · "+(s.execution?.halt||"isolated"):"",
+      s.registry?"Managed policy "+s.registry:"",s.registry?remaining(s.remaining,s.now_ms,s.max_age):"",sizing(s.sizing),
       "Last review coverage "+s.coverage.length+"/"+s.universe.length+(s.coverage_ms?" at "+stamp(s.coverage_ms):""),
       "Initial margin "+(s.margin.initial_margin??"—"),"Maintenance "+(s.margin.maintenance??"—"),"Headroom "+(s.margin.headroom??"—"),
       "Funding "+(s.execution?.funding??"—"),"Last veto "+(s.veto_reasons.join(", ")||"—"),
@@ -185,6 +194,7 @@
       const link=node("a","Episode "+episode);
       link.href="?"+new URLSearchParams({arm_agent:agent,arm_mandate:mandate,arm_episode:episode});
       panel.replaceChildren(link,node("p","Mandate "+mandate));
+      if(data.policy)panel.append(node("p","Reviewed policy "+data.policy));
       for(const d of rows.filter(r=>r.answer)){
         const reports=rows.filter(r=>r.decision_id===d.decision_id&&r.report);
         const r=reports.filter(r=>r.phase==="horizon").pop()||reports.pop();
@@ -200,6 +210,8 @@
         line.append(node("p",detail.filter(Boolean).join(" · ")));
         if(a?.allocation_case)line.append(node("p","Target "+a.target_signed_cents+" cents · "+a.allocation_case+" · "+a.risk_plan+" · Estimated downside "+a.downside_usdt_cents+" cents"));
         if(e?.valuation)line.append(node("p","Mark "+e.valuation.mark+" · Maintenance rate "+e.valuation.maintenance_rate));
+        if(r.stage==="Risk" && r.metrics)line.append(node("p",[sizing(r.sizing),"Initial margin "+(r.metrics.initial_margin??"unknown"),"Maintenance "+(r.metrics.maintenance??"unknown"),"Headroom "+(r.metrics.headroom??"unknown"),"Frame "+(r.frame||"missing")].filter(Boolean).join(" · ")));
+        if(r.qualification)line.append(node("p","At reserve · "+(r.qualification.spec_validation?"Rules "+r.qualification.spec_validation:"No continuous rule receipt")+" · "+(r.qualification.qualified_until>r.observed_ms?"Fresh":"Missing or stale")+" · Frame "+(r.frame||"missing")));
         if(r.audit) {
           const d=r.debate||{}, audit=r.audit;
           const original=d.original, review=d.review, final=d.final;
