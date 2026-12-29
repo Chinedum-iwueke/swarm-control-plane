@@ -167,6 +167,7 @@ def verify_frame(payload: QuantitativeReceiptCreate):
 
 
 class Watch(Contract):
+    eligible_listings: tuple[Key, ...] | None = Field(default=None, max_length=100)
     follow: bool = False
     mandate: Digest
     positions: tuple[Key, ...] = Field(max_length=100)

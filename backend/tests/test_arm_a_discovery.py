@@ -7,7 +7,7 @@ from app.schemas.arm_a_coverage import Decision, Watch
 from app.services.arm_a_attention import advance
 
 
-def window(frame, keys, slot, positions=(), wanted=None):
+def window(frame, keys, slot, positions=(), wanted=None, eligible=None):
     now = frame.as_of
     terms = NS(
         listings=keys,
@@ -24,7 +24,11 @@ def window(frame, keys, slot, positions=(), wanted=None):
     )
     mandate = NS(terms=terms, digest=lambda: str(slot) * 64)
     watch = Watch(
-        mandate=mandate.digest(), positions=positions, horizon_ms=900000, view="all"
+        mandate=mandate.digest(),
+        eligible_listings=eligible,
+        positions=positions,
+        horizon_ms=900000,
+        view="all",
     )
     initial = dict(
         calls=0, cursor=0, active=None, seen={}, last_scan=None, investigate=wanted
@@ -65,6 +69,9 @@ def test_five_slots_bound_attention_and_position_priority():
     assert len(event["seen"]) == 19
     assert event["discovery"]["research_only"]["order_rights"] is False
     assert keys[109] not in {x["listing"] for x in event["seen"]}
+    selected = window(frame, keys[:100], 2, eligible=keys[8:18])
+    assert {r["listing"] for r in selected["seen"]} == set(keys[8:18])
+    assert window(frame, keys[:100], 2, eligible=keys[:9])["status"] == "idle"
     rows[99].stream = "off"
     assert window(frame, keys[:100], 5, [keys[99]])["status"] == "idle"
     frame.discovery = None

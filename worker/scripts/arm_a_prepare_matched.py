@@ -281,7 +281,7 @@ def expanded_limits(plan):
     )
 
 
-def prepare(out, key, dynamic=False, expanded_stress=False):
+def prepare(out, key, dynamic=False, expanded_stress=False, persistent_depth=False):
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     with vps1() as feed:
         c = Coverage()
@@ -290,7 +290,7 @@ def prepare(out, key, dynamic=False, expanded_stress=False):
             raise ValueError("incomplete instrument inventory")
         samples = []
         prior = []
-        if expanded_stress:
+        if persistent_depth:
             for _ in range(4):
                 sample, observed = c._get(feed, "tickers", {"category": "linear"})
                 index = {r["symbol"]: r for r in sample["list"]}
@@ -303,7 +303,7 @@ def prepare(out, key, dynamic=False, expanded_stress=False):
         if page.get("nextPageCursor"):
             raise ValueError("incomplete tickers")
         if dynamic:
-            picks, board = expanded(c.rows, page, stamp, expanded_stress, prior)
+            picks, board = expanded(c.rows, page, stamp, persistent_depth, prior)
         else:
             picks = select(c.rows, page["list"])
         symbols = [p["symbol"] for p in picks]
@@ -322,6 +322,8 @@ def prepare(out, key, dynamic=False, expanded_stress=False):
         plan["version"] = "arm-a-discovery-v1"
     if expanded_stress:
         expanded_limits(plan)
+        plan["selection_rule"] = "ranked union, independent instrument gates"
+    if persistent_depth:
         plan["depth_samples"] = digest(samples)
         (out / "depth.json").write_text(json.dumps(samples))
         plan["selection_rule"] = (
@@ -348,10 +350,14 @@ if __name__ == "__main__":
     parser.add_argument("--key-file", type=Path, required=True)
     parser.add_argument("--dynamic", action="store_true")
     parser.add_argument("--expanded-stress", action="store_true")
+    parser.add_argument("--persistent-depth", action="store_true")
     args = parser.parse_args()
+    if args.persistent_depth and not args.dynamic:
+        parser.error("persistent depth requires dynamic discovery")
     prepare(
         args.output,
         args.key_file.read_bytes().strip(),
         args.dynamic,
         args.expanded_stress,
+        args.persistent_depth,
     )

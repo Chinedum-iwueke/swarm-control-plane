@@ -320,6 +320,7 @@ def monitor_specs(book):
                         book.mandate,
                         now,
                         book.keys["feed"],
+                        partial=len(book.symbols) > 8,
                     )
                     save_validation(lease)
                     previous = stamp
@@ -564,6 +565,11 @@ class Runner:
             "watch": {
                 "mandate": b.mandate,
                 "positions": list(proof["positions"]),
+                **(
+                    {"eligible_listings": proof["eligible_listings"]}
+                    if "eligible_listings" in proof
+                    else {}
+                ),
                 "horizon_ms": (
                     timing["horizon_seconds"] if timing else b.terms["review_seconds"]
                 )

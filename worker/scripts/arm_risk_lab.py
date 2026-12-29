@@ -143,7 +143,7 @@ def bounded_report(report):
             lot["minOrderQty"],
             lot["minNotionalValue"],
             lot["maxOrderQty"],
-            *(prices[symbol][k] for k in fields),
+            *(prices.get(symbol, {}).get(k) for k in fields),
         ]
     result["market_summary"] = dict(
         full_report_digest=digest(report),
@@ -164,7 +164,8 @@ def bounded_report(report):
     if "cases" in result:
         cases = result.pop("cases")
         result["permitted_quantity"] = {
-            k: v["sizing"]["permitted"] for k, v in cases.items()
+            k: v["sizing"]["permitted"] if v["sizing"] else None
+            for k, v in cases.items()
         }
         matrices = [v["stress"]["matrix"] for v in cases.values()]
         result["stress_extremes"] = {

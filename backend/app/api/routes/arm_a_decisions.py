@@ -208,6 +208,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
                 "orders",
                 "qualified_until",
                 "spec_validation",
+                "eligible_listings",
             },
         )
         scope = _digest([head.digest, entry.digest, proof])
@@ -222,6 +223,15 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             )
         )
 
+        if len(terms.listings) > 8:
+            eligible = set(body.eligible_listings or ())
+            check(
+                eligible <= set(terms.listings)
+                and eligible
+                == set(review.event["watch"].get("eligible_listings") or ())
+                and {m["listing"] for m in review.event["seen"]} <= eligible
+                and (bool(body.positions) or len(review.event["seen"]) >= 10)
+            )
         if experiment.flat_scan_seconds:
             check(
                 len(body.positions) <= 1

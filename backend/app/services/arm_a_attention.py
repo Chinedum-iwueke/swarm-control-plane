@@ -155,6 +155,14 @@ def advance(
     skipped = {}
     candidates = {}
     for key in sorted(allowed):
+        if (
+            basket
+            and len(allowed) > 8
+            and request.eligible_listings is not None
+            and key not in request.eligible_listings
+        ):
+            skipped[key] = "unqualified"
+            continue
         row = rows.get(key)
         if not fresh(row, terms, now):
             skipped[key] = (

@@ -48,6 +48,7 @@ class Venue(Contract):
 
 
 class Reserve(Contract):
+    eligible_listings: tuple[Listing, ...] | None = Field(default=None, max_length=100)
     spec_validation: Digest | None = None
     qualification: Digest | None = None
     qualified_until: Millis | None = None
