@@ -14,6 +14,7 @@
     const card=add(result,"article");
     add(card,"h3",a.architect+" / "+a.reviewer+" · "+item.state+" · "+(a.contract==="study"?"Simulation only":"Paper"));
     add(card,"p",a.objective);
+    if(item.cash_outcome)add(card,"strong","Cash comparator · 0% authorized · 0 USDT benchmark return · no active trading mandate from this decision");
     add(card,"p",a.products.join(" · ")+" · "+date(a.start_ms)+" to "+date(a.end_ms));
     add(card,"p","Virtual USDT "+a.budget_cents/100+" per agent · loss "+a.loss_cents/100+" · daily "+a.daily_cents/100+" · total "+a.total_cents/100+" · venue "+a.venue_leverage+"× "+a.margin+" · gross ceiling "+a.ceiling_bps/10000+"×");
     add(card,"p",(item.verified?"Signatures verified":"Signature or history unavailable")+" · "+a.agents.join(" · "));
@@ -71,6 +72,10 @@
       if(r.reasons.length)add(detail,"p",r.reasons.join(" · "));
       for(const [name,test] of Object.entries(row.cases)){
         const s=test.sizing;
+        if(s.permitted==null && !s.binding){
+          add(detail,"p",name+" · excluded at assessment · "+(r.excluded?.[name.split(":")[0]]||"unavailable"));
+          continue;
+        }
         add(detail,"strong",name+" · "+s.requested+" requested · "+s.permitted+" permitted · "+s.binding);
         add(detail,"p","Effective "+s.effective_bps/10000+"× · initial margin "+test.stress.initial_margin_cents/100+" USDT · liquidation distance "+(s.distance_bps??"unknown")+" bp");
         const scroll=add(detail,"div");scroll.className="paper-scroll";

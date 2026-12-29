@@ -147,6 +147,12 @@
     busy=true;
     el("message").textContent="Sending "+action+"…";
     try {
+      if(targets && action==="start"){
+        const replies=await Promise.allSettled(targets.map(t=>api("command",{action,mandate:t.mandate,revision:t.revision})));
+        const failed=targets.filter((_,i)=>replies[i].status==="rejected");
+        if(version===generation)el("message").textContent="Start recorded for "+(targets.length-failed.length)+" of "+targets.length+(failed.length?". Unconfirmed · "+failed.map(t=>t.identity).join(", "):". Check worker acknowledgements.");
+        return;
+      }
       if(targets)await api("group",{action,revisions:Object.fromEntries(targets.map(t=>[t.mandate,t.revision]))});
       else await api(all?"stop-all":"command",all?{}:{action,mandate:s.mandate,revision:s.revision});
       if(version===generation)el("message").textContent="VM2 recorded "+action+". Check worker acknowledgement and flat inventory.";

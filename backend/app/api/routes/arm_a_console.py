@@ -561,6 +561,8 @@ def risk_policies(db: DB):
                         "qualification",
                         "rules",
                         "rules_until",
+                        "excluded",
+                        "executable_at_snapshot",
                         "history",
                         "alternatives",
                         "paths",
@@ -569,7 +571,7 @@ def risk_policies(db: DB):
                     cases={
                         k: {
                             "sizing": pick(
-                                v["sizing"],
+                                v["sizing"] or {},
                                 "requested",
                                 "permitted",
                                 "binding",
@@ -628,6 +630,27 @@ def risk_policies(db: DB):
             {
                 "portfolio": arm_risk_pool.projection(db, trail[2]["digest"])
                 if verified and a.record.get("pool") and len(trail) >= 3
+                else None,
+                "cash_outcome": {
+                    "agents": a.record["agents"],
+                    "allocation_bps": 0,
+                    "benchmark_net_usdt": "0",
+                    "evidence": trail[-1]["digest"],
+                    "order_rights": False,
+                }
+                if verified
+                and a.record["contract"] == "paper"
+                and (
+                    (
+                        trail[-1]["kind"] == "proposal"
+                        and trail[-1]["report"]["status"] == "abstain"
+                        and trail[-1]["choice"]["allocation_bps"] == 0
+                    )
+                    or (
+                        trail[-1]["kind"] == "review"
+                        and trail[-1]["verdict"] == "reject"
+                    )
+                )
                 else None,
                 "authority": a.record,
                 "state": state,

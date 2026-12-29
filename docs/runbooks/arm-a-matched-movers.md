@@ -133,3 +133,39 @@ fees, funding, worst maintenance rate, lot constraints, touch and mark data.
 The reviewer also sees permitted quantities, per-scenario extremes and the
 independently recomputed outage results. Keep original specifications and
 all scenario matrices in the signed report for replay.
+
+## Independent admission and matched observation
+
+Freeze the common market window, ranking snapshot, endowments and review
+cadence before activation. Register each approved book separately and pin
+its private supervisor and observer credentials. Only slots 3 and 4 depend
+on their Risk Architect. Each other approved slot can start even if the
+managed pair has no trading mandate. Never reset slot 5 to rerun a comparison.
+
+For the first supervised Start, run worker/scripts/arm_a_start_ready.py
+inside the operator environment with access to /socket/mission.sock and
+pass each exact approved digest as a separate argument. The script checks
+readiness and submits a separate revision-zero command per eligible book.
+It leaves changed controls alone and reports ambiguous acknowledgements.
+Inspect the fleet for the matching worker revision, freshness and journal
+state after commands. A 409 can be retried during the bounded readiness
+window. Mission Control group Start also uses separate commands. Group
+Pause, Drain and Emergency Stop retain their original semantics.
+
+Record a verified Architect abstention or reviewer rejection as a zero
+allocation outcome in the risk registry view. Keep the reason and evidence
+digest. The cash benchmark assumes zero yield. Do not report model calls,
+simulated fills or observed agent returns on behalf of inactive accounts.
+A missing, unverified or timed-out assessment stays unknown.
+
+Use worker/scripts/arm_a_mover_history.py with a signed archive directory,
+a new output directory, --key pointing to the VM1 feed verification key and
+one --commit per accepted producer revision. Each entry selects the first
+fresh non-BTC gainer and loser before checking the exit. Use equal long
+weights and BTC as benchmark. Entry at ask and exit at bid include 5.5 bp
+fees and 1 bp impact each way. Windows overlap and exclude hour crossings,
+changed revisions and missing exits. Preserve every omission and the ordered
+frame digests. This retrospective proxy informs volatility, liquidity,
+dependence and tail stress. Only the trading agent evaluates an entry.
+No risk ceiling obliges a trade. Independent review can reject a positive
+ceiling. A changed Architect prompt requires a fresh Q01 pass.
