@@ -151,7 +151,7 @@ def protocol(db, body, now):
     }
     if exp.policy:
         p["architect"] = exp.policy.model_dump(
-            exclude={"architect_signature", "reviewer_signature"}
+            mode="json", exclude={"architect_signature", "reviewer_signature"}
         )
     if exp.cohort == "self_managed":
         check(

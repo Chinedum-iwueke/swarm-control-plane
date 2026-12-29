@@ -17,6 +17,18 @@
     add(card,"p",a.products.join(" · ")+" · "+date(a.start_ms)+" to "+date(a.end_ms));
     add(card,"p","Virtual USDT "+a.budget_cents/100+" per agent · loss "+a.loss_cents/100+" · daily "+a.daily_cents/100+" · total "+a.total_cents/100+" · venue "+a.venue_leverage+"× "+a.margin+" · gross ceiling "+a.ceiling_bps/10000+"×");
     add(card,"p",(item.verified?"Signatures verified":"Signature or history unavailable")+" · "+a.agents.join(" · "));
+    if(a.pool){
+      const p=item.portfolio;
+      add(card,"strong","Shared paper budget · "+a.pool.gross_cents/100+" USDT gross · "+a.pool.loss_cents/100+" USDT stressed loss");
+      if(!p)add(card,"p","No verified portfolio observations");
+      else{
+        add(card,"p","Reserved "+p.gross_cents/100+" gross · "+p.loss_cents/100+" loss · drawdown "+p.drawdown_cents/100+" USDT · "+p.factor/100+"% of approved limits · "+date(p.at));
+        const change=p.last_change;
+        if(change)add(card,"p",change.trigger+" · "+change.delta/100+" percentage points · "+date(change.at)+(change.until?" · earliest founder review "+date(change.until):""));
+        for(const [id,x] of Object.entries(p.members))add(card,"p",id+" · "+(x.binding||"flat")+" · reserved "+x.gross_cents/100+" USDT · loss "+x.loss_cents/100+" · held "+x.quantity+" · pending "+x.remaining);
+        add(card,"p","Portfolio receipt "+p.digest);
+      }
+    }
     for(const row of item.events){
       const detail=add(card,"details");
       add(detail,"summary",row.kind+" · "+date(row.recorded_ms)+" · "+row.digest.slice(0,12));
@@ -62,6 +74,15 @@
       if(id!==seq)return;
       if(!response.ok||data.order_rights!==false)throw Error();
       result.textContent=data.policies.length?"Latest 50 authorities · as of "+date(data.as_of):"No recorded risk authorities.";
+      for(const c of data.certifications||[]){
+        const detail=add(result,"details");
+        add(detail,"summary","Paper certification · "+c.status+" · "+date(c.at));
+        add(detail,"p",c.digest+" · "+c.control);
+        if(c.shared_limits)add(detail,"p","Shared managed limits can couple outcomes. Use isolated budgets for independent performance comparisons.");
+        for(const [id,x] of Object.entries(c.books))add(detail,"p",id+" · "+x.executions+" events · "+x.closures+" closures · "+(x.interruptions||[]).join(", ")+" · "+(x.seal||"missing seal")+" · "+x.blockers.join(", "));
+        add(detail,"p",c.blockers.concat(c.outstanding).join(" · "));
+        add(detail,"strong","No automatic promotion · control permanently excluded");
+      }
       for(const item of data.policies)render(item,data.as_of);
     }catch{if(id===seq)result.textContent="Policy history unavailable. Check VM2 and operator access.";}
   }

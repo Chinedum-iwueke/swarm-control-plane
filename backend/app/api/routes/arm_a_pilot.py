@@ -358,7 +358,10 @@ def heartbeat(body: Health, db: DB, digest: str = Depends(worker)):
             (body.mandate, body.stamp, body.model_dump_json()),
         )
         s = state(con, body.mandate)
+    from app.api.routes.arm_risk_pool import periodic
+
     return {
+        **periodic(db, m),
         "action": s["action"],
         "revision": s["revision"],
         "active": valid(db, m),

@@ -324,7 +324,12 @@ def watch(book):
             )
             book.tick(
                 now(),
-                frame,
+                **(
+                    {"pool_factor": h.get("pool_factor", 0)}
+                    if getattr(book, "pool", None)
+                    else {}
+                ),
+                frame=frame,
                 connected=bool(recent("quote.json", 5000)),
                 quota_ok=h.get("quota_ok"),
                 qualification=watchdog_qualification(book),
@@ -449,7 +454,11 @@ class Runner:
                     if e["frame"]:
                         self.publish(archived_frame(e["frame"]))
                     ack = publish_execution(self.c, packet)
-                    self.book.acknowledge(ack["event_id"], ack["proof"])
+                    self.book.acknowledge(
+                        ack["event_id"],
+                        ack["proof"],
+                        **({"pool_ack": ack.get("pool_ack")} if self.book.pool else {}),
+                    )
                     self.pending -= 1
                     self.journal_at = now()
                 self.sync_fault = ""
@@ -718,6 +727,7 @@ class Runner:
                         "stamp": now(),
                         "feed": feed,
                         "connected": bool(quote),
+                        "pool_factor": status.get("pool_factor", 0),
                         "quota_ok": status["capacity"] and status["storage"],
                         "journal_ok": journal,
                         "action": status["action"],

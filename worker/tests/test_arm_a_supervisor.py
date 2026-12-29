@@ -297,3 +297,35 @@ def test_shared_specs_are_revoked_and_renewed_without_agent_network(
         ops.monitor_specs(book)
     assert observed == [{"epoch": 1}, {"blocked": True, "stamp": 100000}, {"epoch": 2}]
     assert len(list(ops.ARCHIVE.glob("*.spec"))) == 2
+
+
+def test_stopped_book_required_for_shutdown_seal(tmp_path, monkeypatch):
+    import arm_risk_certify as cert
+
+    monkeypatch.chdir(tmp_path)
+    state = {
+        "quantity": "0",
+        "remaining": "0",
+        "protecting": False,
+        "net": "-0.1",
+        "sequence": 3,
+        "event_id": "e" * 64,
+    }
+    book = SimpleNamespace(
+        policy={"source_commit": "a" * 40},
+        end=500,
+        mandate="d" * 64,
+        keys={"execution": b"e" * 32},
+        reconcile=lambda *, shutdown: state,
+        pending=lambda: [],
+    )
+    with pytest.raises(ValueError):
+        cert.seal(book, 501, "a" * 40, {})
+    cert.STOP.touch()
+    with pytest.raises(ValueError):
+        cert.seal(book, 499, "a" * 40, {})
+    packet = cert.seal(book, 501, "a" * 40, {})
+    assert packet["body"]["stopped"] and not packet["body"]["order_rights"]
+    state["remaining"] = "0.1"
+    with pytest.raises(ValueError):
+        cert.seal(book, 501, "a" * 40, {})

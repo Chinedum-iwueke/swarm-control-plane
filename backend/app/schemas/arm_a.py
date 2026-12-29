@@ -62,12 +62,45 @@ class Challenge(Contract):
     extra_cost_cents: Amount
 
 
+class Sleeve(Contract):
+    gross_cents: Amount
+    loss_cents: Amount
+
+
+class SharedLimits(Sleeve):
+    # Every sleeve belongs to the same conservative correlation cluster.
+    sleeves: dict[UUID, Sleeve] = Field(min_length=1, max_length=4)
+    tighten_cents: Amount
+    suspend_cents: Amount
+    tightened_bps: Bps
+    cooldown_seconds: int = Field(strict=True, ge=60, le=86400)
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if not (
+            self.tighten_cents
+            < self.suspend_cents
+            <= self.loss_cents
+            <= self.gross_cents
+            and all(
+                x.gross_cents <= self.gross_cents
+                and x.loss_cents <= min(x.gross_cents, self.loss_cents)
+                for x in self.sleeves.values()
+            )
+        ):
+            raise ValueError("Invalid portfolio envelope")
+        return self
+
+
 class ReviewedPolicy(Contract):
+    pool: SharedLimits | None = None
     registry: Digest | None = None
 
     @model_serializer(mode="wrap")
     def preserve_old_signatures(self, handler):
         data = handler(self)
+        if self.pool is None:
+            data.pop("pool", None)
         if self.registry is None:
             data.pop("registry", None)
         return data

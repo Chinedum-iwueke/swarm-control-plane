@@ -182,6 +182,9 @@ def test_three_paper_mandates_and_control_builder(
             == 200
         )
     assert client.post(url, json=draft).status_code == 409
+    from tests.arm_risk_registry import race
+
+    race(registry, plans, client, monkeypatch, start)
     monkeypatch.setattr(arm_a, "now_utc", lambda: start + timedelta(days=31))
     assert len(client.get(BASE).json()) == 3
 
@@ -222,3 +225,82 @@ def test_vm1_onboarding_transport_before_mandate(
             "SELECT agent,model,revision,exam FROM competency_attempts"
         ).fetchall() == [(agent, "offline", "b" * 64, "a" * 64)]
         assert db.execute("SELECT count(*) FROM commands").fetchone() == (0,)
+
+
+def test_preapproved_tightening_no_automatic_recovery():
+    from app.api.routes.arm_risk_pool import reassess, DAY
+
+    p = {
+        "tightened_bps": 4000,
+        "tighten_cents": 50,
+        "suspend_cents": 90,
+        "cooldown_seconds": 300,
+    }
+    a = {"end_ms": 5 * DAY}
+    x = {"gross_cents": 1300, "loss_cents": 75, "drawdown_cents": 50}
+    state = {"members": {"agent": x}, "factor": 10000, "at": 0, "day": -1, "until": 0}
+    assert reassess(state, p, a, DAY) == 4000
+    assert state["delta"] == -6000 and state["until"] == DAY + 300000
+    x["drawdown_cents"] = 0
+    assert reassess(state, p, a, 2 * DAY) == 4000
+    x["drawdown_cents"] = 100
+    assert reassess(state, p, a, 2 * DAY + 100) == 0
+    x["drawdown_cents"] = 0
+    assert reassess(state, p, a, 3 * DAY) == 0
+
+
+def test_fault_seal_and_journal_reconciliation(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.api.routes import arm_risk_certification as cert
+    from app.services.arm_a_risk import signature
+
+    secret = "cert-test" * 5
+    monkeypatch.setenv("ARM_A_BULLETPROOF_COMMIT", "f" * 40)
+    monkeypatch.setattr("app.services.arm_a_risk.read_secret", lambda path: secret)
+    circuit = ["manual_stop", "quota", "stale", "disconnect", "journal"]
+    report = {
+        "at": 1900000000000,
+        "commit": "f" * 40,
+        "mandate": "b" * 64,
+        "stopped": True,
+        "order_rights": False,
+        "sequence": 0,
+        "head": "0" * 64,
+        "net": "0",
+        "drills": {
+            k: {
+                "head": _digest(k),
+                "journal": _digest([k]),
+                "path": ["working", "partial", "halt", "closed"],
+            }
+            for k in circuit
+        },
+    }
+    plan = {
+        "mandate": report["mandate"],
+        "end": report["at"] - 1,
+        "commit": report["commit"],
+    }
+    packet = cert.Packet(
+        body=report, signature=signature("test", "shutdown:" + _digest(report))
+    )
+    cert.validate(packet, plan, report["at"])
+    with pytest.raises(HTTPException):
+        cert.validate(
+            packet.model_copy(update={"signature": "0" * 64}), plan, report["at"]
+        )
+    id = uuid4()
+    journal = [
+        SimpleNamespace(kind="reserve", id=id),
+        SimpleNamespace(
+            kind="finish", record={"parent_event_id": str(id), "status": "journaled"}
+        ),
+    ]
+    assert not cert.inspect(journal, [], packet)["blockers"]
+    assert (
+        "unreconciled risk journal"
+        in cert.inspect(journal, ["lost"], packet)["blockers"]
+    )
+    assert "unreconciled decisions" in cert.inspect(journal[:1], [], packet)["blockers"]

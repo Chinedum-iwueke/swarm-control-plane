@@ -17,7 +17,7 @@ from app.core.config import read_secret
 from app.core.security import require_founder_channel
 from app.models.arm_a import RiskPolicyEvent as Event
 from app.models.arm_a import Standby
-from app.schemas.arm_a import Amount, Bps, Contract, Digest, Symbol
+from app.schemas.arm_a import Amount, Bps, Contract, Digest, SharedLimits, Symbol
 from app.schemas.arm_a_coverage import Clock, Label
 from app.services.quantitative_receipt import _digest
 
@@ -31,6 +31,7 @@ VERSION = "arm-risk/v1"
 
 
 class Authority(Contract):
+    pool: SharedLimits | None = None
     contract: Literal["paper", "study"]
     agents: list[UUID] = Field(min_length=1, max_length=4)
     objective: Note
@@ -63,6 +64,17 @@ class Authority(Contract):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.pool and not (
+            self.contract == "paper"
+            and set(self.pool.sleeves) == set(self.agents)
+            and self.pool.gross_cents <= self.budget_cents * len(self.agents)
+            and self.pool.loss_cents <= self.total_cents * len(self.agents)
+            and all(
+                x.gross_cents <= self.gross_cents and x.loss_cents <= self.loss_cents
+                for x in self.pool.sleeves.values()
+            )
+        ):
+            raise ValueError("Portfolio must fit registered managed accounts")
         if not (
             len(set(self.agents)) == len(self.agents)
             and len(set(self.products)) == len(self.products)
@@ -135,7 +147,7 @@ def identity(kind, parent, body):
 
 def verify(kind, ref, sig):
     try:
-        if kind in ("authority", "approved", "declined"):
+        if kind in ("authority", "approved", "declined", "portfolio", "certification"):
             expected = arm_a.signature(
                 "ARM_RISK_REGISTRY_KEY_FILE", VERSION + ":" + ref
             )
@@ -239,7 +251,9 @@ def validate_authority(db, a):
 @router.post("/authority-preview")
 def preview(body: Authority, db: DB):
     validate_authority(db, body)
-    data = body.model_dump(mode="json")
+    data = body.model_dump(
+        mode="json", exclude={"pool"} if body.pool is None else set()
+    )
     return {
         "digest": identity("authority", body.previous or "root", data),
         "record": data,
@@ -250,7 +264,9 @@ def preview(body: Authority, db: DB):
 @router.post("/authority/{digest}")
 def authorize(digest: Digest, body: Authority, db: DB):
     stream, prev = validate_authority(db, body)
-    data = body.model_dump(mode="json")
+    data = body.model_dump(
+        mode="json", exclude={"pool"} if body.pool is None else set()
+    )
     check(
         identity("authority", body.previous or "root", data) == digest,
         "Changed founder limits",
@@ -269,7 +285,14 @@ def validate_report(a, p):
         )
         and _digest(r["source"]) == a["source"]
         and r["source"]["history"] == a["history"]
-        and _digest({"members": r["specifications"]}) == a["environment"]
+        and set(r["specifications"]) == set(a["products"])
+        and a["environment"]
+        in (
+            _digest({"members": r["specifications"]}),
+            _digest(next(iter(r["specifications"].values())))
+            if len(a["products"]) == 1
+            else None,
+        )
         and isinstance(r.get("reasons"), list)
         and isinstance(r.get("cases", {}), dict)
         and all(
@@ -424,6 +447,7 @@ def policy(a, p, r):
     c = p.record["choice"]
     return {
         "registry": r.digest,
+        **({"pool": a["pool"]} if a.get("pool") else {}),
         "architect": a["architect"],
         "reviewer": a["reviewer"],
         "assumptions": c["assumptions"],
@@ -471,7 +495,9 @@ def require_policy(db, agent, t):
         and final.parent == r.digest
         and load(db, final.digest).record["policy"]
         == policy(a, p, r)
-        == pol.model_dump(exclude={"architect_signature", "reviewer_signature"}),
+        == pol.model_dump(
+            mode="json", exclude={"architect_signature", "reviewer_signature"}
+        ),
         "Unsigned or superseded policy",
     )
     risk = t.paper_risk

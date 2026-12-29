@@ -505,7 +505,7 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
 @router.get("/risk-policies")
 def risk_policies(db: DB):
     """Read-only projection. Missing signatures remain visible and never confer authority."""
-    from app.api.routes import arm_risk
+    from app.api.routes import arm_risk, arm_risk_pool
 
     event = arm_risk.Event
     at = pilot.millis()
@@ -618,10 +618,32 @@ def risk_policies(db: DB):
                 state = "expired evidence"
         output.append(
             {
+                "portfolio": arm_risk_pool.projection(db, trail[2]["digest"])
+                if verified and a.record.get("pool") and len(trail) >= 3
+                else None,
                 "authority": a.record,
                 "state": state,
                 "verified": verified,
                 "events": trail,
             }
         )
-    return {"as_of": at, "policies": output, "order_rights": False}
+    certs = []
+    seen = set()
+    for item in db.scalars(
+        select(event)
+        .where(event.kind == "certification")
+        .order_by(event.observed_ms.desc(), event.sequence.desc())
+        .limit(50)
+    ):
+        if item.stream not in seen:
+            seen.add(item.stream)
+            certs.append(
+                arm_risk.load(db, item.digest, "certification").record
+                | {"digest": item.digest, "at": item.observed_ms}
+            )
+    return {
+        "as_of": at,
+        "policies": output,
+        "certifications": certs,
+        "order_rights": False,
+    }

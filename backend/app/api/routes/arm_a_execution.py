@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
 from sqlalchemy import select
 
-from app.api.routes import arm_a
+from app.api.routes import arm_a, arm_risk_pool
 from app.api.routes.arm_a_decisions import check, publish
 from app.models.arm_a import Approval, DecisionEvent, RiskEvent, Standby
 from app.models.governance import FounderNotification
@@ -145,7 +145,9 @@ def check_transition(e: Execution, before: dict | None, new: bool):
                 and e.eligible_ms == before["eligible_ms"]
                 and e.limit == before["limit"]
             )
-            if e.kind != "expired":
+            if e.kind == "veto":
+                check(not remaining and not delta)
+            elif e.kind != "expired":
                 check(remaining == prior("remaining") - delta)
             else:
                 check(not before["protecting"] and e.observed_ms >= e.expires_ms)
@@ -247,7 +249,15 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             )
         else:
             check(
-                e.kind not in ("working", "veto")
+                e.kind != "working"
+                and (
+                    e.kind != "veto"
+                    or (
+                        last.record.get("pool_denied")
+                        and Decimal(before["remaining"])
+                        and not before["protecting"]
+                    )
+                )
                 and e.risk == before["risk"]
                 and (not before["halt"] or e.halt == before["halt"])
             )
@@ -352,6 +362,7 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             e.mandate,
             e.observed_ms,
             str(risk.id if new else last.id),
+            **arm_risk_pool.execution(db, mandate, payload, r),
             execution=payload,
             decision_id=str(e.decision_id),
             intent_id=str(e.intent_id),
@@ -359,7 +370,17 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             evidence=[e.risk] + ([e.frame] if e.frame else []),
         )
         previous = row
+    extra = {}
+    if "portfolio_receipt" in previous.record:
+        grant = {
+            k: previous.record[k]
+            for k in ("portfolio_receipt", "pool_denied", "pool_factor")
+        }
+        extra["pool_ack"] = grant | {
+            "signature": proof("pool:", _digest([e.event_id, grant]))
+        }
     return {
+        **extra,
         "event_id": e.event_id,
         "journal_id": previous.id,
         "proof": proof("vm2:", e.event_id),

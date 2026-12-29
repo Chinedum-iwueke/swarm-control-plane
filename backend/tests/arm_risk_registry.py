@@ -32,6 +32,17 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
     )
     authority = {
         "agents": [agents[1], agents[2]],
+        "pool": {
+            "sleeves": {
+                agents[i]: {"gross_cents": 1500, "loss_cents": 80} for i in (1, 2)
+            },
+            "gross_cents": 2500,
+            "loss_cents": 150,
+            "tighten_cents": 50,
+            "suspend_cents": 100,
+            "tightened_bps": 5000,
+            "cooldown_seconds": 60,
+        },
         "contract": "paper",
         "objective": t["objective"],
         "budget_cents": 5000,
@@ -74,7 +85,7 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
         {"reviewer": "author"},
     ):
         post("authority-preview", authority | change, 422)
-    post("authority-preview", authority | {"agents": [agents[5]]}, 409)
+    post("authority-preview", authority | {"agents": [agents[5]], "pool": None}, 409)
     post("authority-preview", authority | {"start_ms": at}, 409)
     ref = post("authority-preview", authority)["digest"]
     post("authority/" + ref, authority | {"buffer_cents": 120}, 409)
@@ -83,6 +94,7 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
     # Separate study authority can never change the paper contract.
     study = authority | {
         "contract": "study",
+        "pool": None,
         "venue_leverage": 3,
         "ceiling_bps": 20000,
         "margin": "isolated",
@@ -171,3 +183,98 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
         assert "unverified" in {p["state"] for p in queue()}
     post("decision/" + reviewed["digest"] + "/approved", None, 409)
     t["experiment"]["policy"].update(approval["record"]["policy"])
+
+
+def race(engine, plans, client, monkeypatch, start):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.api.routes import arm_risk_certification as cert
+    from app.api.routes import arm_risk_pool as pool
+    from sqlalchemy.orm import Session
+
+    client.app.include_router(cert.router)
+    from app.models.arm_a import Approval
+    from app.schemas.arm_a import Mandate
+
+    barrier = Barrier(2)
+    monkeypatch.setattr(arm_a, "now_utc", lambda: start)
+
+    def worker(plan):
+        with Session(engine) as db:
+            m = Mandate.model_validate(db.get(Approval, plan["mandate"]).contract)
+            agent = str(m.agent_id)
+            e = dict(
+                agent_id=agent,
+                previous="0" * 64,
+                event_id=_digest(agent),
+                intent_id=agent,
+                quantity="0",
+                remaining="1",
+                net="0",
+                peak="0",
+                fill_quantity="0",
+                kind="working",
+                halt=None,
+                mandate=m.digest(),
+                expires_ms=pool.now() + 3000,
+            )
+            barrier.wait(10)
+            result = pool.execution(
+                db,
+                m,
+                e,
+                {"metrics": {"gross": "14"}, "sizing": {"worst_loss_cents": 70}},
+            )
+            db.commit()
+            return result["pool_denied"], m, e
+
+    with ThreadPoolExecutor(2) as executor:
+        results = list(executor.map(worker, plans[:2]))
+    assert sorted(x[0] for x in results) == [False, True]
+    _, winner, e = next(x for x in results if not x[0])
+    ref = winner.terms.experiment.policy.registry
+    with Session(engine) as db:
+        state = pool.projection(db, ref)
+        assert state["gross_cents"] == 1500 and state["loss_cents"] == 80
+        assert len(state["members"]) == 2
+        for denied, m, event in results:
+            new = event | dict(
+                previous=event["event_id"],
+                event_id=_digest(event),
+                remaining="0",
+                kind="veto" if denied else "halt",
+                halt=None if denied else "disconnect",
+            )
+            pool.execution(db, m, new, {})
+        db.commit()
+        state = pool.projection(db, ref)
+        assert state["factor"] == state["gross_cents"] == 0
+    path = BASE + "pool/" + ref + "/restore/"
+    assert client.post(path + state["digest"]).status_code == 409
+    monkeypatch.setattr(arm_a, "now_utc", lambda: start + timedelta(seconds=61))
+    assert client.post(path + "a" * 64).status_code == 409
+    response = client.post(path + state["digest"])
+    assert response.status_code == 200, response.text
+    assert client.post(path + state["digest"]).status_code == 409
+    with Session(engine) as db:
+        monkeypatch.setattr(arm_a, "now_utc", lambda: start + timedelta(days=1))
+        assert pool.periodic(db, winner) == {"pool_factor": 10000}
+        assert pool.projection(db, ref)["trigger"] == "daily"
+        monkeypatch.setattr(arm_a, "now_utc", lambda: start + timedelta(days=30))
+        assert pool.periodic(db, winner) == {"pool_factor": 0}
+    route = BASE + "certify/" + _digest(plans[2])
+    response = client.post(route, json=[])
+    assert response.status_code == 200, response.text
+    audit = response.json()
+    assert (
+        audit["status"] == "blocked" and "missing stopped VM1 seal" in audit["blockers"]
+    )
+    assert not audit["order_rights"] and not audit["promote_control"]
+    assert client.post(route, json=[]).json() == audit
+    assert (
+        client.get("/v1/arm-a/pilot/risk-policies").json()["certifications"][0][
+            "digest"
+        ]
+        == audit["digest"]
+    )

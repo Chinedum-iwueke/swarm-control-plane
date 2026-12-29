@@ -3,8 +3,8 @@
 ARM-RISK-001 through 006 and 009 extend the Arm A simulator. The founder
 controls the outer limits for each account. An architect proposes tighter
 limits, a separate reviewer challenges the evidence, and the founder decides.
-Neither role can place orders or create mandates. No pooled budget, automatic
-tightening, certification or live routing is included. Keep slot five isolated
+Neither role can place orders or create mandates. Shared budgets and automatic
+tightening require a new signed pool. Keep slot five isolated
 from these roles. Existing generalist, research-first and self-managed
 admission rules remain separate.
 
@@ -107,3 +107,112 @@ balance. Missing or old data cannot establish current headroom. A failed
 margin check freezes new risk and invokes the existing protective path on
 eligible fresh depth. Inspect the journal and reconcile any outstanding
 reservation before restarting. Never edit signed event history.
+
+## Shared paper portfolios and reassessment
+
+ARM-RISK-007 and 008 are opt-in on a new founder authority. Use the
+existing ae009ace0009 immutable journal and paired VM1 and VM2 releases.
+The first version of the operator must have provisioned the separate
+registry signing key. Never reuse an existing mandate, comparison or VM1
+book with different limits. Use one unique private book per account.
+
+Add an optional pool to the authority before preview. The following
+illustration uses cents, basis points and seconds. Replace both placeholders
+with the exact agent UUIDs in the authority. VM2 rejects missing, additional
+or self-managed accounts, study mode and limits beyond founder authority.
+The policy and both final role signatures bind the complete configuration.
+
+```json
+{
+  "pool": {
+    "gross_cents": 2500,
+    "loss_cents": 150,
+    "sleeves": {
+      "<agent-1-uuid>": {"gross_cents": 1500, "loss_cents": 80},
+      "<agent-2-uuid>": {"gross_cents": 1500, "loss_cents": 80}
+    },
+    "tighten_cents": 50,
+    "suspend_cents": 100,
+    "tightened_bps": 5000,
+    "cooldown_seconds": 60
+  }
+}
+```
+
+A sleeve is an agent's maximum share of the common exposure and loss
+budget. These are fixed founder-approved limits over separate virtual
+accounts. There is no cash transfer or automatic optimizer. A shared
+constraint can couple agents' outcomes. Omit the pool for isolated performance
+comparisons. A one-member pool can use the same monitoring controls.
+
+VM1 applies the sleeve to lot sizing and rechecks on repricing. The first
+working event enters VM2 under the common PostgreSQL review lock. VM2
+charges the entire sleeve before acknowledging the order. A competing order
+may be denied even when a smaller order could have fit. Opposite directions
+and different assets receive no diversification credit. All agents in the
+pool count as one correlated cluster. Denied ordinary entries get a signed
+veto. A protective exit remains available during a journal outage.
+
+VM2 commits its portfolio receipt and the canonical execution together.
+VM1 must persist and verify an event-bound portfolio acknowledgement before
+an ordinary fill. Retries return the same decision. Reservations survive
+partial fills, process loss and elapsed deadlines. Only the canonical flat
+event with no pending quantity releases the sleeve. Inspect unresolved
+receipts and replay the journal before restarting. Never clear reservations
+by editing SQLite or PostgreSQL. A reservation interrupted before submission
+blocks the shutdown seal and requires reconciliation.
+
+VM2 reassesses on every execution update and on the first supervisor
+heartbeat of each UTC day. Offline services cannot run the daily check
+until heartbeat resumes. Drawdown sums each member's nonnegative decline
+from its own peak using available marks. A threshold breach lowers the
+gross and loss ceilings to the approved fraction. Severe drawdown, expiry
+or a protective shock such as disconnect, journal loss or margin breach
+suspends entries. VM1 also enforces the watchdog locally. Stale control
+health blocks pooled increases and the existing protection path requires
+fresh depth for a simulated exit. Reserved amounts stay visible even when
+they exceed newly tightened limits.
+
+Review the trigger, change, earliest review time, remaining exposure and
+latest portfolio digest in Mission Control. Cooldown never restores limits.
+For recovery, resolve the cause, reconcile all accounts and check that
+aggregate drawdown is below the first threshold. Only the authenticated
+founder can POST /v1/arm-a/risk/pool/{review}/restore/{portfolio_digest}
+before expiry after cooldown. This restores the original ceiling only.
+A local emergency stop or halted book remains latched.
+
+## Paper shutdown and interruption evidence
+
+ARM-RISK-010 checks an existing registered comparison trio of baseline
+Architect, challenged Architect and independent self-managed control.
+Run the following in a clean pinned Bulletproof checkout with test dependencies
+to exercise synthetic partial fills, restart before acknowledgement,
+disconnect, stale quotes, quota loss, missing journal and manual stop.
+
+    PYTHONPATH=src:. python scripts/arm_risk_drills.py
+
+For operating evidence, retain all three private journals. Drain each agent,
+wait for protection and journal synchronization, and check flat balances
+and zero pending decisions and orders. After expiry, use Emergency Stop,
+verify the STOP latch and stop the runner, watcher and feed for the account.
+Never interrupt monitoring of an open position to obtain a seal.
+
+From each private working directory, with the supervisor's environment,
+an installed Bulletproof test runtime and a clean pinned BT_ROOT, run the
+absolute path to worker/scripts/arm_risk_certify.py. The command takes
+exclusive service locks, checks the stopped and expired book, runs offline
+fault injection in temporary directories and emits a signed VM1 shutdown
+record. Preserve the JSON for each account. Synthetic drills establish
+simulator behavior only. Host-level outage and service-manager behavior
+still require operational verification.
+
+POST the JSON array of all three records to the authenticated founder endpoint
+/v1/arm-a/risk/certify/{self_managed_comparison_digest}. An empty array
+records an assessment of outstanding blockers. VM2 checks registered peers,
+source pins, VM1 seals, decision and risk completeness, execution chains,
+net balances, closures and any shared portfolio. A managed book without a
+closed episode leaves the assessment inconclusive. Never force a trade to
+pass the gate. The control may abstain. Mission Control displays the evidence
+and blockers. Even paper_reconciled provides no broker, funding, demo or live
+rights. VPS1 qualification, demo authorization and LIVE-001 are separate.
+The self-managed control is permanently excluded from promotion.
