@@ -60,7 +60,7 @@ class Authority(Contract):
     start_ms: Clock
     end_ms: Clock
     hold_seconds: Amount
-    products: list[Symbol] = Field(min_length=1, max_length=8)
+    products: list[Symbol] = Field(min_length=1, max_length=100)
     margin: Literal["isolated", "cross"]
     venue_leverage: int = Field(strict=True, ge=1, le=10)
     ceiling_bps: Factor

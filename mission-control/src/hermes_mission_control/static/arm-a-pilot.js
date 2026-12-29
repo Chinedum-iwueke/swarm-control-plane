@@ -104,6 +104,7 @@
     el("details").textContent=s?.mandate ? [s.objective,"Virtual USDT "+s.endowment/100,
       s.cohort==="self_managed"?"Self-managed · No top-ups · 1× · "+(s.execution?.halt||"isolated"):"",
       s.registry?"Managed policy "+s.registry:"",s.registry?remaining(s.remaining,s.now_ms,s.max_age):"",sizing(s.sizing),
+      ...(s.discovery?.groups ? [Object.entries(s.discovery.groups).map(([k,v])=>k+" "+v.length).join(" · ")+(s.discovery.requested?" · Inspect "+s.discovery.requested:"")] : []),
       "Last review coverage "+s.coverage.length+"/"+s.universe.length+(s.coverage_ms?" at "+stamp(s.coverage_ms):""),
       "Initial margin "+(s.margin.initial_margin??"—"),"Maintenance "+(s.margin.maintenance??"—"),"Headroom "+(s.margin.headroom??"—"),
       "Funding "+(s.execution?.funding??"—"),"Last veto "+(s.veto_reasons.join(", ")||"—"),

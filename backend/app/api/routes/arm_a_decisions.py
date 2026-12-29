@@ -23,7 +23,7 @@ from app.schemas.arm_a_decision import (
     Reconsidered,
     Reserve,
 )
-from app.services.arm_a_attention import advance, current
+from app.services.arm_a_attention import advance, current, project
 from app.services.arm_a_fleet import lanes, session_scope
 from app.services.quantitative_receipt import _digest
 
@@ -226,7 +226,12 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             check(
                 len(body.positions) <= 1
                 and set(body.positions) == set(review.event["watch"]["positions"])
-                and {m["listing"] for m in review.event["seen"]} == set(terms.listings)
+                and set(body.positions) <= {m["listing"] for m in review.event["seen"]}
+                and (
+                    len(terms.listings) > 8
+                    or {m["listing"] for m in review.event["seen"]}
+                    == set(terms.listings)
+                )
             )
         challenge = experiment.challenge
         if challenge:
@@ -271,6 +276,16 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         "remaining_calls": terms.max_calls - calls,
         "remaining_cost_cents": terms.max_cost_usd_cents - spent - cost,
     }
+    if experiment and len(terms.listings) > 8:
+        context["discovery"] = review.event.get("discovery", {})
+        allowed = set(terms.listings)
+        context["comparison_market"] = [
+            project(x, "depth")
+            for x in frame.rows
+            if x.listing_id in allowed
+            and x.state == "fresh"
+            and x.stream == "subscribed"
+        ]
     if experiment:
         if experiment.timing:
             check(0 <= now - active["origin"] <= terms.max_quote_age_ms)
@@ -564,6 +579,15 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
                             raise ValueError("Missing or late review")
                         answer, debate = reviewed_answer(raw, c, now)
                         status = "journaled" if grounded(answer, c, now) else "invalid"
+                        if status == "journaled" and c.get("discovery"):
+                            name, separator, _ = answer.review_trigger.partition(" | ")
+                            symbol = name.removeprefix("Inspect ")
+                            if (
+                                separator
+                                and name.startswith("Inspect ")
+                                and symbol in c["discovery"]["eligible"]
+                            ):
+                                state["investigate"] = "bybit:linear:" + symbol
                     except ValueError:
                         status = "invalid"
     audit = {}

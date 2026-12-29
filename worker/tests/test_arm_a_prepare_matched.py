@@ -112,3 +112,19 @@ def test_queue_conflict_cannot_signal_observer_readiness(tmp_path):
         )
         assert observer.cycle(*args) is False
         assert observer.cycle(*args) is True
+
+
+def test_model_only_receives_selected_detail():
+    from arm_a_decide import bound_attention
+
+    context = dict(
+        comparison_market=list(range(100)),
+        discovery={"eligible": ["BTCUSDT"]},
+        market=[{"listing": "a"}],
+        account=dict(rules={"a": 1, "b": 2}),
+    )
+    payload = bound_attention(dict(context), context)
+    assert "comparison_market" not in payload and payload["account"]["rules"] == {
+        "a": 1
+    }
+    assert len(context["account"]["rules"]) == 2

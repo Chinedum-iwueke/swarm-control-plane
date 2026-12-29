@@ -138,6 +138,13 @@ def card(db, row, pins):
             if log
             else [],
             "coverage_ms": log.at_ms if log else None,
+            "discovery": {
+                k: v
+                for k, v in (log.event.get("discovery") or {}).items()
+                if k in ("stamp", "groups", "requested")
+            }
+            if log
+            else None,
             "last": pick(last["answer"] or {}, "action", "listing", "forecast")
             if last
             else None,
@@ -505,7 +512,7 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
 @router.get("/risk-policies")
 def risk_policies(db: DB):
     """Read-only projection. Missing signatures remain visible and never confer authority."""
-    from app.api.routes import arm_risk, arm_risk_pool, arm_risk_exam
+    from app.api.routes import arm_risk, arm_risk_exam, arm_risk_pool
 
     event = arm_risk.Event
     at = pilot.millis()

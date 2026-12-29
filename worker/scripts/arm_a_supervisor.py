@@ -131,7 +131,7 @@ def feed_required(status, state):
     )
 
 
-def observer_ready(book):
+def observer_ready(book, listing=None):
     """New flat fleet decisions need both authenticated data and a working VM2 queue."""
     if not os.getenv("ARM_A_SHARED_FRAME"):
         return True
@@ -144,11 +144,14 @@ def observer_ready(book):
     if not isinstance(quotes, dict):
         return False
     stamp = now()
-    for symbol in book.terms["bybit_linear_perpetual"]:
-        quote = quotes.get("bybit:linear:" + symbol)
-        if type(quote) is not int or not 0 <= stamp - quote <= age:
-            return False
-    return True
+    symbols = book.terms["bybit_linear_perpetual"]
+    covered = {
+        "bybit:linear:" + s
+        for s in symbols
+        if type(quotes.get("bybit:linear:" + s)) is int
+        and 0 <= stamp - quotes["bybit:linear:" + s] <= age
+    }
+    return len(covered) >= min(10, len(symbols)) and (not listing or listing in covered)
 
 
 def wake_available(status, limit):
@@ -189,9 +192,19 @@ def feed(book):
             raise InterruptedError
         try:
             state = head(book)
-            stamp, _ = book._quote(
-                frame, now(), state["listing"] if exposed(state) else None
-            )
+            listing = state["listing"] if exposed(state) else None
+            if not listing and len(book.symbols) > 8:
+                listing = max(
+                    (
+                        r
+                        for r in frame["receipt"]["result"]["rows"]
+                        if r["listing_id"] in book.terms_listings
+                        and r["stream"] == "subscribed"
+                        and r["state"] == "fresh"
+                    ),
+                    key=lambda r: r["quote"]["exchange_time"],
+                )["listing_id"]
+            stamp, _ = book._quote(frame, now(), listing)
         except (ValueError, KeyError, TypeError, ArithmeticError):
             return
         write(FRAME, frame)
@@ -520,7 +533,9 @@ class Runner:
                 for k in ("quantity", "remaining", "entry", "net", "episode")
             ):
                 raise ValueError("Account changed during decision")
-            if not exposed(state) and not observer_ready(self.book):
+            if not exposed(state) and not observer_ready(
+                self.book, record["answer"]["listing"]
+            ):
                 raise ValueError("Reflection unavailable before entry")
             proof = self.book.preflight(frame, qualification(self.book), now())
             remember(frame)

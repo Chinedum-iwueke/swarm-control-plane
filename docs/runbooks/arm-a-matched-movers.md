@@ -71,3 +71,34 @@ each challenge arm, then compare the matched books against cash. Preserve
 missing observations and compare only common eligible observations with
 coverage disclosed. Avoid treating five agents as five independent markets.
 No automated promotion. See arm-a-006, 007, 008, 008a, 008c and arm-risk.
+
+## Expanded discovery release
+
+Add --dynamic to the preparation command for a 100-contract draft. This mode
+supersedes the eight-symbol filters above. Screen every listed, trading linear
+USDT perpetual with usable public fields. A single point-in-time scan produces
+five independent top-20 lists. Gainers and losers use signed 24-hour change.
+Volatility uses the 24-hour high-low range relative to the low. Anomalies use
+turnover divided by open interest value, multiplied by one plus spread in
+basis points and divided by one plus the square root of two-sided touch depth
+in USDT. Liquidity uses the geometric mean of turnover and depth divided by
+one plus spread. These are cross-sectional proxies. Resolve ties by listing ID.
+Interleave the rankings and backfill overlaps to 100 unique contracts.
+
+The standalone ARM-A-002 collector with --dynamic rotates subscriptions every
+minute. In a matched run pin the approved union via ARM_A_SHARED_SYMBOLS.
+Broader ranks refresh with each REST scan. Never rotate away an open position
+or change an approved environment in place. Require continuous competency
+for more than eight symbols. Re-screen, requalify and reconfirm before changing
+the executable union. A new signed shortlist does not expand a mandate.
+
+Flat scans require at least ten timely eligible observations for a large book.
+Only 20 detailed listings reach each decision. Positions take priority, then
+a requested listing and a rotating exploration slot. Use the review_trigger
+prefix `Inspect SYMBOL | ` followed by the ordinary review trigger. A fresh
+out-of-book detail occupies one of those slots on the next scan as research
+only. Missing observations remain missing. Keep the complete comparison
+snapshot separately in the journal, including coverage gaps. No desk may
+act on an out-of-book result. The qualification transport prefix /qualification
+is reserved for a separate registered worker credential for the ordinary
+capacity permit. The trading lane retains its mandate-specific pilot permit.

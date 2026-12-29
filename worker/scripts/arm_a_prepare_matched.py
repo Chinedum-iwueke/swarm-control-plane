@@ -219,7 +219,34 @@ def draft(symbols):
     )
 
 
-def prepare(out, key):
+def expanded(rows, page, stamp):
+    from bt.institutional.arm_a_discovery import rank
+
+    ticks = {t["symbol"]: t for t in page["list"]}
+    if len(ticks) != len(page["list"]):
+        raise ValueError("duplicate ticker")
+    board = rank(rows, ticks, stamp)
+    if len(board["monitored"]) != 100:
+        raise ValueError("incomplete discovery")
+    picks = []
+    for k in board["monitored"]:
+        s = rows[k]["symbol"]
+        t = ticks[s]
+        bid, ask = positive(t["bid1Price"]), positive(t["ask1Price"])
+        picks.append(
+            dict(
+                symbol=s,
+                ask=str(ask),
+                revision=rows[k]["revision"],
+                groups=[name for name, group in board["groups"].items() if k in group],
+                move_pct=str(100 * D(t["price24hPcnt"])),
+                spread_bps=str(20000 * (ask - bid) / (ask + bid)),
+            )
+        )
+    return picks, board
+
+
+def prepare(out, key, dynamic=False):
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     with vps1() as feed:
         c = Coverage()
@@ -229,7 +256,10 @@ def prepare(out, key):
         page, stamp = c._get(feed, "tickers", {"category": "linear"})
         if page.get("nextPageCursor"):
             raise ValueError("incomplete tickers")
-        picks = select(c.rows, page["list"])
+        if dynamic:
+            picks, board = expanded(c.rows, page, stamp)
+        else:
+            picks = select(c.rows, page["list"])
         symbols = [p["symbol"] for p in picks]
         snapshot = capture(feed, symbols, millis, key)
     env = environment(snapshot, picks)
@@ -241,6 +271,9 @@ def prepare(out, key):
         inventory_count=len(c.rows),
         tickers_count=len(page["list"]),
     )
+    if dynamic:
+        plan["discovery"] = board
+        plan["version"] = "arm-a-discovery-v1"
     proof = validate_snapshot(snapshot, env, symbols, digest(plan), millis, key)
     for name, data in dict(
         plan=plan,
@@ -260,5 +293,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--key-file", type=Path, required=True)
+    parser.add_argument("--dynamic", action="store_true")
     args = parser.parse_args()
-    prepare(args.output, args.key_file.read_bytes().strip())
+    prepare(args.output, args.key_file.read_bytes().strip(), args.dynamic)
