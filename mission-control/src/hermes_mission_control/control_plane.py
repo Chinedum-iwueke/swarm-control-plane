@@ -1147,6 +1147,11 @@ class ControlPlaneClient:
     async def intervention_target(self, task_id: str):
         return await self._request("GET", f"/v1/research/alpha-campaigns/intervention-targets/{task_id}")
 
+    async def discovery_intervention(self, cycle_id: str, payload: dict):
+        return await self._request(
+            "POST", f"/v1/research/alpha-campaigns/discovery-cycles/{cycle_id}/interventions", json=payload
+        )
+
     async def campaign_operation(self, campaign_id: str, payload=None, *, intervention=False):
         path = f"/v1/research/alpha-campaigns/{campaign_id}/"
         if payload is None:

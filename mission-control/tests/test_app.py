@@ -1368,6 +1368,23 @@ def test_chat_mandates_require_explicit_approval(settings: MissionControlSetting
         assert approvals == [("pending", payload)]
 
 
+def test_discovery_intervention_requires_founder_intent(settings):
+    calls = []
+
+    class Plane(FakeControlPlane):
+        async def discovery_intervention(self, cycle_id, payload):
+            calls.append((cycle_id, payload))
+            return {"execution_authority": False}
+
+    cycle = "00000000-0000-4000-8000-000000000001"
+    path = f"/api/research/discovery-cycles/{cycle}/interventions"
+    with TestClient(create_app(settings, control_plane=Plane())) as client:
+        assert client.post(path, json={}).status_code == 403
+        response = client.post(path, json={}, headers={"X-Hermes-Intent": "founder-action"})
+        assert response.json() == {"execution_authority": False}
+        assert calls == [(cycle, {})]
+
+
 def test_interface_compression_keeps_events_and_api_separate(settings):
     with TestClient(create_app(settings, control_plane=FakeControlPlane())) as client:
         for path in ("/", "/static/app.js", "/static/styles.css", "/static/graph-explorer.js"):

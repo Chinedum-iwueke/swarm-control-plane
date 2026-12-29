@@ -16,7 +16,7 @@ from app.models.alpha_campaign import (
     AlphaCampaignEvent as Event,
 )
 from app.services.graph import digest_document
-from app.services.research_learning import ASSISTED, HEX
+from app.services.research_learning import ASSISTED, HEX, discovery_reports
 from app.services.task_observation import execution_observation
 
 MODE = "research_mode_changed"
@@ -277,6 +277,8 @@ def snapshot(db, campaign):
         .order_by(Event.created_at.desc())
         .limit(12)
     )
+    recent = list(reports) + list(db.scalars(discovery_reports(campaign.id).limit(12)))
+    recent.sort(key=lambda e: (e.created_at, e.event_digest), reverse=True)
     return {
         "mode": mode_of(event),
         "revision": event.event_digest if event else None,
@@ -301,7 +303,8 @@ def snapshot(db, campaign):
             for s in campaign.specification.get("research_queue", [])
         ],
         "reports": [
-            {**e.payload, "campaign_id": e.campaign_id, "recorded_at": e.created_at}
-            for e in reports
+            {**e.payload, "campaign_id": getattr(e, "campaign_id", campaign.id),
+             "event_digest": e.event_digest, "recorded_at": e.created_at}
+            for e in recent[:12]
         ],
     }

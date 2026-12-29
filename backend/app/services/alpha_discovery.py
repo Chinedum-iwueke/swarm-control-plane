@@ -64,7 +64,7 @@ from app.services.alpha_campaign import (
 from app.services.alpha_data_admission import register_selected_panel_receipt
 from app.services.alpha_coverage_policy import discovery_panels, coverage_window
 from app.services.economic_discovery import economic_slate
-from app.services.research_learning import correction_reminders, recent_lessons, validate_recall
+from app.services.research_learning import ASSISTED, correction_reminders, recent_lessons, validate_recall
 from app.contracts import discovery_reasoning
 from app.services.authority import resolve_authority
 from app.services.discovery_portfolio import register_portfolio
@@ -144,7 +144,9 @@ def _event(
     kind: str,
     payload: dict,
     cycle: AlphaDiscoveryCycle | None = None,
-) -> None:
+    *,
+    actor: str = "alpha-continuous-director",
+) -> AlphaDiscoveryEvent:
     db.scalar(
         select(AlphaResearchMandate.id)
         .where(AlphaResearchMandate.id == mandate.id)
@@ -164,22 +166,22 @@ def _event(
         "cycle_id": str(cycle.id) if cycle else None,
         "sequence": sequence,
         "event_type": kind,
-        "actor": "alpha-continuous-director",
+        "actor": actor,
         "payload": payload,
         "previous_digest": previous,
     }
-    db.add(
-        AlphaDiscoveryEvent(
-            mandate_id=mandate.id,
-            cycle_id=cycle.id if cycle else None,
-            sequence=sequence,
-            event_type=kind,
-            actor="alpha-continuous-director",
-            payload=payload,
-            previous_digest=previous,
-            event_digest=digest_document(document),
-        )
+    event = AlphaDiscoveryEvent(
+        mandate_id=mandate.id,
+        cycle_id=cycle.id if cycle else None,
+        sequence=sequence,
+        event_type=kind,
+        actor=actor,
+        payload=payload,
+        previous_digest=previous,
+        event_digest=digest_document(document),
     )
+    db.add(event)
+    return event
 
 
 def _admitted_bindings(db: Session, payload: AlphaResearchMandateCreate) -> list[dict]:
@@ -3263,8 +3265,10 @@ def _recover_premature_cycle_completion(db, mandate, moment):
         or mandate.trial_count >= mandate.budget["maximum_total_trials"]
     ):
         return
+    # Reporting assistance is not a lifecycle transition.
     last = db.scalar(select(AlphaDiscoveryEvent).where(
-        AlphaDiscoveryEvent.mandate_id == mandate.id
+        AlphaDiscoveryEvent.mandate_id == mandate.id,
+        AlphaDiscoveryEvent.event_type != ASSISTED,
     ).order_by(AlphaDiscoveryEvent.sequence.desc()).limit(1))
     if last is None or last.event_type != "mandate_budget_exhausted":
         return

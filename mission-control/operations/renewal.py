@@ -30,7 +30,7 @@ from app.services.workload_identity import (
 from fastapi import HTTPException
 from sqlalchemy import func, select, text
 
-HELD = {"vm1-fleet-observer", "vm2-fleet-observer"}
+HELD: set[str] = set()
 ACTOR = "mission-control-renewal"
 WAIT = timedelta(seconds=180)
 
@@ -66,6 +66,8 @@ def subject(db, slug):
     c = credentials[0]
     w = db.get(WorkloadIdentity, c.workload_identity_id, with_for_update=True)
     require(w and w.agent_id == a.id, "missing_binding")
+    if slug in {"vm1-fleet-observer", "vm2-fleet-observer"}:
+        require(w.scopes == ["fleet:write"], "fleet_scope_drift")
     return a, c, w
 
 

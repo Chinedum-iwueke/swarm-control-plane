@@ -2,6 +2,71 @@
 (() => {
   const root = document.getElementById("paper-pilot");
   if (!root) return;
+  // Keep the stop controls in the shell. Mount the roster and review panels around them.
+  root.querySelector("[data-pilot=stop]").parentElement.insertAdjacentHTML("beforebegin", `
+    <div class="paper-scroll"><table class="paper-fleet">
+      <thead><tr><th>Agent</th><th>State</th><th>Position</th><th>Net USDT</th><th>Fees</th><th>Vetoes</th><th>Reviews</th></tr></thead>
+      <tbody id="paper-roster"></tbody>
+    </table></div>
+    <div class="paper-toolbar">
+      <button class="secondary" data-group="start" type="button" disabled>Start eligible</button>
+      <button class="secondary" data-group="pause" type="button" disabled>Pause running</button>
+      <button class="secondary" data-group="drain" type="button" disabled>Drain all</button>
+    </div>
+    <p class="heading-context">Separate virtual accounts. Concurrent observations may share market conditions.</p>
+    <p id="paper-state" role="status">Connecting to VM2…</p>
+    <div class="metric-row" id="paper-health"></div>
+    <p id="paper-account"></p>
+  `);
+  document.getElementById("paper-message").insertAdjacentHTML("beforebegin", `
+    <p class="heading-context">Pause blocks new decisions. Protection stays active. Drain requests a protective exit and retires this mandate. Emergency Stop locks this mandate and requests a protective exit on fresh depth.</p>
+    <p id="paper-details"></p>
+    <details id="paper-config">
+      <summary>Configure objective</summary>
+      <label>Objective<textarea id="paper-objective" maxlength="1000" rows="3"></textarea></label>
+      <fieldset id="paper-control-builder" hidden>
+        <legend>Slot five · fixed virtual endowment</legend>
+        <p>Use the Architect baseline’s clock, venue and model budget. This agent chooses its own allocation and risk plan. No top-ups, critic or Architect advice.</p>
+        <label>Baseline mandate digest<input id="paper-template" maxlength="64"></label>
+        <label>New portfolio UUID<input id="paper-portfolio" maxlength="36"></label>
+        <label>Agent competency digest<input id="paper-exam" maxlength="64"></label>
+        <button id="paper-build" class="secondary" type="button">Build self-managed draft</button>
+      </fieldset>
+      <label>Mandate settings · JSON<textarea id="paper-terms" rows="9" spellcheck="false"></textarea></label>
+      <fieldset id="paper-audit" hidden>
+        <legend>Independent challenge</legend>
+        <label><input type="checkbox" id="paper-critic"> Sample flat decisions for one review and one reconsideration</label>
+        <div class="paper-toolbar">
+          <label>Rate (basis points)<input type="number" id="paper-rate" min="1" max="10000" step="1"></label>
+          <label>Review timeout (ms)<input type="number" id="paper-timeout" min="1"></label>
+          <label>Extra cost ceiling (USD cents)<input type="number" id="paper-extra" min="1"></label>
+        </div>
+        <small>5,000 basis points selects about half. Both groups retain self-criticism. All calls share the decision deadline. Protection continues independently.</small>
+      </fieldset>
+      <button id="paper-preview" class="secondary" type="button">Preview mandate</button>
+      <p id="paper-interpretation" role="status"></p>
+    </details>
+    <div class="paper-toolbar">
+      <label>Episode <select id="paper-episodes"></select></label>
+      <button class="text-button" id="paper-open" type="button">Inspect episode</button>
+    </div>
+    <section id="paper-replay" aria-label="Paper episode" hidden></section>
+    <details id="paper-policies">
+      <summary>Risk Architect · authority and independent review</summary>
+      <button id="paper-policy-refresh" class="text-button" type="button">Refresh policies</button>
+      <div id="paper-policy-results" aria-live="polite"></div>
+    </details>
+    <details id="paper-audits">
+      <summary>Retrospective audits</summary>
+      <button id="paper-audit-refresh" class="text-button" type="button">Refresh audits</button>
+      <div id="paper-audit-results" aria-live="polite"></div>
+    </details>
+    <details id="paper-comparisons">
+      <summary>Prospective comparisons · 30 days</summary>
+      <button id="paper-compare-refresh" class="text-button" type="button">Refresh comparisons</button>
+      <div id="paper-results" aria-live="polite"></div>
+    </details>
+  `);
   const el = name => document.getElementById("paper-" + name);
   const button = name => root.querySelector('[data-pilot="' + name + '"]');
   const node = (tag,text) => {

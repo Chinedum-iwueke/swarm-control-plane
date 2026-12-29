@@ -17,7 +17,7 @@ STATE = Path(
 )
 INVENTORY = json.loads((ROOT / "inventory.json").read_text())
 DAY = 86400
-HELD = {"vm1-fleet-observer", "vm2-fleet-observer"}
+HELD: set[str] = set()
 
 
 def stamp(t):

@@ -19,6 +19,7 @@ CHECKS = (
     "define_replay_and_rounding",
     "check_support_and_partition_lengths",
     "specify_rival_and_discriminator",
+    "verify_delivery_capacity",
 )
 
 
@@ -90,7 +91,21 @@ def save(path, data):
 
 def begin(task, files):
     target = request("intervention-targets/" + str(task))
-    if str(task) != target["id"] or not target["source_candidate_digest"]:
+    if target.get("binding_scope") == "discovery":
+        valid = target.get("status") == "failed" and all(
+            target.get(k)
+            for k in (
+                "mandate_id",
+                "mandate_digest",
+                "cycle_id",
+                "cycle_digest",
+                "discovery_stage",
+                "plan_digest",
+            )
+        )
+    else:
+        valid = target.get("source_candidate_digest")
+    if str(task) != target["id"] or not valid:
         raise ValueError("Unexpected task binding.")
     root = Path.cwd().resolve()
     before = snapshot(root, files)
@@ -151,12 +166,9 @@ def prepare(directory, start, args):
     t = start["target"]
     report = {
         "intervention_id": directory.name,
-        "expected_campaign_digest": t["campaign_digest"],
         "expected_plan_digest": t["plan_digest"],
         "expected_attempt": t["attempt_count"],
         "task_id": t["id"],
-        "source_candidate_id": t["source_candidate_id"],
-        "source_candidate_digest": t["source_candidate_digest"],
         "before_digest": fingerprint(start["before"]),
         "after_digest": fingerprint(receipt["after"]),
         "test_receipt_digest": fingerprint(receipt),
@@ -167,6 +179,26 @@ def prepare(directory, start, args):
         "kind": args.kind,
         "operator_seconds": args.seconds,
     }
+    if t.get("binding_scope") == "discovery":
+        stage = (
+            "representation"
+            if t["discovery_stage"] == "representation"
+            else "discovery"
+        )
+        if args.stage != stage:
+            raise ValueError(f"Use --stage {stage} for this discovery task.")
+        report.update(
+            mandate_id=t["mandate_id"],
+            expected_mandate_digest=t["mandate_digest"],
+            expected_cycle_digest=t["cycle_digest"],
+            discovery_stage=t["discovery_stage"],
+        )
+    else:
+        report.update(
+            expected_campaign_digest=t["campaign_digest"],
+            source_candidate_id=t["source_candidate_id"],
+            source_candidate_digest=t["source_candidate_digest"],
+        )
     if args.check:
         report["discovery_check"] = args.check
     if not (
@@ -239,8 +271,12 @@ def main():
         body = prepare(directory, start, args)
         save(path, body)
     body = json.loads(path.read_text())
-    cid = UUID(start["target"]["campaign_id"])
-    ack = request(f"campaigns/{cid}/interventions", body)
+    target = start["target"]
+    if target.get("binding_scope") == "discovery":
+        endpoint = f"discovery-cycles/{UUID(target['cycle_id'])}/interventions"
+    else:
+        endpoint = f"campaigns/{UUID(target['campaign_id'])}/interventions"
+    ack = request(endpoint, body)
     if not ack.get("event_digest") or ack.get("execution_authority") is not False:
         raise ValueError("Missing ledger acknowledgement. Inspect before retry.")
     save(directory / "ack.json", ack)

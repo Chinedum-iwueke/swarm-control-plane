@@ -21,6 +21,23 @@ const root = path.resolve(__dirname, "../src/hermes_mission_control/static");
       await page.waitForSelector("#work.active .conversation-list-item",{state:"attached"});
       assert.equal(await page.locator("#close-inspector").count(),1);
       assert.equal(await page.locator("#graph, #library-reader").count(),0);
+      // Exercise the real composer against an isolated list response.
+      const writes = [];
+      page.on("request", req => { if (req.method() === "POST") writes.push(req.url()); });
+      await page.route("**/api/conversations", route => route.fulfill({json: []}));
+      assert.equal(await page.locator("#intake-dialog, #intake-form").count(), 0);
+      for (const view of ["command","missions","tasks","proposals"]) {
+        await page.locator('.nav-item[data-view="'+view+'"]').click();
+        await page.evaluate(() => { state.demo = false; });
+        const loaded = page.waitForResponse("**/api/conversations");
+        await page.locator("#"+view+" [data-new-request]").click();
+        await loaded;
+        await page.waitForSelector("#work.active #conversation-message:enabled:focus");
+        assert.equal(await page.locator("#conversation-title").textContent(), "New thread");
+        assert.equal(new URL(page.url()).searchParams.get("view"), "work");
+        await page.evaluate(() => { state.demo = true; });
+      }
+      assert.deepEqual(writes, []);
       await page.locator('[data-view="knowledge"]').click();
       await page.locator("#research-tab-explore").click();
       await page.waitForSelector("#graph svg");

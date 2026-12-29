@@ -124,10 +124,12 @@ document.querySelectorAll(".nav-item").forEach((button) => {
 document.querySelectorAll("[data-navigate]").forEach((button) => {
   button.addEventListener("click", () => navigate(button.dataset.navigate));
 });
-document.querySelectorAll(".open-intake-copy").forEach((button) => {
-  button.addEventListener("click", () => openIntake(button.textContent.includes("mission") ? "mission" : "task"));
+document.querySelectorAll("[data-new-request]").forEach((button) => {
+  button.addEventListener("click", () => {
+    navigate("work");
+    createConversation();
+  });
 });
-document.getElementById("open-intake").addEventListener("click", () => openIntake("task"));
 document.getElementById("refresh").addEventListener("click", loadDashboard);
 document.getElementById("refresh-activity").addEventListener("click", loadDashboard);
 document.getElementById("refresh-workflows").addEventListener("click", () => loadWorkflows({ refresh: true }));
@@ -225,25 +227,6 @@ document.addEventListener("keydown", (event) => {
     openGlobalSearch();
   }
   if (event.key === "Escape") closeInspector();
-});
-
-document.getElementById("intake-form").addEventListener("submit", async (event) => {
-  if (event.submitter?.value === "cancel") return;
-  event.preventDefault();
-  if (state.demo) return toast("Actions are disabled in demonstration mode.");
-  const form = new FormData(event.target);
-  const payload = {
-    kind: form.get("kind"),
-    project: form.get("project"),
-    title: form.get("title"),
-    objective: form.get("objective"),
-    risk_level: Number(form.get("risk_level")),
-    acceptance_criteria: String(form.get("criteria")).split("\n").map((item) => item.trim()).filter(Boolean),
-  };
-  await mutate("/api/intake", payload, "Founder request submitted.");
-  document.getElementById("intake-dialog").close();
-  event.target.reset();
-  await loadDashboard();
 });
 
 document.getElementById("decision-form").addEventListener("submit", async (event) => {
@@ -1105,12 +1088,6 @@ function navigateResearchTabs(event, current) {
   setResearchMode(tabs[index].dataset.researchMode, { focus: true });
 }
 
-function openIntake(kind) {
-  const dialog = document.getElementById("intake-dialog");
-  dialog.querySelector("[name=kind]").value = kind;
-  dialog.showModal();
-}
-
 function applyDashboardPatch(previous, response) {
   if (!response.patch_base) return response;
   if (response.patch_base !== previous?.projection_version) throw new Error("Dashboard revision changed");
@@ -1132,7 +1109,7 @@ async function loadDashboard({ silent = false, incremental = false } = {}) {
   state.dashboardLoading = true;
   if (!silent) setLoading(true);
   try {
-    if (!state.demo) {
+    if (!state.demo && !state.dashboard) {
       document.getElementById("health").textContent = "Contacting control plane · freshness not yet verified";
       document.getElementById("health-dot").classList.remove("ok");
     }
@@ -1196,7 +1173,7 @@ function startOverviewEvents() {
     queueOverviewRefresh(event);
   });
   source.addEventListener("overview.unavailable", () => {
-    state.dashboardRefreshError = "Live dashboard updates unavailable";
+    state.replayUnavailable = true;
     renderConnectionStatus();
     renderSnapshotAge();
     document.dispatchEvent(new CustomEvent("institution.transport", {detail:"disconnected"}));
@@ -1204,6 +1181,7 @@ function startOverviewEvents() {
   source.addEventListener("overview.cursor_expired", () => {
     document.dispatchEvent(new CustomEvent('institution.transport', {detail:'reset'}));
     state.overviewEventCursor = null;
+    state.replayUnavailable = true;
     queueOverviewRefresh();
   });
   source.onerror = () => {
@@ -4042,66 +4020,109 @@ function dashboardFreshness(provenance, now, failed) {
   if (failed) return "unavailable";
   const generated = Date.parse(provenance?.generated_at);
   if (!Number.isFinite(generated) || generated > now) return "unknown";
-  if (now - generated >= (provenance.freshness_threshold_seconds || 45) * 1000) return "stale";
-  let result = provenance.freshness || "unknown";
-  for (const source of Object.values(provenance.sources || {})) {
-    if (source.freshness === "stale" || Date.parse(source.expires_at) <= now) return "stale";
-    if (result === "current" && source.freshness !== "current") result = "partial";
+  const limit = (provenance.freshness_threshold_seconds || 45) * 1000;
+  return now - generated >= limit ? "stale" : "current";
+}
+
+function sourceHealth(data, now) {
+  return Object.entries(data?.provenance?.sources || {}).map(([key, source]) => {
+    const expired = Date.parse(source.expires_at) <= now;
+    const status = expired ? "stale" : source.freshness || "unknown";
+    const venues = data.execution_telemetry?.venues;
+    const historical = key === "execution_telemetry" && status === "stale" &&
+      Array.isArray(venues) && venues.length > 0 && venues.every(row =>
+        row?.environment === "demo" && Date.parse(row.observed_at) + source.freshness_threshold_seconds * 1000 <= now);
+    return {key, source, status: historical ? "historical demo" : status};
+  });
+}
+
+function observationIssues(key, data, seconds, now) {
+  const issues = [];
+  function check(name, timestamp, signal) {
+    const time = Date.parse(timestamp);
+    if (Number.isFinite(time) && time <= now && now - time < seconds * 1000) return;
+    const reason = !Number.isFinite(time) ? "missing" : time > now ? "future timestamp" : "overdue";
+    issues.push([name, signal, reason, timestamp].filter(Boolean).join(" · "));
   }
-  return result;
+  if (key === "agents" && Array.isArray(data.agents)) {
+    for (const agent of data.agents) {
+      if (agent?.is_enabled === false || !["busy","running","executing","idle","degraded"].includes(agent?.status)) continue;
+      check(agent.slug, agent.last_heartbeat_at, "heartbeat");
+    }
+  } else if (key === "fleet_health" && Array.isArray(data.fleet_health?.machines)) {
+    for (const machine of data.fleet_health.machines) check(machine?.machine, machine?.last_observed_at, "probe");
+  } else if (key === "execution_telemetry" && Array.isArray(data.execution_telemetry?.venues)) {
+    for (const row of data.execution_telemetry.venues) check([row?.venue, row?.environment].join(" "), row?.observed_at, "receipt");
+  }
+  return issues;
+}
+
+function streamState(session) {
+  if (session.overviewPollingFallback) return "Polling";
+  if (session.replayUnavailable) return "Replay unavailable";
+  return session.overviewEventSource?.readyState === 1 ? "Stream connected" : "Connecting";
 }
 
 function renderSnapshotAge() {
   const element = document.getElementById("snapshot-age");
   if (!element) return;
-  if (!state.dashboardFetchedAt) {
-    element.textContent = "Waiting for live state";
-    return;
+  const now = Date.now();
+  const meta = state.dashboard?.provenance;
+  const status = dashboardFreshness(meta, now, state.dashboardRefreshError);
+  const age = Math.floor((now - Date.parse(meta?.generated_at)) / 1000);
+  const ageLabel = age >= 0 ? " · " + (age < 60 ? age + "s ago" : Math.floor(age / 60) + "m ago") : "";
+  const summary = state.demo ? "Demo snapshot" : state.dashboardRefreshError ? "Refresh failed" :
+    !state.dashboardFetchedAt ? "Waiting for dashboard" : status === "current" ? "Dashboard updated" :
+    status === "stale" ? "Dashboard stale" : "Dashboard time unknown";
+  for (const target of [element, document.getElementById("autonomy-snapshot-age")]) {
+    if (!target) continue;
+    target.textContent = summary + ageLabel;
+    target.title = state.dashboardRefreshError || meta?.generated_at || "";
+    target.classList.toggle("snapshot-stale", status === "stale" || status === "unavailable");
+    target.classList.toggle("snapshot-unknown", status === "unknown");
   }
-  const age = Math.max(0, Math.floor((Date.now() - state.dashboardFetchedAt) / 1000));
-  const ageLabel = age < 5 ? "just now" : `${age < 60 ? `${age}s` : `${Math.floor(age / 60)}m`} ago`;
-  const provenance = state.dashboard?.provenance;
-  const freshness = dashboardFreshness(provenance, Date.now(), state.dashboardRefreshError);
-  const sources = Object.values(provenance?.sources || {});
-  const uncertain = sources.filter((item) => item.freshness === "unknown" || item.freshness === "unavailable").length;
-  const stateLabel = humanize(freshness);
-  const received = `received ${ageLabel}`;
-  element.textContent = state.dashboardRefreshError
-    ? `Refresh failed · ${stateLabel} snapshot ${received}`
-    : `${stateLabel} snapshot · ${received}${uncertain ? ` · ${uncertain} source${uncertain === 1 ? "" : "s"} unverified` : ""}`;
-  element.title = [state.dashboardRefreshError, provenance?.reason, ...sources.map(item => {
-    const expired = Date.parse(item.expires_at) <= Date.now();
-    return [item.source_key, expired ? "stale" : item.freshness, item.reason,
-      item.source_timestamp, item.activity_timestamp && "Last activity " + item.activity_timestamp].filter(Boolean).join(" · ");
-  })].filter(Boolean).join("\n");
-  element.classList.toggle("snapshot-stale", freshness === "stale" || age > 45 || Boolean(state.dashboardRefreshError));
-  element.classList.toggle("snapshot-unknown", freshness === "unknown" || freshness === "partial" || freshness === "unavailable");
+}
+
+function renderSourceDetails() {
+  const panel = document.getElementById("source-details");
+  if (!panel || !document.getElementById("inspector").classList.contains("open")) return;
+  const now = Date.now();
+  const data = state.dashboard;
+  const rows = sourceHealth(data, now);
+  const summary = [document.getElementById("snapshot-age").textContent, streamState(state),
+    state.replayUnavailable === false ? "Replay available" : null].filter(Boolean).join(" · ");
+  const content = '<p class="muted">' + escapeHtml(summary) + '</p>' + rows.map(({key,source,status}) => {
+    const issues = observationIssues(key, data, source.freshness_threshold_seconds, now);
+    const lines = issues.length ? issues : [source.source_timestamp, source.reason && humanize(source.reason)];
+    if (status === "historical demo") lines.unshift("No live venue observation");
+    return `<section class="detail-section"><h3>${escapeHtml(humanize(key))} · ${escapeHtml(status)}</h3>
+      ${lines.filter(Boolean).map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>`;
+  }).join("");
+  if (panel.innerHTML !== content) panel.innerHTML = content;
 }
 
 function renderConnectionStatus() {
+  const now = Date.now();
+  const rows = sourceHealth(state.dashboard, now);
+  const issues = rows.filter(row => !["current","historical demo"].includes(row.status)).length;
+  const historical = rows.some(row => row.status === "historical demo");
+  const status = dashboardFreshness(state.dashboard?.provenance, now, state.dashboardRefreshError);
+  const stream = streamState(state);
+  const summary = !rows.length ? "Sources unknown" : issues ? `${issues} degraded` : historical ? "Demo history" : "Sources current";
   const label = document.getElementById("health");
-  const dot = document.getElementById("health-dot");
-  if (state.demo) {
-    label.textContent = "Demo isolated";
-    dot.classList.remove("ok");
-    return;
-  }
-  const freshness = dashboardFreshness(state.dashboard?.provenance, Date.now(), state.dashboardRefreshError);
-  if (state.dashboardRefreshError) {
-    label.textContent = "Control plane refresh failed";
-    dot.classList.remove("ok");
-    return;
-  }
-  if (state.replayUnavailable || state.overviewPollingFallback) {
-    label.textContent = "Polling fallback · snapshot " + humanize(freshness);
-    dot.classList.remove("ok");
-    return;
-  }
-  label.textContent = freshness === "current"
-    ? (state.dashboard?.projection_host === "VM2" ? "VM2 · sources current" : "Control plane reachable · sources current")
-    : `Control plane reachable · source freshness ${humanize(freshness)}`;
-  dot.classList.toggle("ok", freshness === "current");
+  const prefix = status === "current" ? stream : status === "unavailable" ? "Refresh failed" : "Dashboard " + status;
+  label.textContent = state.demo ? "Demo isolated" : prefix + " · " + summary;
+  label.parentElement.setAttribute("aria-label", "Inspect source health. " + label.textContent);
+  document.getElementById("health-dot").classList.toggle("ok",
+    !state.demo && status === "current" && stream === "Stream connected" && rows.length > 0 && !issues && !historical);
+  renderSourceDetails();
 }
+
+document.getElementById("source-health").addEventListener("click", () => {
+  openInspector("Mission Control", "Source health", '<div id="source-details"></div>');
+  renderSourceDetails();
+  document.getElementById("close-inspector").focus();
+});
 
 updateClock();
 window.setInterval(updateClock, 30000);
@@ -4110,8 +4131,10 @@ window.setInterval(() => {
   renderSnapshotAge();
 }, 1000);
 window.setInterval(() => {
-  if (!state.demo && state.overviewPollingFallback && document.visibilityState === "visible") {
-    loadDashboard({ silent: true });
+  if (!state.demo && document.visibilityState === "visible" &&
+      (state.overviewPollingFallback || state.replayUnavailable ||
+       dashboardFreshness(state.dashboard?.provenance, Date.now(), state.dashboardRefreshError) !== "current")) {
+    loadDashboard({ silent: true, incremental: true });
   }
 }, 15000);
 window.setInterval(() => {

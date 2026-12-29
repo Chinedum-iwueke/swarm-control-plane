@@ -32,14 +32,29 @@ def test_ssh_preserves_loopback_and_keeps_report_off_command_line(monkeypatch):
     cli.request("test", {"reason": "private"})
 
 
-def test_assistance_capture_and_replay(tmp_path, monkeypatch):
+@pytest.mark.parametrize("discovery", [False, True])
+def test_assistance_capture_and_replay(tmp_path, monkeypatch, discovery):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "ROOT", tmp_path / "sessions")
     task = str(uuid4())
     calls = []
+    cycle = str(uuid4())
 
     def request(path, body=None):
         if not body:
+            if discovery:
+                return {
+                    "binding_scope": "discovery",
+                    "id": task,
+                    "cycle_id": cycle,
+                    "mandate_id": str(uuid4()),
+                    "mandate_digest": "f" * 64,
+                    "discovery_stage": "intelligence",
+                    "status": "failed",
+                    "cycle_digest": "b" * 64,
+                    "plan_digest": "c" * 64,
+                    "attempt_count": 2,
+                }
             return {
                 "id": task,
                 "campaign_id": str(uuid4()),
@@ -49,6 +64,8 @@ def test_assistance_capture_and_replay(tmp_path, monkeypatch):
                 "plan_digest": "c" * 64,
                 "attempt_count": 2,
             }
+        if discovery:
+            assert path == f"discovery-cycles/{cycle}/interventions"
         calls.append(body)
         if len(calls) == 1:
             raise TimeoutError
@@ -74,7 +91,7 @@ def test_assistance_capture_and_replay(tmp_path, monkeypatch):
         "--kind",
         "implementation_repair",
         "--stage",
-        "engineering",
+        "discovery" if discovery else "engineering",
         "--test-id",
         "test_example",
         "--seconds",
@@ -98,4 +115,12 @@ def test_assistance_capture_and_replay(tmp_path, monkeypatch):
     assert run("retry", session)["event_digest"] == "d" * 64
     assert calls[0] == calls[1]
     assert "local only" not in json.dumps(calls)
-    assert Intervention.model_validate(calls[0]).expected_attempt == 2
+    if discovery:
+        from app.services.research_learning import DiscoveryIntervention
+
+        report = DiscoveryIntervention.model_validate(calls[0])
+        assert report.expected_cycle_digest == "b" * 64
+        assert report.expected_mandate_digest == "f" * 64
+        assert report.expected_attempt == 2
+    else:
+        assert Intervention.model_validate(calls[0]).expected_attempt == 2

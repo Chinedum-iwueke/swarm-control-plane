@@ -22,7 +22,10 @@ from app.services.alpha_data_prerequisites import (
     assess_data_prerequisite_checkpoints,
 )
 from app.services.graph import digest_document
-from app.services.research_learning import Intervention, campaign_ledger, record_intervention, task_binding
+from app.services.research_learning import (
+    DiscoveryIntervention, Intervention, campaign_ledger, record_discovery_intervention,
+    record_intervention, task_binding,
+)
 from app.services import research_operations as operations
 from app.services.alpha_campaign import (
     activate_campaign,
@@ -96,6 +99,17 @@ def operate(campaign_id: UUID, payload: operations.Command, db: Annotated[Sessio
     revision = event.event_digest
     db.commit()
     return {"revision": revision, "execution_authority": False}
+
+
+@router.post("/discovery-cycles/{cycle_id}/interventions")
+def report_discovery_intervention(
+    cycle_id: UUID, payload: DiscoveryIntervention, db: Annotated[Session, Depends(get_db)]
+):
+    event = record_discovery_intervention(db, cycle_id, payload)
+    receipt = {"event_digest": event.event_digest, "sequence": event.sequence,
+               "execution_authority": False}
+    db.commit()
+    return receipt
 
 
 @router.post("/{campaign_id}/interventions")

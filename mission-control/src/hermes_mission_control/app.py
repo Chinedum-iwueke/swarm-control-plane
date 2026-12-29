@@ -466,6 +466,10 @@ def create_app(
     async def change_operation(campaign_id: UUID, payload: dict) -> dict:
         return await client.campaign_operation(str(campaign_id), payload)
 
+    @app.post("/api/research/discovery-cycles/{cycle_id}/interventions", dependencies=[Depends(_mutation_intent)])
+    async def report_discovery_intervention(cycle_id: UUID, payload: dict) -> dict:
+        return await client.discovery_intervention(str(cycle_id), payload)
+
     @app.post("/api/research/campaigns/{campaign_id}/interventions", dependencies=[Depends(_mutation_intent)])
     async def report_intervention(campaign_id: UUID, payload: dict) -> dict:
         return await client.campaign_operation(str(campaign_id), payload, intervention=True)

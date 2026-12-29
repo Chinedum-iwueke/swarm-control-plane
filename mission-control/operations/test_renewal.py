@@ -182,7 +182,7 @@ def test_silence_rolls_back(fixture):
     )
 
 
-def test_denied_drift_overlap_and_hold(fixture):
+def test_denied_drift_overlap_and_hold(fixture, monkeypatch):
     r, db, a, c, old, ticket, now = fixture
     for patch in (
         {"approved_by": "other"},
@@ -192,9 +192,10 @@ def test_denied_drift_overlap_and_hold(fixture):
     ):
         with pytest.raises(r.Denied):
             r.stage(db, a.slug, dict(ticket, **patch), now)
-    for held in r.HELD:
-        with pytest.raises(r.Denied):
-            r.stage(db, held, ticket, now)
+    with monkeypatch.context() as patch:
+        patch.setattr(r, "HELD", {a.slug})
+        with pytest.raises(r.Denied, match="operator_hold"):
+            r.stage(db, a.slug, ticket, now)
     c.rotation_state = "overlap"
     with pytest.raises(r.Denied):
         r.stage(db, a.slug, ticket, now)
@@ -215,4 +216,14 @@ def test_credential_and_grant_deadlines_are_distinct(fixture):
     assert ticket["plan"]["blockers"] == ["rotate_credential_first", "grant_lifetime"]
     with pytest.raises(r.Denied):
         r.stage(db, a.slug, ticket, now)
+    assert c.workload_identity_id == old.id
+
+
+@pytest.mark.parametrize("slug", ["vm1-fleet-observer", "vm2-fleet-observer"])
+def test_released_observers_reject_non_telemetry_scope(fixture, slug):
+    r, db, a, c, old, _ticket, _now = fixture
+    a.slug = slug
+    db.flush()
+    with pytest.raises(r.Denied, match="fleet_scope_drift"):
+        r.subject(db, slug)
     assert c.workload_identity_id == old.id

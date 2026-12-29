@@ -5,11 +5,21 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import String, and_, cast, or_, select
+from sqlalchemy.orm import load_only
 
 from app.models.alpha_campaign import (
     AlphaCampaignAttempt,
     AlphaCampaignEvent,
+)
+from app.models.alpha_discovery import (
+    AlphaDiscoveryCycle as Cycle,
+)
+from app.models.alpha_discovery import (
+    AlphaDiscoveryEvent as DiscoveryEvent,
+)
+from app.models.alpha_discovery import (
+    AlphaResearchMandate as Mandate,
 )
 from app.services.graph import digest_document
 
@@ -23,15 +33,13 @@ DiscoveryCheck = Literal[
     "define_replay_and_rounding",
     "check_support_and_partition_lengths",
     "specify_rival_and_discriminator",
+    "verify_delivery_capacity",
 ]
 
 
-class Intervention(BaseModel):
+class _Report(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     intervention_id: UUID
-    expected_campaign_digest: str = Field(pattern=HEX)
-    source_candidate_id: UUID
-    source_candidate_digest: str = Field(pattern=HEX)
     stage: Literal[
         "discovery",
         "method",
@@ -85,6 +93,144 @@ class Intervention(BaseModel):
         return self
 
 
+class Intervention(_Report):
+    expected_campaign_digest: str = Field(pattern=HEX)
+    source_candidate_id: UUID
+    source_candidate_digest: str = Field(pattern=HEX)
+
+
+class DiscoveryIntervention(_Report):
+    mandate_id: UUID
+    expected_mandate_digest: str = Field(pattern=HEX)
+    expected_cycle_digest: str = Field(pattern=HEX)
+    discovery_stage: Literal["intelligence", "hypothesis", "representation"]
+    stage: Literal["discovery", "representation"]
+    task_id: UUID
+    expected_attempt: int = Field(ge=0, strict=True)
+    expected_plan_digest: str = Field(pattern=HEX)
+    regression_test: str = Field(min_length=3, max_length=300)
+    test_receipt_digest: str = Field(pattern=HEX)
+
+
+def _discovery_binding(db, task_id, *, lock=False):
+    from app.models import Task
+
+    contract = Task.input_contract
+    stage = contract["stage"].astext
+    stages = {
+        "intelligence": ("intelligence_synthesis", Cycle.intelligence_task_id),
+        "hypothesis": ("hypothesis_generation", Cycle.hypothesis_task_id),
+        "representation": ("representation_selection", Cycle.representation_task_id),
+    }
+    # Read only identity fields, never the (potentially large) research context.
+    query = (
+        select(
+            Task.id,
+            Task.task_number,
+            Task.task_type,
+            Task.status,
+            Task.attempt_count,
+            Task.plan_digest,
+            stage.label("discovery_stage"),
+            Cycle.id.label("cycle_id"),
+            Cycle.cycle_digest,
+            Cycle.mandate_id,
+            Mandate.mandate_digest,
+            Mandate.mandate_key,
+            Mandate.objective.label("mandate_objective"),
+            Cycle.context["founder_research_idea"]["idea"].astext.label("question"),
+            Cycle.context["founder_research_idea"]["idea_digest"].astext.label(
+                "founder_idea_digest"
+            ),
+        )
+        .select_from(Task)
+        .join(Cycle, contract["cycle_id"].astext == cast(Cycle.id, String))
+        .join(Mandate, Mandate.id == Cycle.mandate_id)
+        .where(
+            Task.id == task_id,
+            Task.status == "failed",
+            Task.task_type == "alpha_discovery",
+            Task.project == "systematic-research",
+            Task.created_by == "alpha-continuous-director",
+            Task.approval_policy["kind"].astext == "canonical_research_mandate",
+            Task.approval_policy["mandate_digest"].astext == Mandate.mandate_digest,
+            contract["mandate_id"].astext == cast(Mandate.id, String),
+            contract["mandate_digest"].astext == Mandate.mandate_digest,
+            Cycle.campaign_id.is_(None),
+            Cycle.status == "needs_attention",
+            or_(
+                *(
+                    and_(stage == name, Cycle.phase == phase, pointer == Task.id)
+                    for name, (phase, pointer) in stages.items()
+                )
+            ),
+        )
+    )
+    if lock:
+        query = query.with_for_update(of=(Task, Cycle), skip_locked=True)
+    row = db.execute(query).mappings().one_or_none()
+    if not row or not row["plan_digest"]:
+        raise HTTPException(
+            409, "No current failed discovery binding. Re-inspect the task."
+        )
+    return {"binding_scope": "discovery", **row}
+
+
+def record_discovery_intervention(db, cycle_id, report: DiscoveryIntervention):
+    from app.services.alpha_discovery import _event
+
+    # Serialize retries with the mandate event chain, before checking current state.
+    mandate = db.scalar(
+        select(Mandate)
+        .options(load_only(Mandate.id))
+        .where(
+            Mandate.id == report.mandate_id,
+            Mandate.mandate_digest == report.expected_mandate_digest,
+        )
+        .with_for_update()
+    )
+    if not mandate:
+        raise HTTPException(409, "Mandate binding changed.")
+    body = dict(
+        report.model_dump(mode="json", exclude_none=True),
+        binding_scope="discovery",
+        cycle_id=str(cycle_id),
+        task_type="alpha_discovery",
+    )
+    existing = db.scalar(
+        select(DiscoveryEvent).where(
+            DiscoveryEvent.mandate_id == mandate.id,
+            DiscoveryEvent.event_type == ASSISTED,
+            DiscoveryEvent.payload["intervention_id"].astext
+            == str(report.intervention_id),
+        )
+    )
+    if existing:
+        if existing.payload != body:
+            raise HTTPException(
+                409, "Intervention identity already has a different report."
+            )
+        return existing
+    task = _discovery_binding(db, report.task_id, lock=True)
+    if (
+        task["cycle_id"] != cycle_id
+        or task["mandate_id"] != mandate.id
+        or task["cycle_digest"] != report.expected_cycle_digest
+        or task["discovery_stage"] != report.discovery_stage
+        or (report.stage == "representation")
+        != (report.discovery_stage == "representation")
+        or task["attempt_count"] != report.expected_attempt
+        or task["plan_digest"] != report.expected_plan_digest
+    ):
+        raise HTTPException(
+            409, "Discovery lineage, plan or attempt changed. Re-inspect."
+        )
+    cycle = db.get(Cycle, cycle_id, options=[load_only(Cycle.id)])
+    event = _event(db, mandate, ASSISTED, body, cycle, actor="orchestrator-reported")
+    db.flush()
+    return event
+
+
 def task_binding(db, task_id, *, lock=False):
     from app.models import Task
     from app.models.alpha_campaign import AlphaCampaign
@@ -115,6 +261,8 @@ def task_binding(db, task_id, *, lock=False):
     if lock:
         query = query.with_for_update(of=Task, read=True, skip_locked=True)
     row = db.execute(query).mappings().one_or_none()
+    if not row and not lock:
+        return _discovery_binding(db, task_id)
     if not row:
         raise HTTPException(
             409, "Campaign task missing, busy or unbound. Check the task UUID."
@@ -268,6 +416,20 @@ def publication_link(campaign, task, envelope, publication, payload):
     return {**body, "link_digest": digest_document(body)}
 
 
+def discovery_reports(campaign_id):
+    """Project the original event only through the cycle's explicit campaign link."""
+    return (
+        select(DiscoveryEvent)
+        .join(Cycle, Cycle.id == DiscoveryEvent.cycle_id)
+        .where(
+            Cycle.campaign_id == campaign_id,
+            Cycle.mandate_id == DiscoveryEvent.mandate_id,
+            DiscoveryEvent.event_type == ASSISTED,
+        )
+        .order_by(DiscoveryEvent.created_at.desc(), DiscoveryEvent.id.desc())
+    )
+
+
 def campaign_ledger(db, campaign):
     events = db.scalars(
         select(AlphaCampaignEvent)
@@ -279,7 +441,8 @@ def campaign_ledger(db, campaign):
         )
         .order_by(AlphaCampaignEvent.sequence)
     ).all()
-    reports = [e for e in events if e.event_type == ASSISTED]
+    reports = list(reversed(db.scalars(discovery_reports(campaign.id)).all()))
+    reports.extend(e for e in events if e.event_type == ASSISTED)
     links = {
         e.payload["attempt_key"]: e.payload["learning"]
         for e in events
@@ -325,7 +488,8 @@ def campaign_ledger(db, campaign):
                 "intervention_events": [
                     e.event_digest
                     for e in reports
-                    if e.payload["source_candidate_id"] == str(a.source_candidate_id)
+                    if e.payload.get("source_candidate_id")
+                    == str(a.source_candidate_id)
                 ],
                 "publication": links.get(a.attempt_key),
             }
@@ -342,16 +506,28 @@ def correction_reminders(db):
 
     event = AlphaCampaignEvent
     key = event.payload["discovery_check"].astext
-    rows = db.execute(
-        select(key, event.event_digest)
+    campaign = (
+        select(key.label("check"), event.event_digest, event.created_at)
         .join(AlphaCampaign, AlphaCampaign.id == event.campaign_id)
         .where(
             AlphaCampaign.project == "bulletproof-bt",
             event.event_type == ASSISTED,
             key.in_(get_args(DiscoveryCheck)),
         )
-        .distinct(key)
-        .order_by(key, event.created_at.desc(), event.id.desc())
+    )
+    discovery_key = DiscoveryEvent.payload["discovery_check"].astext
+    pool = campaign.union_all(
+        select(
+            discovery_key, DiscoveryEvent.event_digest, DiscoveryEvent.created_at
+        ).where(
+            DiscoveryEvent.event_type == ASSISTED,
+            discovery_key.in_(get_args(DiscoveryCheck)),
+        )
+    ).subquery()
+    rows = db.execute(
+        select(pool.c.check, pool.c.event_digest)
+        .distinct(pool.c.check)
+        .order_by(pool.c.check, pool.c.created_at.desc(), pool.c.event_digest)
     )
     return [{"check": check, "operator_report_digest": ref} for check, ref in rows]
 

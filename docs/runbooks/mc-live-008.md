@@ -44,8 +44,8 @@ workers, databases and paused research are outside the restart policy.
 1. Run `sudo /opt/mc-watch/renew plan SLUG`. Compare subject, machine,
    owner, audience, exact scopes, charter, signed package, grants and
    deadlines with the deployment. Investigate every blocker. A credential
-   rotation or grant decision must be handled separately. The VM1 and VM2
-   fleet observer holds remain binding.
+   rotation or grant decision must be handled separately. VM1 and VM2 fleet
+   observer replacements must have exactly `fleet:write` scope.
 2. Obtain a recorded decision from the accountable owner for the exact plan.
    A privileged operator verifies the owner and reference. The host trusts
    this operator to authenticate the decision. Store an ordinary root-owned
@@ -115,3 +115,27 @@ audit evidence. Disabling timers does not reverse approved bindings.
   dispatch latency, replay continuity, unhealthy samples and open incidents.
   The report alone does not establish acceptance. Record any remaining
   live disconnect evidence and owner delivery limitations before sign-off.
+
+
+## Fleet recovery and dashboard clocks, December 28, 2026
+
+The operator released both observer holds for telemetry only. The governance
+service bound the existing VM1 and VM2 probe credentials to new identities
+with only `fleet:write` through March 28, 2027 at 23:19 UTC. Both machines
+published new observations. The watchdog cleared the expiry and silence
+incidents. Renewal still requires an owner decision. No worker or venue
+authority changed.
+
+On Command, Dashboard updated measures time since the projection was generated.
+The browser ages that clock independently of network requests. A failed refresh
+or a projection older than its 45-second limit remains visible. Select the
+top-bar connection indicator to inspect individual source clocks, overdue
+producer names and timestamps. The API's aggregate freshness remains conservative
+for existing clients. Historical demo receipts never verify a live venue.
+
+The VM1 coding service failed attestation. The installed 1.0.6 manifest differs
+from the registered 1.0.5. The manifest from local commit 403f28e matches the
+registered digest when checked against the local workflow files. This is a
+diagnostic result only. The method designer and VM2 infrastructure worker units
+were disabled. Preserve job execution state until the operator authorizes a
+worker release. Never report a replacement heartbeat on their behalf.

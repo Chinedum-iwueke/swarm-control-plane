@@ -55,7 +55,7 @@ def test_interventions_are_idempotent_scoped_and_non_authorizing():
     for change in ({"operator_seconds": 1}, {"source_candidate_id": uuid4()}):
         with pytest.raises(HTTPException):
             learning.record_intervention(db, campaign, report.model_copy(update=change))
-    db.scalars.return_value.all.side_effect = [[event], [], [], []]
+    db.scalars.return_value.all.side_effect = [[event], [], [], [], [], []]
     ledger = learning.campaign_ledger(db, campaign)
     assert (
         ledger["assistance"] == "reported" and ledger["operator_seconds_reported"] == 92

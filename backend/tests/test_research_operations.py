@@ -5,6 +5,12 @@ from uuid import uuid4
 
 import pytest
 from app.models import FounderNotification, Task
+from app.models.alpha_campaign import AlphaCampaignAttempt
+from app.models.alpha_discovery import (
+    AlphaDiscoveryCycle,
+    AlphaDiscoveryEvent,
+    AlphaResearchMandate,
+)
 from app.services import research_operations as ops
 from fastapi import HTTPException
 from sqlalchemy import create_engine, insert, select, text
@@ -47,17 +53,28 @@ def test_attention_is_observed_not_simulated():
     assert ops.issue(event, t, t.lease_expires_at) == "lease_expired"
 
 
-@pytest.mark.skipif(
-    not os.getenv("RDI_TEST_PORT"), reason="requires disposable local Postgres"
-)
-def test_dispatch_outbox_and_revision_in_postgres():
+@pytest.fixture
+def temporary_db():
+    if not os.getenv("RDI_TEST_PORT"):
+        pytest.skip("requires disposable local Postgres")
+    host = os.environ.get("RDI_TEST_SOCKET", "127.0.0.1")
     engine = create_engine(
-        f"postgresql+psycopg://postgres@127.0.0.1:{int(os.environ['RDI_TEST_PORT'])}/postgres"
+        "postgresql+psycopg://postgres@/postgres",
+        connect_args={"host": host, "port": int(os.environ["RDI_TEST_PORT"])},
     )
     with Session(engine) as db:
         db.execute(text("SET LOCAL search_path=pg_temp"))
         # Temporary tables shadow all application tables for this connection.
-        for model in (ops.Campaign, ops.Event, Task, FounderNotification):
+        for model in (
+            ops.Campaign,
+            ops.Event,
+            Task,
+            FounderNotification,
+            AlphaCampaignAttempt,
+            AlphaDiscoveryCycle,
+            AlphaDiscoveryEvent,
+            AlphaResearchMandate,
+        ):
             from sqlalchemy.schema import CreateTable
 
             ddl = str(
@@ -72,6 +89,138 @@ def test_dispatch_outbox_and_revision_in_postgres():
                     )
                 )
             )
+        yield db
+
+
+@pytest.mark.parametrize(
+    "stage,phase",
+    [
+        ("intelligence", "intelligence_synthesis"),
+        ("hypothesis", "hypothesis_generation"),
+        ("representation", "representation_selection"),
+    ],
+)
+def test_pre_campaign_intervention(temporary_db, stage, phase):
+    from app.services import research_learning as learning
+
+    db = temporary_db
+    mid, cycle_id, tid, cid = uuid4(), uuid4(), uuid4(), uuid4()
+    db.execute(insert(AlphaResearchMandate).values(id=mid, mandate_digest="a" * 64))
+    db.execute(
+        insert(AlphaDiscoveryCycle).values(
+            id=cycle_id,
+            cycle_digest="b" * 64,
+            mandate_id=mid,
+            status="needs_attention",
+            phase=phase,
+            context={
+                "founder_research_idea": {
+                    "idea": "Frozen question?",
+                    "idea_digest": "7" * 64,
+                }
+            },
+            **{stage + "_task_id": tid},
+        )
+    )
+    db.execute(
+        insert(Task).values(
+            id=tid,
+            project="systematic-research",
+            task_type="alpha_discovery",
+            status="failed",
+            created_by="alpha-continuous-director",
+            attempt_count=1,
+            plan_digest="c" * 64,
+            input_contract={
+                "stage": stage,
+                "mandate_id": str(mid),
+                "mandate_digest": "a" * 64,
+                "cycle_id": str(cycle_id),
+                "context": {"private": "excluded"},
+            },
+            approval_policy={
+                "kind": "canonical_research_mandate",
+                "mandate_digest": "a" * 64,
+            },
+        )
+    )
+    binding = learning.task_binding(db, tid)
+    assert binding["cycle_id"] == cycle_id and binding["discovery_stage"] == stage
+    assert binding["question"] == "Frozen question?"
+    assert "private" not in str(binding) and "source_candidate_id" not in binding
+    report = learning.DiscoveryIntervention(
+        intervention_id=uuid4(),
+        task_id=tid,
+        mandate_id=mid,
+        expected_mandate_digest="a" * 64,
+        expected_cycle_digest="b" * 64,
+        expected_plan_digest="c" * 64,
+        expected_attempt=1,
+        discovery_stage=stage,
+        stage="representation" if stage == "representation" else "discovery",
+        kind="implementation_repair",
+        reason="Observed failure",
+        change="Corrected alignment",
+        operator_seconds=42,
+        before_digest="d" * 64,
+        after_digest="e" * 64,
+        test_receipt_digest="f" * 64,
+        regression_test="test_alignment",
+        discovery_check="verify_delivery_capacity",
+    )
+    save = learning.record_discovery_intervention
+    for change in (
+        {"expected_attempt": 2},
+        {"expected_plan_digest": "0" * 64},
+        {"expected_cycle_digest": "0" * 64},
+        {"expected_mandate_digest": "0" * 64},
+    ):
+        with pytest.raises(HTTPException) as err:
+            save(db, cycle_id, report.model_copy(update=change))
+        assert err.value.status_code == 409
+    cycle = db.get(AlphaDiscoveryCycle, cycle_id)
+    setattr(cycle, stage + "_task_id", uuid4())
+    with pytest.raises(HTTPException):
+        save(db, cycle_id, report)
+    setattr(cycle, stage + "_task_id", tid)
+    saved = save(db, cycle_id, report)
+    assert saved.actor == "orchestrator-reported" and saved.sequence == 1
+    assert learning.correction_reminders(db) == [
+        {"check": report.discovery_check, "operator_report_digest": saved.event_digest}
+    ]
+    campaign = NS(
+        id=cid,
+        campaign_digest="1" * 64,
+        specification={"research_queue": []},
+        status="running",
+        next_action="test",
+    )
+    assert not learning.campaign_ledger(db, campaign)["interventions"]
+    db.execute(
+        insert(AlphaCampaignAttempt).values(
+            campaign_id=cid, source_candidate_id=uuid4()
+        )
+    )
+    cycle.campaign_id = cid
+    cycle.status = "running"
+    db.flush()
+    assert save(db, cycle_id, report).event_digest == saved.event_digest
+    for change in ({"operator_seconds": 99}, {"intervention_id": uuid4()}):
+        with pytest.raises(HTTPException):
+            save(db, cycle_id, report.model_copy(update=change))
+    assert db.scalars(select(AlphaDiscoveryEvent)).one() == saved
+    ledger = learning.campaign_ledger(db, campaign)
+    assert ledger["operator_seconds_reported"] == 42
+    assert ledger["counts"]["reported_interventions"] == 1
+    assert not ledger["attempts"][0]["intervention_events"]
+    assert not ledger["execution_authority"]
+    assert (
+        ops.snapshot(db, campaign)["reports"][0]["event_digest"] == saved.event_digest
+    )
+
+
+def test_dispatch_outbox_and_revision_in_postgres(temporary_db):
+    with temporary_db as db:
         cid, tid = uuid4(), uuid4()
         digest = "a" * 64
         candidate = uuid4()

@@ -513,7 +513,26 @@ this repository's AGENTS.md and CLI. The CLI uses the authenticated Mission
 Control loopback service (on Linux via SSH alias mac2; directly on macOS).
 No browser, operator token in VS Code, or manual matching is required.
 
-The lookup is limited to tasks with a unique campaign and frozen question.
+For campaign tasks, lookup requires a unique frozen question. Before a campaign
+exists, a failed canonical discovery task can instead return
+`binding_scope: discovery`. Check the mandate objective, recorded founder
+question (if present), cycle, current stage, task UUID, attempt and plan.
+No registered candidate is assumed. Only the failed task currently referenced
+by the matching stage of a cycle needing attention is eligible. Stop if the
+binding is not the work you intend to repair. Use the same begin/test/report
+commands, with `--stage discovery` for intelligence or hypothesis generation,
+or `--stage representation` for representation selection. For a demonstrated
+transport capacity regression, `--check verify_delivery_capacity` is available.
+
+The CLI posts to `/api/research/discovery-cycles/{cycle_id}/interventions`.
+The control plane checks the mandate and cycle digests, stage pointer, plan
+and attempt under lock. Reports append to the discovery event chain without
+changing the question, budget, operational state or authority. Only a typed
+check and receipt digest enter future discovery reminders. When that exact
+cycle links to a campaign, its reports appear in the learning ledger and
+recent operations reports without copying events or attributing them to
+individual candidates. A different cycle does not inherit this attribution.
+
 Before/after digests hash sorted JSON maps of relative names to SHA-256 or
 null for missing files. The test receipt binds the original session, changed
 files, command, exit and log hash. Private manifests and test output remain
