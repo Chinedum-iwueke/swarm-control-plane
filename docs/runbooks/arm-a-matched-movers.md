@@ -1,0 +1,73 @@
+# Matched paper commissioning with volatile movers
+
+This is a draft. It confers no execution, capital or activation authority.
+
+## Freeze a candidate basket
+
+Run on VM1 with the reviewed Bulletproof checkout on PYTHONPATH. Use a fresh
+private output directory. The command uses public VPS1 egress only.
+
+    python worker/scripts/arm_a_prepare_matched.py OUTPUT --key-file "$ARM_A_SIGNING_KEY_FILE"
+
+Keep the raw inventory, tickers, plan, environment, capture and screen check
+together. The check binds a draft and cannot substitute for an approved mandate.
+Re-screen before approval. Select BTC and ETH as anchors. From a single Bybit
+linear USDT perpetual ticker snapshot take the top three positive and three
+negative signed 24-hour changes after filtering. Require at least 5% absolute
+change and 10% high-low range relative to the low for movers. All eight require
+at least 5 million USDT turnover, a two-sided spread at most 15 bps, at least
+5 USDT shown on both sides and prices within 1% of mark. Larger turnover
+then symbol break ties. Stop on missing anchors or too few candidates.
+Discovery depth is insufficient evidence of executable size. Require live
+lot, price, depth, margin, cost, funding and independent protection checks.
+Re-screen between mandates only. Never replace a contract within a cohort.
+
+## Three-hour supervised commissioning draft
+
+Use the same UTC window, signed shared frame, subscription model revision,
+objective, 1,000 virtual USDT per independent book, one position, 1x leverage,
+5.5 bps simulated fee per fill, 250 ms latency, 1 bp impact, 15-minute
+forecast, 180-second flat scans, 15-second reviews, 90-second reasoning
+deadline, five-second execution window and 10 bps drift cap. No trade quota.
+Allow at most 180 calls and 9,000 internal cents per account including reviews
+and critic work. Admission and service capacity may permit less. Never use
+an API fallback. A review consumes two additional calls including revision.
+
+| Slot | Decision process | Risk authority |
+| --- | --- | --- |
+| 1 | Mandatory self-criticism | Fixed founder limits |
+| 2 | Same with randomized challenge | Identical fixed limits |
+| 3 | Mandatory self-criticism | Reviewed Architect policy |
+| 4 | Same with randomized challenge | Same Architect policy |
+| 5 | Mandatory self-criticism | Self-managed fixed endowment |
+
+Use separate private OS identities, portfolios, credentials, journals, decision
+spools and observers. In slots 2 and 4 randomly challenge 50% of eligible flat
+decisions with a 25-second critic deadline inside the common reasoning limit.
+Predeclare the assigned group even if review times out. For slots 1–4 retain
+the prior 75 USDT exposure, 9 USDT stress loss and 10 USDT drawdown ceilings.
+Obtain independent review of gap, liquidity and funding stress for these movers.
+Do not assume prior BTC stress assumptions are adequate. The Architect may
+tighten controls. Use identical policy terms across 3 and 4 without a shared
+depleting budget. Slot 5 can risk its full virtual endowment and hold for
+the approved window under its own plan. Never replenish it.
+
+## Gates and analysis
+
+Complete the P0 operating review, qualified identities, updated prompt competency,
+Q01 and Q02 Architect evidence, separate reviewer and founder policy approval,
+current venue validation, distinct fleet and observer credentials, service capacity
+and per-agent mandate confirmation. Check the paper watchdog, Stop, Pause,
+reconciliation and each observer before supervised Start. Keep the signed
+public feed available through the last horizon. No agent starts from this draft.
+
+A three-hour rehearsal can establish operations only. ARM-A-008 requires
+separate registration before a 30-day hour-aligned trial. Register 1 and 3
+as baselines, 2 and 4 as their challenge children, and 5 against 3 and 4.
+Use common opportunity timestamps and symbols. Report coverage, abstentions,
+timeouts, vetoes, fills, closed net returns, drawdowns, fees, forecast calibration
+and hypothetical moves separately. Compare randomized assignments within
+each challenge arm, then compare the matched books against cash. Preserve
+missing observations and compare only common eligible observations with
+coverage disclosed. Avoid treating five agents as five independent markets.
+No automated promotion. See arm-a-006, 007, 008, 008a, 008c and arm-risk.

@@ -24,3 +24,27 @@ POST /reflections/review?mandate=DIGEST with the Review schema. Include assessme
 Supply X-Arm-Signature as lowercase HMAC-SHA256 using the reviewer key over the ASCII SHA-256 hex digest of the canonical JSON array [version,agent UUID,mandate,kind,body]. Use arm-a-006/v1 and assess_review or assess_fix. Canonical JSON uses sorted keys, ASCII escaping, compact separators and the normalized schema including defaults. Sign the exact object after independent review. Retry an identical request after a lost response.
 
 Only current accepted lessons appear in founder retrieval. Optional RI-010 links require an active protected arm-a episode containing arm-a:ASSESSMENT_UUID:REPORT_DIGEST in protected_references. Optional EXEC-011 links require an existing shadow or demo replay with explicit paper mode and matching arm_a_event_id in the event payload. Never register a paper fill as a venue transaction. Missing links stay absent. The rq_008 field is a pull queue for assisted intake, grouped by anomaly and distinct episode within the mandate. It has no admission authority. No background process edits the baseline, submits a research campaign or promotes lessons into model context.
+
+## Fleet observation readiness
+
+For matched runs set ARM_A_SHARED_FRAME in reflection.env to the same absolute
+read-only path used by the runner. The feed must span the final forecast horizon
+even after entries expire. Keep the collector and observer running under public
+observation authority until that deadline and verify the final queue. Include
+Bulletproof src and the worker runtime dependencies (including httpx) on
+PYTHONPATH. Check imports with the exact interpreter from arm-a-reflect@.
+Do not give the observer the agent environment or the independent review key.
+
+Before Start inspect observer-feed.json for all signed symbols inside the
+mandate age limit and observer-sync.json for a successful queue cycle in the
+past 45 seconds. Both must reference the current mandate. The runner waits
+while flat if either check fails. Position management, emergency controls
+and the watchdog remain independent. A healthy sync alone does not guarantee
+complete historical coverage. Verify path continuity and scoreability after
+the first horizon. Requalify the trader prompt before starting a new run.
+
+For historical recovery, use the original feed commit and signing key. Check
+both compressed decision archives and the final signed frame. Reconcile the
+read-only paper ledger before publishing. Do not infer intervening observations
+or parse historical free text retrospectively. Verify the VM2 queue after
+replay and keep disputed forecasts separate from accepted lessons.
