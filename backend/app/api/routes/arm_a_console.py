@@ -548,6 +548,7 @@ def risk_policies(db: DB):
                     report=pick(
                         report,
                         "status",
+                        "investigation",
                         "input_digest",
                         "frame",
                         "qualification",

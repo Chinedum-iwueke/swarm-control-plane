@@ -42,6 +42,26 @@
       if(row.kind!=="proposal")continue;
       const r=row.report,c=row.choice,h=r.history,p=r.paths;
       add(detail,"p",row.model+" · "+r.status+" · "+c.method+" · allocation "+c.allocation_bps/100+"% · stressed loss "+c.stressed_loss_bps/100+"%");
+      if(r.investigation){
+        const log=r.investigation;
+        const lab=add(detail,"details");
+        add(lab,"summary","Q02 · "+log.steps.length+" calls · "+log.reserved_cents+" internal cents reserved");
+        for(const s of log.steps){
+          const q=s.request;
+          add(lab,"strong",s.index+" · "+(q.tool||"Recommendation")+" · "+(s.end_ms-s.start_ms)+" ms");
+          if(q.tool){
+            add(lab,"p","Hypothesis · "+q.hypothesis);
+            add(lab,"p","Alternative · "+q.rival);
+            add(lab,"p","Assessment · "+q.finding);
+          }
+          if(q.tool==="history")add(lab,"p",q.expression+" · rows ["+q.start+", "+q.stop+") · "+(s.result.error||("mean "+s.result.mean+" · lower tail "+s.result.lower_tail_mean)));
+          if(q.tool==="compare"){
+            add(lab,"p","Additional gap "+q.extra_gap_bps+" bp · loss cap "+q.loss_bps+" bp");
+            for(const v of Object.values(s.result))add(lab,"p",v.method+" · "+v.allocation_bps+" bp · stressed loss "+v.shock_loss_cents/100+" USDT · "+(v.eligible?"eligible":[...v.reasons,...v.shock_vetoes].join(", ")));
+          }
+          if(s.usage)add(lab,"p",s.usage.input_tokens+" input tokens · "+s.usage.output_tokens+" output tokens");
+        }
+      }
       for(const field of ["assumptions","alternatives","reward_risk","hedging","rationale"])add(detail,"p",c[field]);
       add(detail,"p","Fixed fractional "+(r.alternatives.fixed_fractional_bps??"unknown")+" bp · volatility target "+(r.alternatives.volatility_target_bps??"unknown")+" bp");
       add(detail,"p","Paired observations "+h.observations+" · correlation "+(h.correlation_bps==null?"unknown":h.correlation_bps/10000)+" · expected shortfall "+(h.expected_shortfall_bps??"unknown")+" bp");

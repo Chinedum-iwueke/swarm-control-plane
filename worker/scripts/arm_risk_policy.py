@@ -1,10 +1,11 @@
-"""VM1 one-shot independent policy research. No session, order or founder client."""
+"""VM1 bounded independent policy research. No session, order or founder client."""
 
 import argparse
 import json
 import os
 from pathlib import Path
 
+import arm_risk_lab as lab
 from bt.institutional.arm_risk import require
 from bt.institutional.arm_risk_study import calculate, evidence, independent_checks
 from bt.institutional.receipt import digest
@@ -60,7 +61,7 @@ def scope(authority):
     return a, ref
 
 
-def propose(authority, data, at, key, model, reason, sign):
+def propose(authority, data, at, key, model, reason, sign, *, clock, workspace):
     a, ref = scope(authority)
     require(at < a["start_ms"], "window_open")
     pinned = candidate()
@@ -71,19 +72,21 @@ def propose(authority, data, at, key, model, reason, sign):
         "Q01 requalification required",
     )
     facts = evidence(a, data, at, key)
-    if facts["alternatives"]:
-        choice = reason({"authority": a, "facts": facts}, schema(False), AUTHOR)
-    else:
-        choice = {
-            "method": "abstain",
-            "allocation_bps": 0,
-            "stressed_loss_bps": 0,
-            **dict.fromkeys(
-                ("assumptions", "alternatives", "reward_risk", "hedging", "rationale"),
-                "Insufficient paired evidence for an allocation.",
-            ),
-        }
+    choice, trace = lab.run(
+        a,
+        data,
+        at,
+        key,
+        facts,
+        reason,
+        schema(False),
+        AUTHOR,
+        clock,
+        workspace=workspace,
+    )
     report = calculate(a, data, at, key, choice)
+    require(clock() < trace["deadline"], "investigation_expired")
+    report["investigation"] = trace
     return packet(
         "proposal",
         ref,
@@ -111,10 +114,25 @@ def review(authority, data, proposal, key, model, reason, sign, verify_author):
     }
     try:
         report = calculate(a, data, p["at"], key, p["choice"])
+        original = p["report"]["investigation"]
+        choice, trace = lab.run(
+            a,
+            data,
+            p["at"],
+            key,
+            evidence(a, data, p["at"], key),
+            None,
+            schema(False),
+            AUTHOR,
+            None,
+            replay=original,
+        )
+        require(digest(choice) == digest(p["choice"]), "changed_choice")
+        report["investigation"] = trace
         result["reproduction"] = digest(report)
         require(result["reproduction"] == digest(p["report"]), "different_replay")
         result["independent"] = independent_checks(a, data, p["choice"], report)
-    except (ArithmeticError, ValueError, KeyError, TypeError):
+    except (ArithmeticError, ValueError, KeyError, TypeError, IndexError):
         return packet("review", parent, result, sign)
     opinion = reason(
         {"authority": a, "proposal": p, "independent": result["independent"]},
@@ -138,7 +156,18 @@ def candidate():
         "model": model,
         "release": release,
         "revision": digest(
-            ["arm-risk-q01/v1", identity, model, release, AUTHOR, schema(False)]
+            [
+                "arm-risk-q01/v1",
+                identity,
+                model,
+                release,
+                AUTHOR,
+                schema(False),
+                lab.VERSION,
+                lab.PROMPT,
+                lab.FINAL,
+                lab.schema(),
+            ]
         ),
     }
 
@@ -171,7 +200,8 @@ def main():
     model = os.environ["SWARM_CODEX_MODEL"]
     auth = read(Path(os.environ["SWARM_CODEX_HOME"]) / "auth.json")
     require(
-        provider_key() == "codex"
+        os.getenv("SWARM_OPENAI_BILLING_LANE") == "subscription"
+        and provider_key() == "codex"
         and auth.get("auth_mode") == "chatgpt"
         and not auth.get("OPENAI_API_KEY")
         and os.environ["SWARM_AGENT_TOKEN"]
@@ -193,8 +223,9 @@ def main():
     key = Path(os.environ["ARM_A_SIGNING_KEY_FILE"]).read_bytes().strip()
     data = read(args.inputs)
 
-    def reason(context, shape, prompt):
-        return call(context, now_ms() + 120000, shape, prompt, additional=True)
+    def reason(context, shape, prompt, deadline=None):
+        cutoff = min(deadline or (now_ms() + 120000), a["start_ms"])
+        return call(context, cutoff, shape, prompt, additional=True)
 
     # Reserve the invocation before inference. Never retry a spent output path.
     with args.output.open("x") as output:
@@ -210,9 +241,21 @@ def main():
                 Ed25519PublicKey.from_public_bytes(author).verify,
             )
         else:
-            message = propose(
-                authority, data, now_ms(), key, model, reason, signer.sign
+            workspace = lab.Workspace(
+                os.environ["ARM_RISK_WORKSPACE"], authority["digest"]
             )
+            message = propose(
+                authority,
+                data,
+                now_ms(),
+                key,
+                model,
+                reason,
+                signer.sign,
+                clock=now_ms,
+                workspace=workspace,
+            )
+            workspace.write("signed.json", message)
         json.dump(message, output, allow_nan=False, sort_keys=True)
 
 

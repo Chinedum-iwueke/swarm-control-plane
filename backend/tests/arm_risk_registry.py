@@ -34,6 +34,9 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
 
     grade = qualify(client, monkeypatch, engine, signers)
     authority = {
+        "investigation": dict(
+            seconds=300, max_calls=5, call_cents=25, budget_cents=100
+        ),
         "qualification": grade["digest"],
         "architect_revision": grade["candidate"]["revision"],
         "agents": [agents[1], agents[2]],
@@ -115,7 +118,34 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     post("authority-preview", study, 409)
     key = b"feed" * 12
 
-    def propose(*args):
+    def propose(ctx, shape, prompt, deadline):
+        steps = ctx["experiments"]
+        req = dict.fromkeys(worker.lab.NUMBERS, 0) | dict(
+            tool="history",
+            expression="x-y",
+            start=0,
+            stop=60,
+            hypothesis="Relative returns survive stress.",
+            rival="Costs remove the return advantage.",
+            finding="Test sensitivity to wider gaps.",
+            next="continue",
+        )
+        if not steps:
+            return req
+        if len(steps) < 3:
+            if len(steps) == 2:
+                assert not steps[-1]["result"]["fixed_fractional_bps"]["eligible"]
+            return req | dict(
+                tool="compare",
+                start=0,
+                stop=0,
+                expression="",
+                fixed_bps=3000,
+                volatility_bps=2000,
+                loss_bps=1 if len(steps) == 1 else 200,
+                extra_gap_bps=5,
+            )
+        assert ctx["calls_after_this"] == 0
         return {
             "allocation_bps": 3000,
             "stressed_loss_bps": 200,
@@ -135,7 +165,49 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
         }
 
     proposal = worker.propose(
-        auth, data, at, key, "test", propose, signers["architect"].sign
+        auth,
+        data,
+        at,
+        key,
+        "test",
+        propose,
+        signers["architect"].sign,
+        clock=lambda: at,
+        workspace=worker.lab.Workspace(tmp_path / "lab", auth["digest"]),
+    )
+    trace = proposal["body"]["report"]["investigation"]
+    assert trace["reserved_cents"] == 100 and len(trace["steps"]) == 4
+    for change in [
+        dict(reserved_cents=0),
+        dict(steps=trace["steps"][1:]),
+        dict(order_rights=True),
+    ]:
+        altered = deepcopy(proposal["body"])
+        altered["report"]["investigation"].update(change)
+        post(
+            "submit",
+            worker.packet(
+                "proposal", proposal["parent"], altered, signers["architect"].sign
+            ),
+            409,
+        )
+    forged = deepcopy(proposal["body"])
+    forged["report"]["investigation"]["steps"][0]["result"]["mean"] = "99"
+    fake = worker.packet(
+        "proposal", proposal["parent"], forged, signers["architect"].sign
+    )
+    assert (
+        worker.review(
+            auth,
+            data,
+            fake,
+            key,
+            "review",
+            None,
+            signers["reviewer"].sign,
+            signers["architect"].public_key().verify,
+        )["body"]["verdict"]
+        == "reject"
     )
     wrong = proposal["body"] | {"model": "another"}
     post(

@@ -30,7 +30,21 @@ Factor = Annotated[int, Field(strict=True, ge=1, le=100000)]
 VERSION = "arm-risk/v1"
 
 
+class Investigation(Contract):
+    max_calls: int = Field(strict=True, ge=3, le=8)
+    seconds: int = Field(strict=True, ge=1, le=600)
+    budget_cents: Amount
+    call_cents: Amount
+
+    @model_validator(mode="after")
+    def sufficient(self):
+        if not 0 < 3 * self.call_cents <= self.budget_cents:
+            raise ValueError("Fund at least three investigation calls")
+        return self
+
+
 class Authority(Contract):
+    investigation: Investigation
     qualification: Digest
     architect_revision: Digest
     pool: SharedLimits | None = None
@@ -288,6 +302,9 @@ def authorize(digest: Digest, body: Authority, db: DB):
 
 
 def validate_report(a, p):
+    from app.services.arm_risk_lab import validate
+
+    validate(a, p, now())
     r = p["report"]
     c = p["choice"]
     check(

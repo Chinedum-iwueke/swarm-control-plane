@@ -82,6 +82,41 @@ causes and corrective actions. They cannot establish open-ended investigative
 skill, real-world performance or permission to trade. Passing never changes
 the independent policy reviewer, trading-agent competency or venue checks.
 
+## Q02 autonomous investigation
+
+Use Linux VM1 with libseccomp.so.2. Set SWARM_OPENAI_BILLING_LANE to
+subscription and ARM_RISK_WORKSPACE to a persistent 0700 directory owned
+by the architect. Use one workspace root per identity. Requalify with Q01
+after this upgrade because its candidate now binds the lab protocol, prompts
+and tool schema. No previous authority can be silently upgraded.
+
+Include an investigation object in each new authority. An example is
+`{"max_calls":5,"seconds":300,"call_cents":25,"budget_cents":100}`.
+This funds four calls, including the final assessment. Internal cents are
+bookkeeping limits. Actual subscription charges cannot be inferred from
+them. Retain token counters where provided. Fund at least three calls, at
+most eight and at most ten minutes. The earlier of the window opening and
+venue evidence expiry can shorten the deadline further.
+
+Each ephemeral Codex call receives the authority, public evidence summaries
+and prior public steps. Shell, plugins and web search are disabled. The
+architect can select a chronological window and a bounded arithmetic
+expression on paired returns, compare two candidate limits under base and
+increased stress, revise and repeat, or abstain. The arithmetic child has an
+empty environment, syscall filter and resource limits. No general code
+execution or external data retrieval is available. Repeated testing can
+overfit these rows. Review the full sequence for weaker retests and require
+separate prospective validation.
+
+The workspace directory is named by authority digest. Archive it alongside
+inputs.json, authority.json and the software pins. Each invocation creates a
+reservation before inference and a completed record afterwards. Preserve
+incomplete attempts. Never delete a reservation to retry. Recover signed.json
+if available, otherwise investigate and obtain a new authority. The reviewer
+replays each experiment with original evidence and checks the final report
+before requesting an independent opinion. Mission Control shows the public
+steps and internal cost reservations under the proposal.
+
 ## Issue and review one version
 
 Use the authenticated VM2 founder channel under /v1/arm-a/risk. Retain
@@ -110,8 +145,10 @@ the full original evidence and returned JSON in protected storage.
 3. Run the first command as architect and POST the resulting signed JSON to
    /submit. Continue only on a proposed result. Use the original signed file
    and identical inputs for the second command as reviewer. POST its output
-   to /submit. Use a new output path per invocation. Each role can use one
-   structured call with a 120-second deadline. No automatic resubmission.
+   to /submit. Use a new output path per invocation. Each architect call has
+   at most 120 seconds within the investigation budget. The separate reviewer
+   gets one call of up to 120 seconds before the window opens. No automatic
+   resubmission.
 
        python worker/scripts/arm_risk_policy.py authority.json inputs.json proposal.json
        python worker/scripts/arm_risk_policy.py authority.json inputs.json review.json --proposal proposal.json
