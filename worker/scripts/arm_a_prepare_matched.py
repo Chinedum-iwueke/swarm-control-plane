@@ -219,7 +219,22 @@ def draft(symbols):
     )
 
 
-def expanded(rows, page, stamp):
+def liquid_union(board, ticks):
+    # Preserve the unfiltered public rankings. Backfill only the draft union.
+    result = []
+    for listing in board["eligible"]:
+        t = ticks[listing.split(":")[-1]]
+        if all(
+            positive(t[side + "1Price"]) * positive(t[side + "1Size"]) >= 75
+            for side in ("bid", "ask")
+        ):
+            result.append(listing)
+            if len(result) == 100:
+                return result
+    raise ValueError("insufficient two-sided depth for matched draft")
+
+
+def expanded(rows, page, stamp, expanded_stress=False):
     from bt.institutional.arm_a_discovery import rank
 
     ticks = {t["symbol"]: t for t in page["list"]}
@@ -229,7 +244,8 @@ def expanded(rows, page, stamp):
     if len(board["monitored"]) != 100:
         raise ValueError("incomplete discovery")
     picks = []
-    for k in board["monitored"]:
+    union = liquid_union(board, ticks) if expanded_stress else board["monitored"]
+    for k in union:
         s = rows[k]["symbol"]
         t = ticks[s]
         bid, ask = positive(t["bid1Price"]), positive(t["ask1Price"])
@@ -246,7 +262,21 @@ def expanded(rows, page, stamp):
     return picks, board
 
 
-def prepare(out, key, dynamic=False):
+def expanded_limits(plan):
+    if (
+        len(set(plan["common"]["bybit_linear_perpetual"])) != 100
+        or plan["order_rights"]
+    ):
+        raise ValueError("Expected a 100-contract draft")
+    plan["managed_outer"].update(
+        loss_cents=3200,
+        daily_drawdown_usdt_cents=4000,
+        total_drawdown_usdt_cents=4000,
+        buffer_cents=10000,
+    )
+
+
+def prepare(out, key, dynamic=False, expanded_stress=False):
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     with vps1() as feed:
         c = Coverage()
@@ -257,7 +287,7 @@ def prepare(out, key, dynamic=False):
         if page.get("nextPageCursor"):
             raise ValueError("incomplete tickers")
         if dynamic:
-            picks, board = expanded(c.rows, page, stamp)
+            picks, board = expanded(c.rows, page, stamp, expanded_stress)
         else:
             picks = select(c.rows, page["list"])
         symbols = [p["symbol"] for p in picks]
@@ -274,6 +304,11 @@ def prepare(out, key, dynamic=False):
     if dynamic:
         plan["discovery"] = board
         plan["version"] = "arm-a-discovery-v1"
+    if expanded_stress:
+        expanded_limits(plan)
+        plan["selection_rule"] = (
+            "first 100 ranked with at least 75 USDT displayed each side"
+        )
     proof = validate_snapshot(snapshot, env, symbols, digest(plan), millis, key)
     for name, data in dict(
         plan=plan,
@@ -294,5 +329,11 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--key-file", type=Path, required=True)
     parser.add_argument("--dynamic", action="store_true")
+    parser.add_argument("--expanded-stress", action="store_true")
     args = parser.parse_args()
-    prepare(args.output, args.key_file.read_bytes().strip(), args.dynamic)
+    prepare(
+        args.output,
+        args.key_file.read_bytes().strip(),
+        args.dynamic,
+        args.expanded_stress,
+    )

@@ -102,3 +102,23 @@ snapshot separately in the journal, including coverage gaps. No desk may
 act on an out-of-book result. The qualification transport prefix /qualification
 is reserved for a separate registered worker credential for the ordinary
 capacity permit. The trading lane retains its mandate-specific pilot permit.
+
+For public discovery before activation, set ARM_A_DISCOVERY_ONLY=1 and
+omit ARM_A_SHARED_SYMBOLS in the VM1 shared feed environment. This mode
+rotates subscriptions every minute. It supplies no specification proof.
+For commissioning, disable discovery-only mode and pin the approved union
+before starting any book. Verify a fresh signed specification capture.
+
+For the five-slot commissioning draft only, use --dynamic --expanded-stress.
+Keep public rankings intact and select the first 100 ranked listings showing
+at least 75 USDT at each touch. This screen cannot guarantee later depth.
+The constrained draft uses 32 USDT stress and 40 USDT daily and total
+drawdown per book, with a 100 USDT reserve. No command here approves a
+policy or a mandate. Recheck stress, two-sided minimum lots and fresh depth
+on the signed inputs. Insufficient evidence still requires abstention.
+
+Large Architect reports use a deterministic table for the model. It includes
+fees, funding, worst maintenance rate, lot constraints, touch and mark data.
+The reviewer also sees permitted quantities, per-scenario extremes and the
+independently recomputed outage results. Keep original specifications and
+all scenario matrices in the signed report for replay.

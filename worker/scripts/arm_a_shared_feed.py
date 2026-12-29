@@ -28,7 +28,9 @@ def collect_specs(path, symbols, key):
 def main():
     path = Path(os.environ["ARM_A_SHARED_FRAME"])
     dynamic = os.environ.get("ARM_A_DISCOVERY_ONLY") == "1"
-    symbols = sorted(set(filter(None, os.getenv("ARM_A_SHARED_SYMBOLS", "").split(","))))
+    symbols = sorted(
+        set(filter(None, os.getenv("ARM_A_SHARED_SYMBOLS", "").split(",")))
+    )
     if dynamic == bool(symbols) or len(symbols) > 100:
         raise ValueError("Choose discovery only or 1–100 pinned symbols")
     key = Path(os.environ["ARM_A_SIGNING_KEY_FILE"]).read_bytes().strip()

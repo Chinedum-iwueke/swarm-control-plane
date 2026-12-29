@@ -94,3 +94,47 @@ def test_unsupported_experiments_force_abstention(tmp_path, monkeypatch):
         and choice["method"] == "abstain"
         and log["reserved_cents"] == 20
     )
+
+
+def test_large_evidence_projection_is_bounded_and_commits_to_full_rules():
+    import json
+
+    names = [f"T{i}USDT" for i in range(100)]
+    spec = dict(
+        fee_rate=".00055",
+        funding_cap=".025",
+        funding_interval_hours="4",
+        tiers=[dict(maintenance_margin_rate=".1"), dict(maintenance_margin_rate=".05")],
+        listing=dict(
+            priceFilter=dict(tickSize=".01"),
+            extra="x" * 1000,
+            lotSizeFilter=dict(
+                qtyStep=".01", minOrderQty=".1", minNotionalValue="5", maxOrderQty="999"
+            ),
+        ),
+    )
+    prices = dict.fromkeys(
+        "bid ask bid_size ask_size markPrice indexPrice lastPrice fundingRate".split(),
+        "1",
+    )
+    case = dict(
+        sizing=dict(permitted="2"),
+        stress=dict(
+            matrix=dict(
+                outage=dict(loss_cents=3000, headroom_cents=42000, liquidated=False)
+            )
+        ),
+    )
+    report = dict(
+        specifications=dict.fromkeys(names, spec),
+        prices=dict.fromkeys(names, prices),
+        cases={s + ":" + side: case for s in names for side in ("buy", "sell")},
+    )
+    result = lab.bounded_report(report)
+    assert len(json.dumps(result).encode()) < 60000
+    assert result["market_summary"]["full_report_digest"] == lab.digest(report)
+    assert result["market_summary"]["rows"][names[0]][3] == ".1"
+    assert len(result["permitted_quantity"]) == 200
+    assert result["stress_extremes"]["outage"]["max_loss_cents"] == 3000
+    spec["listing"]["extra"] += "y"
+    assert result != lab.bounded_report(report)

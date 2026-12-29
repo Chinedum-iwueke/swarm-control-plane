@@ -135,7 +135,11 @@ def review(authority, data, proposal, key, model, reason, sign, verify_author):
     except (ArithmeticError, ValueError, KeyError, TypeError, IndexError):
         return packet("review", parent, result, sign)
     opinion = reason(
-        {"authority": a, "proposal": p, "independent": result["independent"]},
+        {
+            "authority": a,
+            "proposal": p | {"report": lab.bounded_report(report)},
+            "independent": result["independent"],
+        },
         schema(True),
         REVIEW,
     )

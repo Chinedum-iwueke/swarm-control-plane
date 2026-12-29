@@ -128,3 +128,40 @@ def test_model_only_receives_selected_detail():
         "a": 1
     }
     assert len(context["account"]["rules"]) == 2
+
+
+def test_expanded_limits_require_explicit_100_contract_draft():
+    with pytest.raises(ValueError):
+        screen.expanded_limits(screen.draft(["BTCUSDT"]))
+    plan = screen.draft([f"T{i}USDT" for i in range(100)])
+    assert plan["managed_outer"]["loss_cents"] == 900
+    screen.expanded_limits(plan)
+    assert not plan["order_rights"]
+    assert plan["managed_outer"] == dict(
+        loss_cents=3200,
+        daily_drawdown_usdt_cents=4000,
+        total_drawdown_usdt_cents=4000,
+        max_exposure_usdt_cents=7500,
+        max_hold_seconds=900,
+        buffer_cents=10000,
+    )
+
+
+def test_liquid_union_backfills_without_hiding_top_mover():
+    keys = [f"bybit:linear:T{i}USDT" for i in range(101)]
+    board = {"eligible": keys, "monitored": keys[:100]}
+    ticks = {
+        f"T{i}USDT": {
+            "bid1Price": "1",
+            "ask1Price": "1.01",
+            "bid1Size": "75",
+            "ask1Size": "75",
+        }
+        for i in range(101)
+    }
+    ticks["T0USDT"]["ask1Size"] = "1"
+    assert screen.liquid_union(board, ticks) == keys[1:]
+    assert board["monitored"] == keys[:100]
+    ticks["T1USDT"]["bid1Size"] = "74"
+    with pytest.raises(ValueError, match="depth"):
+        screen.liquid_union(board, ticks)

@@ -110,6 +110,74 @@ def experiment(request, a, data, at, key, facts):
     return {"status": "abstain"}
 
 
+def bounded_report(report):
+    """Project large universes for inference only. Replay uses the full report."""
+    if len(json.dumps(report).encode()) < 60000:
+        return report
+    from decimal import Decimal
+
+    result = dict(report)
+    specs = result.pop("specifications")
+    prices = result.pop("prices")
+    fields = [
+        "bid",
+        "ask",
+        "bid_size",
+        "ask_size",
+        "markPrice",
+        "indexPrice",
+        "lastPrice",
+        "fundingRate",
+    ]
+    table = {}
+    for symbol, spec in specs.items():
+        listing = spec["listing"]
+        lot = listing["lotSizeFilter"]
+        table[symbol] = [
+            spec["fee_rate"],
+            spec["funding_cap"],
+            spec["funding_interval_hours"],
+            max((t["maintenance_margin_rate"] for t in spec["tiers"]), key=Decimal),
+            listing["priceFilter"]["tickSize"],
+            lot["qtyStep"],
+            lot["minOrderQty"],
+            lot["minNotionalValue"],
+            lot["maxOrderQty"],
+            *(prices[symbol][k] for k in fields),
+        ]
+    result["market_summary"] = dict(
+        full_report_digest=digest(report),
+        columns=[
+            "fee_rate",
+            "funding_cap",
+            "funding_interval_hours",
+            "max_maintenance_rate",
+            "tickSize",
+            "qtyStep",
+            "minOrderQty",
+            "minNotionalValue",
+            "maxOrderQty",
+            *fields,
+        ],
+        rows=table,
+    )
+    if "cases" in result:
+        cases = result.pop("cases")
+        result["permitted_quantity"] = {
+            k: v["sizing"]["permitted"] for k, v in cases.items()
+        }
+        matrices = [v["stress"]["matrix"] for v in cases.values()]
+        result["stress_extremes"] = {
+            name: dict(
+                max_loss_cents=max(m[name]["loss_cents"] for m in matrices),
+                min_headroom_cents=min(m[name]["headroom_cents"] for m in matrices),
+                any_liquidated=any(m[name]["liquidated"] for m in matrices),
+            )
+            for name in matrices[0]
+        }
+    return result
+
+
 def run(
     a,
     data,
@@ -156,7 +224,7 @@ def run(
         require(n <= calls, "budget_exhausted")
         ctx = {
             "authority": a,
-            "facts": facts,
+            "facts": bounded_report(facts),
             "experiments": list(steps),
             "calls_after_this": calls - n,
         }
