@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import time
 from decimal import Decimal as D
 from decimal import InvalidOperation
 from pathlib import Path
@@ -219,13 +220,17 @@ def draft(symbols):
     )
 
 
-def liquid_union(board, ticks):
+def liquid_union(board, ticks, prior=()):
     # Preserve the unfiltered public rankings. Backfill only the draft union.
     result = []
     for listing in board["eligible"]:
-        t = ticks[listing.split(":")[-1]]
+        symbol = listing.split(":")[-1]
         if all(
-            positive(t[side + "1Price"]) * positive(t[side + "1Size"]) >= 75
+            symbol in sample
+            and D(sample[symbol][side + "1Price"] or "0")
+            * D(sample[symbol][side + "1Size"] or "0")
+            >= 75
+            for sample in (*prior, ticks)
             for side in ("bid", "ask")
         ):
             result.append(listing)
@@ -234,7 +239,7 @@ def liquid_union(board, ticks):
     raise ValueError("insufficient two-sided depth for matched draft")
 
 
-def expanded(rows, page, stamp, expanded_stress=False):
+def expanded(rows, page, stamp, expanded_stress=False, prior=()):
     from bt.institutional.arm_a_discovery import rank
 
     ticks = {t["symbol"]: t for t in page["list"]}
@@ -244,7 +249,7 @@ def expanded(rows, page, stamp, expanded_stress=False):
     if len(board["monitored"]) != 100:
         raise ValueError("incomplete discovery")
     picks = []
-    union = liquid_union(board, ticks) if expanded_stress else board["monitored"]
+    union = liquid_union(board, ticks, prior) if expanded_stress else board["monitored"]
     for k in union:
         s = rows[k]["symbol"]
         t = ticks[s]
@@ -283,11 +288,22 @@ def prepare(out, key, dynamic=False, expanded_stress=False):
         c.inventory(feed, "linear")
         if c.health["linear"] != "ok":
             raise ValueError("incomplete instrument inventory")
+        samples = []
+        prior = []
+        if expanded_stress:
+            for _ in range(4):
+                sample, observed = c._get(feed, "tickers", {"category": "linear"})
+                index = {r["symbol"]: r for r in sample["list"]}
+                if sample.get("nextPageCursor") or len(index) != len(sample["list"]):
+                    raise ValueError("invalid depth sample")
+                samples.append([observed, sample])
+                prior.append(index)
+                time.sleep(5)
         page, stamp = c._get(feed, "tickers", {"category": "linear"})
         if page.get("nextPageCursor"):
             raise ValueError("incomplete tickers")
         if dynamic:
-            picks, board = expanded(c.rows, page, stamp, expanded_stress)
+            picks, board = expanded(c.rows, page, stamp, expanded_stress, prior)
         else:
             picks = select(c.rows, page["list"])
         symbols = [p["symbol"] for p in picks]
@@ -306,8 +322,10 @@ def prepare(out, key, dynamic=False, expanded_stress=False):
         plan["version"] = "arm-a-discovery-v1"
     if expanded_stress:
         expanded_limits(plan)
+        plan["depth_samples"] = digest(samples)
+        (out / "depth.json").write_text(json.dumps(samples))
         plan["selection_rule"] = (
-            "first 100 ranked with at least 75 USDT displayed each side"
+            "first 100 ranked with at least 75 USDT displayed each side across five screens"
         )
     proof = validate_snapshot(snapshot, env, symbols, digest(plan), millis, key)
     for name, data in dict(

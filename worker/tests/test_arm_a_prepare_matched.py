@@ -165,3 +165,19 @@ def test_liquid_union_backfills_without_hiding_top_mover():
     ticks["T1USDT"]["bid1Size"] = "74"
     with pytest.raises(ValueError, match="depth"):
         screen.liquid_union(board, ticks)
+
+
+def test_depth_backfill_uses_all_samples():
+    keys = [f"bybit:linear:T{i}USDT" for i in range(101)]
+    current = {
+        f"T{i}USDT": {
+            "bid1Price": "1",
+            "ask1Price": "1.01",
+            "bid1Size": "75",
+            "ask1Size": "75",
+        }
+        for i in range(101)
+    }
+    past = current.copy()
+    past.pop("T0USDT")
+    assert screen.liquid_union({"eligible": keys}, current, [past]) == keys[1:]

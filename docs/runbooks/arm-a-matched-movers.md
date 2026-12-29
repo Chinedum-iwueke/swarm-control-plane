@@ -111,7 +111,7 @@ before starting any book. Verify a fresh signed specification capture.
 
 For the five-slot commissioning draft only, use --dynamic --expanded-stress.
 Keep public rankings intact and select the first 100 ranked listings showing
-at least 75 USDT at each touch. This screen cannot guarantee later depth.
+at least 75 USDT at each touch across five public samples spaced at least five seconds apart. This screen cannot guarantee later depth.
 The constrained draft uses 32 USDT stress and 40 USDT daily and total
 drawdown per book, with a 100 USDT reserve. No command here approves a
 policy or a mandate. Recheck stress, two-sided minimum lots and fresh depth
