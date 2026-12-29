@@ -972,6 +972,22 @@ class ControlPlaneClient:
             json={"actor": "founder-mission-control", "reason": reason},
         )
 
+    async def paper_pilot(self, payload=None, *, route=None):
+        path = (Path("/run/secrets/arm_a_control") if self._settings.hosted
+                else Path.home() / ".config/hermes-mission-control/arm-a-control")
+        try:
+            token = path.read_text().strip()
+        except OSError as exc:
+            raise ControlPlaneError("Paper controls unavailable") from exc
+        return await self._request(
+            "GET" if payload is None else "POST",
+            f"/v1/arm-a/{route}"
+            if route in ("comparisons","audits")
+            else "/v1/arm-a/pilot/" + (route or ("status" if payload is None else "command")),
+            headers={"X-Pilot-Control": token},
+            **({} if payload is None else {"json": payload}),
+        )
+
     async def set_pause(
         self,
         *,

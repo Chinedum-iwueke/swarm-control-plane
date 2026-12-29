@@ -111,6 +111,83 @@
         </section>
         <div class="command-grid">
           <div class="command-canvas">
+            <section class="operational-band" id="paper-pilot" aria-label="Arm A controls">
+              <div class="band-heading">
+                <div><p class="section-kicker">Arm A · Paper only</p><h2 id="paper-name">Agent health</h2></div>
+                <button class="text-button" type="button" id="paper-refresh">Refresh health</button>
+              </div>
+              <div class="paper-toolbar">
+                <strong id="paper-total">Loading roster…</strong>
+                <button class="secondary danger" id="paper-kill" type="button">Emergency stop all</button>
+              </div>
+              <div class="paper-scroll"><table class="paper-fleet">
+                <thead><tr><th>Agent</th><th>State</th><th>Position</th><th>Net USDT</th><th>Fees</th><th>Vetoes</th><th>Reviews</th></tr></thead>
+                <tbody id="paper-roster"></tbody>
+              </table></div>
+              <div class="paper-toolbar">
+                <button class="secondary" data-group="start" type="button" disabled>Start eligible</button>
+                <button class="secondary" data-group="pause" type="button" disabled>Pause running</button>
+                <button class="secondary" data-group="drain" type="button" disabled>Drain all</button>
+              </div>
+              <p class="heading-context">Separate virtual accounts. Concurrent observations may share market conditions.</p>
+              <p id="paper-state" role="status">Connecting to VM2…</p>
+              <div class="metric-row" id="paper-health"></div>
+              <p id="paper-account"></p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="command" type="button" data-pilot="start" disabled>Start</button>
+                <button class="secondary" type="button" data-pilot="pause" disabled>Pause</button>
+                <button class="secondary" type="button" data-pilot="drain" disabled>Drain</button>
+                <button class="secondary danger" type="button" data-pilot="stop" disabled>Emergency Stop</button>
+              </div>
+              <p class="heading-context">Pause blocks new decisions. Protection stays active. Drain requests a protective exit and retires this mandate. Emergency Stop locks this mandate and requests a protective exit on fresh depth.</p>
+              <p id="paper-details"></p>
+              <details id="paper-config">
+                <summary>Configure objective</summary>
+                <label>Objective<textarea id="paper-objective" maxlength="1000" rows="3"></textarea></label>
+                <fieldset id="paper-control-builder" hidden>
+                  <legend>Slot five · fixed virtual endowment</legend>
+                  <p>Use the Architect baseline’s clock, venue and model budget. This agent chooses its own allocation and risk plan. No top-ups, critic or Architect advice.</p>
+                  <label>Baseline mandate digest<input id="paper-template" maxlength="64"></label>
+                  <label>New portfolio UUID<input id="paper-portfolio" maxlength="36"></label>
+                  <label>Agent competency digest<input id="paper-exam" maxlength="64"></label>
+                  <button id="paper-build" class="secondary" type="button">Build self-managed draft</button>
+                </fieldset>
+                <label>Mandate settings · JSON<textarea id="paper-terms" rows="9" spellcheck="false"></textarea></label>
+                <fieldset id="paper-audit" hidden>
+                  <legend>Independent challenge</legend>
+                  <label><input type="checkbox" id="paper-critic"> Sample flat decisions for one review and one reconsideration</label>
+                  <div class="paper-toolbar">
+                    <label>Rate (basis points)<input type="number" id="paper-rate" min="1" max="10000" step="1"></label>
+                    <label>Review timeout (ms)<input type="number" id="paper-timeout" min="1"></label>
+                    <label>Extra cost ceiling (USD cents)<input type="number" id="paper-extra" min="1"></label>
+                  </div>
+                  <small>5,000 basis points selects about half. Both groups retain self-criticism. All calls share the decision deadline. Protection continues independently.</small>
+                </fieldset>
+                <button id="paper-preview" class="secondary" type="button">Preview mandate</button>
+                <p id="paper-interpretation" role="status"></p>
+              </details>
+              <div class="paper-toolbar">
+                <label>Episode <select id="paper-episodes"></select></label>
+                <button class="text-button" id="paper-open" type="button">Inspect episode</button>
+              </div>
+              <section id="paper-replay" aria-label="Paper episode" hidden></section>
+              <details id="paper-policies">
+                <summary>Risk Architect · authority and independent review</summary>
+                <button id="paper-policy-refresh" class="text-button" type="button">Refresh policies</button>
+                <div id="paper-policy-results" aria-live="polite"></div>
+              </details>
+              <details id="paper-audits">
+                <summary>Retrospective audits</summary>
+                <button id="paper-audit-refresh" class="text-button" type="button">Refresh audits</button>
+                <div id="paper-audit-results" aria-live="polite"></div>
+              </details>
+              <details id="paper-comparisons">
+                <summary>Prospective comparisons · 30 days</summary>
+                <button id="paper-compare-refresh" class="text-button" type="button">Refresh comparisons</button>
+                <div id="paper-results" aria-live="polite"></div>
+              </details>
+              <p id="paper-message" role="alert"></p>
+            </section>
             <section class="operational-band">
               <div class="band-heading">
                 <div><p class="section-kicker">Execution</p><h2>Mission pulse</h2></div>
@@ -134,8 +211,11 @@
                 <button class="text-button" data-navigate="execution">Open execution →</button>
               </div>
               <div id="command-venue-summary" class="metric-row"></div>
+              <p class="heading-context">Latest Arm A events across all agents. Select a roster episode above for a single account.</p>
               <div id="arm-a-risk" class="entity-list"></div>
               <div id="arm-a-decision" class="entity-list"></div>
+              <div id="arm-a-execution" class="entity-list"></div>
+              <div id="arm-a-assessments" class="entity-list"></div>
               <div id="command-venues" class="entity-list"></div>
             </section>
 
@@ -750,5 +830,9 @@
   <dialog class="modal" id="research-desk" aria-labelledby="desk-title"></dialog>
   <script src="/static/live-inspection.js" defer></script>
   <script src="/static/research-desk.js" defer></script>
+  <script src="/static/arm-a-pilot.js" defer></script>
+  <script src="/static/arm-risk.js" defer></script>
+  <script src="/static/arm-a-audit.js" defer></script>
+  <script src="/static/arm-a-comparison.js" defer></script>
 </body>
 </html>

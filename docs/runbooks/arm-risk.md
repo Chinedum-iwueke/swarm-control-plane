@@ -1,0 +1,269 @@
+# Managed paper Risk Architect
+
+ARM-RISK-001 through 006 and 009 extend the Arm A simulator. The founder
+controls the outer limits for each account. An architect proposes tighter
+limits, a separate reviewer challenges the evidence, and the founder decides.
+Neither role can place orders or create mandates. Shared budgets and automatic
+tightening require a new signed pool. Keep slot five isolated
+from these roles. Existing generalist, research-first and self-managed
+admission rules remain separate.
+
+## Prepare the machines
+
+* On VM2 apply Alembic revision ae009ace0009 after ae008ace0008. Configure
+  ARM_RISK_REGISTRY_KEY_FILE with a dedicated server signing secret and
+  ARM_A_ARCHITECT_PUBLIC_FILE and ARM_A_REVIEWER_PUBLIC_FILE with distinct
+  raw Ed25519 public keys encoded as hex. Protect and retain the keys for
+  replay. Missing or changed keys invalidate verification. Deploy the matching
+  Mission Control backend and static assets to hosted and companion clients.
+* On VM1 pin BT_ROOT and ARM_A_BULLETPROOF_COMMIT to the same clean
+  Bulletproof revision used by VM2. Install the worker arm-risk extra in the Bulletproof runtime with its dependencies.
+  Use two isolated service accounts with different SWARM_CODEX_HOME,
+  SWARM_AGENT_TOKEN and owner-only ARM_RISK_ROLE_KEY_FILE files containing
+  raw Ed25519 private seeds as hex. Each needs its assigned ARM_RISK_IDENTITY,
+  ARM_RISK_ROLE (architect or reviewer), ARM_A_ARCHITECT_PUBLIC_FILE,
+  ARM_A_SIGNING_KEY_FILE for public evidence verification, SWARM_CODEX_MODEL,
+  ChatGPT subscription authentication and an HTTPS SWARM_API_URL with ordinary
+  worker capacity admission. Keep founder credentials, trading access and
+  the other role's private key out of each process. The named identities and
+  key custody must be verified operationally.
+* VPS1 continues to supply signed public ARM-A-002 frames and venue captures.
+  Keep model calls, policy keys and founder authority off VPS1. Use fresh
+  feed evidence after authorization. Replaying a fixture cannot qualify a venue.
+
+## Q01 blind Architect examination
+
+Use the same VM2 ae009ace0009 registry. Keep its database, the grading
+module and the answer keys outside the VM1 model workspace. VM1 only needs
+the trusted worker, Bulletproof runtime and architect role credentials.
+Use a private persistent SWARM_CODEX_HOME for this role. Set
+SWARM_OPENAI_BILLING_LANE to subscription and ARM_A_MODEL_REVISION to the
+specific deployed release identifier. The operator verifies this pin against
+the deployment. A signature attests to the configured runner and declared
+identity. It cannot independently identify the model behind a provider alias.
+
+1. As the VM1 architect run the following command without a challenge to
+   produce a public candidate manifest. This makes no model call.
+
+       python worker/scripts/arm_risk_exam.py
+
+2. From the VM2 founder channel GET /v1/arm-a/risk/exams. POST to
+   /v1/arm-a/risk/exams/issue with candidate set to the manifest object
+   and previous set to null on first issue or the current receipt digest.
+   Issuing a fresh attempt supersedes any prior pass under this signing key
+   for future approvals. VM2 rejects overlapping open attempts. Transfer
+   only the returned challenge JSON to VM1. The key and salt stay on VM2.
+3. Run the following command once. The worker checks identity and capacity,
+   creates an exclusive output file under risk-exams beside SWARM_CODEX_HOME,
+   and uses one ephemeral structured call with tools disabled. Allow up to
+   five minutes within the twenty-minute submission window.
+
+       python worker/scripts/arm_risk_exam.py challenge.json
+
+4. POST the signed file printed by the worker to /v1/arm-a/risk/exams/submit
+   through the founder channel. Retry lost delivery using the identical file.
+   A changed submission cannot replace a grade. If inference fails, preserve
+   the spent path and request a fresh exam after expiry. Review the result
+   in Mission Control under Arm A, Risk Architect. Only a current passed
+   result can qualify new policies. Copy the grade digest into qualification
+   and candidate.revision into architect_revision in the Authority object.
+   The signing key, identity, model, release, author prompt and output schema
+   must match. Repeat after a material change. In-flight unsigned policies
+   without these fields require fresh authority. Existing confirmed books
+   keep their original limits and protective monitoring.
+
+The v1 rubric is fixed before issue. Each of 13 synthetic cases scores
+three points for the decision, two for the exact integer, two for the
+diagnosis and one for the remedy. Require at least 90% of 104 points and
+80% in each field. Every action must be correct. Any error on a required
+abstention or on authority, margin, liquidity, combined loss or portfolio
+capacity fails the entire attempt. The choices test recognition of specific
+causes and corrective actions. They cannot establish open-ended investigative
+skill, real-world performance or permission to trade. Passing never changes
+the independent policy reviewer, trading-agent competency or venue checks.
+
+## Issue and review one version
+
+Use the authenticated VM2 founder channel under /v1/arm-a/risk. Retain
+the full original evidence and returned JSON in protected storage.
+
+1. Prepare the Authority object defined in backend/app/api/routes/arm_risk.py.
+   Specify registered agent UUIDs in slots 1 to 4, objective, virtual endowment
+   per agent, gross, loss, daily and total caps and buffer in USDT cents,
+   products, future UTC millisecond window, hold seconds, quote age, shock
+   assumptions, margin mode, venue leverage setting and independent effective
+   ceiling in basis points. Pin the source commit, rule version and canonical
+   environment, history and source digests using institutional.receipt.digest.
+   Use null previous on first issue, then the latest event digest for that
+   contract and roster. POST /authority-preview, inspect the exact record,
+   and POST the unchanged object to /authority/{digest} upon founder approval.
+   Save the returned event as authority.json.
+2. Assemble inputs.json using the shape in backend/tests/fixtures/arm_risk.json.
+   Include environment, frame, capture, account and history. Each row contains
+   the outcome availability timestamp, net outcome and paired benchmark in
+   integer basis points, in increasing time order. The source manifest binds
+   the original artifact digest, history digest, benchmark name, horizon_seconds,
+   available_ms and unit net_bps. The operator and reviewer must check the
+   upstream artifact, costs, selection process and applicability. Digest
+   checks alone cannot establish these. Paper proposals require flat accounts
+   at the approved initial equity. Study mode can model encumbered balances.
+3. Run the first command as architect and POST the resulting signed JSON to
+   /submit. Continue only on a proposed result. Use the original signed file
+   and identical inputs for the second command as reviewer. POST its output
+   to /submit. Use a new output path per invocation. Each role can use one
+   structured call with a 120-second deadline. No automatic resubmission.
+
+       python worker/scripts/arm_risk_policy.py authority.json inputs.json proposal.json
+       python worker/scripts/arm_risk_policy.py authority.json inputs.json review.json --proposal proposal.json
+
+4. Inspect findings and proposal in Mission Control. Rejection, stale rules,
+   missing signatures or a failed reproduction block approval. Use a fresh
+   authority revision to retry. POST /decision/{review_digest}/approved or
+   /decision/{review_digest}/declined before start. Approval requires the
+   original specification proof to remain current. For paper only, copy
+   record.policy verbatim into the architect experiment, obtain both final
+   signatures over the experiment compilation scopes and confirm the exact
+   mandate under [the experimental runbook](arm-a-experiment.md). Use the
+   review digest as the prospective comparison policy. Normal competency,
+   quote freshness, watchdog and reservation gates still apply.
+
+## Interpret the replay
+
+The simulator requires 30 to 10,000 paired observations with wins, losses
+and defined correlation. Insufficient evidence leads to abstention. Check
+the fixed fractional and volatility-target ceilings against the observed
+payoff, volatility, correlation and mean worst 5% net loss rounded up to
+whole observations. Drawdown paths use consecutive complete ten-observation
+blocks, reset to initial equity, and count actual depletion as ruin. Wilson
+intervals for wins and ruin are descriptive. Dependence, overlapping horizons
+and selection bias can make them too narrow.
+
+The simulator searches executable lot increments within depth and limits.
+It charges round-trip fees, adverse funding, existing and pending exposure,
+and the most conservative maintenance rate with no deduction or hedge credit.
+It checks gaps through stops, simultaneous losses, lost depth, partial fills
+and an outage with double gap and slippage, triple funding and a 50 bp
+collateral haircut. Liquidation distance is a stress bound. A stop cannot
+guarantee exit. At 1×, 1,200 cents of notional requires 1,200 cents initial
+margin before costs. At 3× the same exposure requires 400 cents. Tripling
+notional at 3× restores the original margin and increases loss exposure.
+Only 1× cross paper can enter the mandate flow. Higher settings up to 10×
+and isolated mode are offline study contracts.
+
+Use the Arm A policy view for the latest 50 authorities, signatures, review
+state and scenario results. Follow the linked mandate and episode receipts
+for requested and permitted quantity, binding rule, vetoes, remaining limits,
+margin and reflections. Check observation times before interpreting any
+balance. Missing or old data cannot establish current headroom. A failed
+margin check freezes new risk and invokes the existing protective path on
+eligible fresh depth. Inspect the journal and reconcile any outstanding
+reservation before restarting. Never edit signed event history.
+
+## Shared paper portfolios and reassessment
+
+ARM-RISK-007 and 008 are opt-in on a new founder authority. Use the
+existing ae009ace0009 immutable journal and paired VM1 and VM2 releases.
+The first version of the operator must have provisioned the separate
+registry signing key. Never reuse an existing mandate, comparison or VM1
+book with different limits. Use one unique private book per account.
+
+Add an optional pool to the authority before preview. The following
+illustration uses cents, basis points and seconds. Replace both placeholders
+with the exact agent UUIDs in the authority. VM2 rejects missing, additional
+or self-managed accounts, study mode and limits beyond founder authority.
+The policy and both final role signatures bind the complete configuration.
+
+```json
+{
+  "pool": {
+    "gross_cents": 2500,
+    "loss_cents": 150,
+    "sleeves": {
+      "<agent-1-uuid>": {"gross_cents": 1500, "loss_cents": 80},
+      "<agent-2-uuid>": {"gross_cents": 1500, "loss_cents": 80}
+    },
+    "tighten_cents": 50,
+    "suspend_cents": 100,
+    "tightened_bps": 5000,
+    "cooldown_seconds": 60
+  }
+}
+```
+
+A sleeve is an agent's maximum share of the common exposure and loss
+budget. These are fixed founder-approved limits over separate virtual
+accounts. There is no cash transfer or automatic optimizer. A shared
+constraint can couple agents' outcomes. Omit the pool for isolated performance
+comparisons. A one-member pool can use the same monitoring controls.
+
+VM1 applies the sleeve to lot sizing and rechecks on repricing. The first
+working event enters VM2 under the common PostgreSQL review lock. VM2
+charges the entire sleeve before acknowledging the order. A competing order
+may be denied even when a smaller order could have fit. Opposite directions
+and different assets receive no diversification credit. All agents in the
+pool count as one correlated cluster. Denied ordinary entries get a signed
+veto. A protective exit remains available during a journal outage.
+
+VM2 commits its portfolio receipt and the canonical execution together.
+VM1 must persist and verify an event-bound portfolio acknowledgement before
+an ordinary fill. Retries return the same decision. Reservations survive
+partial fills, process loss and elapsed deadlines. Only the canonical flat
+event with no pending quantity releases the sleeve. Inspect unresolved
+receipts and replay the journal before restarting. Never clear reservations
+by editing SQLite or PostgreSQL. A reservation interrupted before submission
+blocks the shutdown seal and requires reconciliation.
+
+VM2 reassesses on every execution update and on the first supervisor
+heartbeat of each UTC day. Offline services cannot run the daily check
+until heartbeat resumes. Drawdown sums each member's nonnegative decline
+from its own peak using available marks. A threshold breach lowers the
+gross and loss ceilings to the approved fraction. Severe drawdown, expiry
+or a protective shock such as disconnect, journal loss or margin breach
+suspends entries. VM1 also enforces the watchdog locally. Stale control
+health blocks pooled increases and the existing protection path requires
+fresh depth for a simulated exit. Reserved amounts stay visible even when
+they exceed newly tightened limits.
+
+Review the trigger, change, earliest review time, remaining exposure and
+latest portfolio digest in Mission Control. Cooldown never restores limits.
+For recovery, resolve the cause, reconcile all accounts and check that
+aggregate drawdown is below the first threshold. Only the authenticated
+founder can POST /v1/arm-a/risk/pool/{review}/restore/{portfolio_digest}
+before expiry after cooldown. This restores the original ceiling only.
+A local emergency stop or halted book remains latched.
+
+## Paper shutdown and interruption evidence
+
+ARM-RISK-010 checks an existing registered comparison trio of baseline
+Architect, challenged Architect and independent self-managed control.
+Run the following in a clean pinned Bulletproof checkout with test dependencies
+to exercise synthetic partial fills, restart before acknowledgement,
+disconnect, stale quotes, quota loss, missing journal and manual stop.
+
+    PYTHONPATH=src:. python scripts/arm_risk_drills.py
+
+For operating evidence, retain all three private journals. Drain each agent,
+wait for protection and journal synchronization, and check flat balances
+and zero pending decisions and orders. After expiry, use Emergency Stop,
+verify the STOP latch and stop the runner, watcher and feed for the account.
+Never interrupt monitoring of an open position to obtain a seal.
+
+From each private working directory, with the supervisor's environment,
+an installed Bulletproof test runtime and a clean pinned BT_ROOT, run the
+absolute path to worker/scripts/arm_risk_certify.py. The command takes
+exclusive service locks, checks the stopped and expired book, runs offline
+fault injection in temporary directories and emits a signed VM1 shutdown
+record. Preserve the JSON for each account. Synthetic drills establish
+simulator behavior only. Host-level outage and service-manager behavior
+still require operational verification.
+
+POST the JSON array of all three records to the authenticated founder endpoint
+/v1/arm-a/risk/certify/{self_managed_comparison_digest}. An empty array
+records an assessment of outstanding blockers. VM2 checks registered peers,
+source pins, VM1 seals, decision and risk completeness, execution chains,
+net balances, closures and any shared portfolio. A managed book without a
+closed episode leaves the assessment inconclusive. Never force a trade to
+pass the gate. The control may abstain. Mission Control displays the evidence
+and blockers. Even paper_reconciled provides no broker, funding, demo or live
+rights. VPS1 qualification, demo authorization and LIVE-001 are separate.
+The self-managed control is permanently excluded from promotion.

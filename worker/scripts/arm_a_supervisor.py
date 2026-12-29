@@ -1,0 +1,781 @@
+"""VM1 live public feed, independent timer, and bounded paper decision runner.
+
+Each role is a separate supervised process. No private exchange adapter.
+"""
+
+import fcntl
+import gzip
+import json
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from decimal import Decimal as D
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from bt.institutional import arm_a_competency as competency
+from bt.institutional.arm_a_execution import PaperBook, transaction
+from bt.institutional.arm_a_risk import decision_intent, paper_risk_receipt
+from bt.institutional.receipt import digest
+
+BASE = "/v1/arm-a/pilot/"
+FRAME = Path("frame.json")
+STOP = Path("STOP")
+ARCHIVE = Path("evidence")
+
+
+def now():
+    return time.time_ns() // 1000000
+
+
+def read(p):
+    return json.loads(Path(p).read_bytes())
+
+
+def write(path, obj):
+    path = Path(path)
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(obj, separators=(",", ":")))
+    tmp.replace(path)
+
+
+def recent(path, max_age=1600):
+    try:
+        data = read(path)
+        if 0 <= now() - data["stamp"] <= max_age:
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def keys():
+    return {
+        k.lower(): Path(
+            os.environ["ARM_A_" + ("SIGNING" if k == "FEED" else k) + "_KEY_FILE"]
+        )
+        .read_bytes()
+        .strip()
+        for k in ("RISK", "FEED", "EXPERIMENT", "EXECUTION", "AUTHORITY")
+    }
+
+
+def isolated_paths(config):
+    """Every fleet service has a private state root. Only market input is shared."""
+    if not os.getenv("ARM_A_SHARED_FRAME"):
+        return
+    root = Path.cwd().resolve()
+    if root.name != config["contract"]["agent_id"]:
+        raise ValueError("Wrong agent directory")
+    for key in ("ARM_A_RESERVATION_DB", "ARM_A_DECISION_SPOOL", "SWARM_CODEX_HOME"):
+        path = Path(os.environ[key]).resolve()
+        if root not in path.parents:
+            raise ValueError("Foreign agent state")
+    if root in Path(os.environ["ARM_A_SHARED_FRAME"]).resolve().parents:
+        raise ValueError("Shared input must be outside agent state")
+
+
+def open_book():
+    config = read("experiment.json")
+    isolated_paths(config)
+    if (
+        config["policy"]["source_commit"] != pinned_commit()
+        or digest(config["contract"]) != os.environ["ARM_A_PILOT_DIGEST"]
+    ):
+        raise ValueError("Unpinned release")
+    return PaperBook(Path(os.environ["ARM_A_RESERVATION_DB"]), keys=keys(), **config)
+
+
+def pinned_commit():
+    commit = os.environ["ARM_A_BULLETPROOF_COMMIT"]
+    root = Path(os.environ["BT_ROOT"])
+    if subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip() != commit or subprocess.check_output(
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "--",
+            "src/bt",
+            "scripts/arm_a_coverage.py",
+        ],
+        cwd=root,
+    ):
+        raise ValueError("Unpinned release")
+    return commit
+
+
+def head(book):
+    with transaction(book.path) as db:
+        return book._head(db)
+
+
+def exposed(state):
+    return bool(D(state.get("quantity", "0")) or D(state.get("remaining", "0")))
+
+
+def feed_required(status, state):
+    """Quote monitoring is independent of the model budget and survives open risk."""
+    return exposed(state) or bool(
+        status["active"]
+        and status["action"] == "start"
+        and status["storage"]
+        and not state.get("halt")
+        and not STOP.exists()
+    )
+
+
+def wake_available(status, limit):
+    return 0 <= status.get("calls", limit) < limit
+
+
+def remember(frame):
+    ref = frame["receipt"]["receipt_digest"]
+    if frame["receipt"]["milestone"] == "ARM-A-002":
+        path = ARCHIVE / (ref + ".json.gz")
+        if not path.exists():
+            tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_bytes(
+                gzip.compress(
+                    json.dumps(frame, separators=(",", ":")).encode(), compresslevel=1
+                )
+            )
+            tmp.replace(path)
+    else:
+        path = ARCHIVE / (ref + ".json")
+        if not path.exists():
+            write(path, frame)
+    return ref
+
+
+def archived_frame(ref):
+    path = ARCHIVE / (ref + ".json.gz")
+    if path.exists():
+        return json.loads(gzip.decompress(path.read_bytes()))
+    return read(ARCHIVE / (ref + ".json"))
+
+
+def feed(book):
+    from arm_a_coverage import run, vps1
+
+    def emit(frame):
+        if not recent("health.json", 3000).get("feed") and not exposed(head(book)):
+            raise InterruptedError
+        try:
+            state = head(book)
+            stamp, _ = book._quote(
+                frame, now(), state["listing"] if exposed(state) else None
+            )
+        except (ValueError, KeyError, TypeError, ArithmeticError):
+            return
+        write(FRAME, frame)
+        write("quote.json", {"stamp": stamp})
+
+    shared = os.getenv("ARM_A_SHARED_FRAME")
+    previous = None
+    while True:
+        if shared:
+            try:
+                stamp = Path(shared).stat().st_mtime_ns
+                if stamp != previous:
+                    emit(read(shared))
+                    previous = stamp
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.1)
+            continue
+        if recent("health.json", 3000).get("feed") or exposed(head(book)):
+            try:
+                with vps1() as tunnel:
+                    run(
+                        tunnel,
+                        book.keys["feed"],
+                        book.policy["source_commit"],
+                        book.terms["bybit_linear_perpetual"],
+                        emit,
+                    )
+            except InterruptedError:
+                pass
+            except Exception as exc:  # noqa: BLE001 - isolate role failures and report only the category
+                print("feed reconnect", type(exc).__name__, flush=True)
+                time.sleep(3)
+        time.sleep(0.4)
+
+
+def qualification(book):
+    revision = book.exp.get("competency_revision")
+    if not revision:
+        return read("exam.json")
+    return {
+        "competency": read(Path("competency") / (revision + ".json"))["competency"],
+        "validation": read("spec-validation.json"),
+    }
+
+
+def watchdog_qualification(book):
+    if book.exp.get("competency_revision"):
+        try:
+            return qualification(book)
+        except (ValueError, OSError, KeyError, TypeError):
+            return None
+
+
+def qualification_health(book):
+    revision = book.exp.get("competency_revision")
+    if not revision:
+        return {}
+    status = {"competency_ok": False, "specs_until": 0}
+    try:
+        cert = read(Path("competency") / (revision + ".json"))["competency"]
+        competency.verify_certificate(
+            cert, book.agent, book.terms, now(), book.keys["risk"]
+        )
+        status["competency_ok"] = True
+        status["specs_until"] = book.validation_expiry(qualification(book), now())
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ArithmeticError,
+        AttributeError,
+        OverflowError,
+    ):
+        pass
+    return status
+
+
+def validate_specs(book, feed):
+    lease = competency.refresh(
+        feed, book.env, book.symbols, book.mandate, now, book.keys["feed"]
+    )
+    save_validation(lease)
+
+
+def save_validation(lease):
+    write(ARCHIVE / (digest(lease) + ".spec"), lease)
+    write("spec-validation.json", lease)
+
+
+def monitor_specs(book):
+    from datetime import datetime
+
+    from bt.institutional.arm_a_transport import vps1
+
+    shared = os.getenv("ARM_A_SHARED_FRAME")
+    path = Path(shared).with_suffix(".specs") if shared else None
+    previous = None
+    start = int(datetime.fromisoformat(book.terms["start"]).timestamp() * 1000)
+    while True:
+        if now() < start - competency.REFRESH_MS or now() >= book.end:
+            time.sleep(5)
+            continue
+        try:
+            if path:
+                stamp = path.stat().st_mtime_ns
+                if stamp != previous:
+                    lease = competency.validate_snapshot(
+                        read(path),
+                        book.env,
+                        book.symbols,
+                        book.mandate,
+                        now,
+                        book.keys["feed"],
+                    )
+                    save_validation(lease)
+                    previous = stamp
+            else:
+                with vps1() as tunnel:
+                    validate_specs(book, tunnel)
+        except Exception as exc:  # noqa: BLE001 - revoke on any transport or rule failure
+            write("spec-validation.json", {"blocked": True, "stamp": now()})
+            print("Public specification check blocked", describe(exc), flush=True)
+            previous = None
+            time.sleep(5 if path else 30)
+        else:
+            time.sleep(1 if path else competency.REFRESH_MS / 1000)
+
+
+def watch(book):
+    frame = None
+    last = None
+    while True:
+        h = recent("health.json")
+        state = head(book)
+        if exposed(state):
+            try:
+                key = FRAME.stat().st_mtime_ns
+                if key != last:
+                    frame = read(FRAME)
+                    remember(frame)
+                    last = key
+            except (OSError, ValueError):
+                frame = None
+            pause_cancel = (
+                h.get("action") == "pause"
+                and D(state["remaining"])
+                and not state["protecting"]
+            )
+            book.tick(
+                now(),
+                **(
+                    {"pool_factor": h.get("pool_factor", 0)}
+                    if getattr(book, "pool", None)
+                    else {}
+                ),
+                frame=frame,
+                connected=bool(recent("quote.json", 5000)),
+                quota_ok=h.get("quota_ok"),
+                qualification=watchdog_qualification(book),
+                journal_ok=h.get("journal_ok"),
+                manual_stop=bool(
+                    STOP.exists() or pause_cancel or h.get("action") == "drain"
+                ),
+            )
+        write("watch.json", {"stamp": now()})
+        time.sleep(0.1)
+
+
+def describe(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    return type(exc).__name__
+
+
+def account_fields(book, proof, state):
+    terms = book.terms
+    pnl = proof["equity_cents"] - int(book.endowment * 100)
+    loss = max(0, int(D(state["peak"]) * 100) - pnl)
+    return {
+        "remaining_exposure_cents": max(
+            0,
+            terms["max_exposure_usdt_cents"]
+            - sum(map(abs, proof["positions"].values())),
+        ),
+        "remaining_daily_loss_cents": max(0, terms["daily_drawdown_usdt_cents"] - loss),
+        "remaining_total_loss_cents": max(0, terms["total_drawdown_usdt_cents"] - loss),
+    }
+
+
+def risk_context(book, state, frame, proof, grant):
+    risk = book.terms["paper_risk"]
+    loss = max(D(0), book.endowment + D(state["peak"]) - D(proof["equity_cents"]) / 100)
+    account = {
+        "portfolio": risk["portfolio"],
+        "mode": "cross_one_way",
+        "as_of": proof["as_of_ms"],
+        "version": state["sequence"] + 1,
+        "journal_confirmed": True,
+        "reconciled": True,
+        "connector_ok": True,
+        "exit_rejected": False,
+        "kill": False,
+        "incidents": 0,
+        "orders": 0,
+        "equity": str(D(proof["equity_cents"]) / 100),
+        "daily_loss": str(loss),
+        "rolling_drawdown": str(loss),
+        "quantity": state["quantity"],
+        "other_gross": "0",
+        "pending_gross": "0",
+        "pending_exit_quantity": "0",
+        "symbol": grant["listing"].split(":")[-1]
+        if "listing" in grant
+        else book.terms["bybit_linear_perpetual"][0],
+    }
+    return {
+        "environment": book.env,
+        "exam": qualification(book),
+        "account": account,
+        "frame": frame,
+        "commit": book.policy["source_commit"],
+        "expected_version": account["version"],
+        "received_ms": now(),
+        **{k: grant[k] for k in ("parent", "episode", "deadline_ms")},
+    }
+
+
+class Runner:
+    def __init__(self, book, client):
+        self.book = book
+        self.c = client
+        self.status = {}
+        self.journal_at = 0
+        self.pending = 0
+        self.fault = ""
+        self.sync_fault = ""
+        self.decision = "idle"
+        self.decision_lock = threading.Lock()
+        self.spool = Path(os.environ["ARM_A_DECISION_SPOOL"])
+        self.acked = set()
+        self.session = read("confirmation.json")["roster"]["session_id"]
+
+    def post(self, path, payload):
+        return self.c.post(BASE + path, json=payload).raise_for_status().json()
+
+    def publish(self, packet):
+        doc = packet["receipt"]
+        ref = doc["receipt_digest"]
+        if ref in self.acked:
+            return
+        name = "arm-a-coverage" if doc["milestone"] == "ARM-A-002" else "arm-a-risk"
+        result = self.post("evidence", packet | {"registered_by": name})
+        if result["digest"] != ref:
+            raise ValueError("Unrelated evidence")
+        self.acked.add(ref)
+
+    def journal(self):
+        from arm_a_decide import flush
+        from arm_a_publish import publish_execution
+
+        while True:
+            try:
+                for path in (self.spool / self.book.agent).glob("*.json"):
+                    if not path.with_suffix(
+                        ".ack"
+                    ).exists() and self.decision_lock.acquire(blocking=False):
+                        try:
+                            if not path.with_suffix(".ack").exists():
+                                record = flush(self.c, self.book.agent, path)
+                                write(path.with_suffix(".ack"), record)
+                        finally:
+                            self.decision_lock.release()
+                packets = list(self.book.pending())
+                self.pending = len(packets)
+                for packet in packets:
+                    e = packet["event"]
+                    self.publish(read(ARCHIVE / (e["risk"] + ".json")))
+                    if e["frame"]:
+                        self.publish(archived_frame(e["frame"]))
+                    ack = publish_execution(self.c, packet)
+                    self.book.acknowledge(
+                        ack["event_id"],
+                        ack["proof"],
+                        **({"pool_ack": ack.get("pool_ack")} if self.book.pool else {}),
+                    )
+                    self.pending -= 1
+                    self.journal_at = now()
+                self.sync_fault = ""
+                self.journal_at = now()
+            except Exception as exc:  # noqa: BLE001 - isolate role failures and report only the category
+                self.sync_fault = "journal " + describe(exc)
+                print(self.sync_fault, flush=True)
+                time.sleep(1)
+            time.sleep(0.2)
+
+    def permitted(self):
+        s = self.status
+        return (
+            s.get("action") == "start"
+            and s.get("active")
+            and s.get("capacity")
+            and s.get("storage")
+            and now() - s.get("at", 0) < 1600
+            and recent("watch.json")
+            and now() - self.journal_at < 1600
+            and not self.sync_fault
+            and not STOP.exists()
+        )
+
+    def refresh(self, record, previous, timing, revision):
+        finished = record["finished_ms"]
+        until = min(finished + timing["execution_ms"], record["answer"]["expires_ms"])
+        while (
+            now() < until and self.permitted() and self.status["revision"] == revision
+        ):
+            frame = read(FRAME)
+            stamp, _ = self.book._quote(frame, now(), record["answer"]["listing"])
+            if stamp <= finished:
+                time.sleep(0.05)
+                continue
+            state = self.book.reconcile()
+            if any(
+                state.get(k) != previous.get(k)
+                for k in ("quantity", "remaining", "entry", "net", "episode")
+            ):
+                raise ValueError("Account changed during decision")
+            proof = self.book.preflight(frame, qualification(self.book), now())
+            remember(frame)
+            self.publish(frame)
+            return state, frame, proof
+        raise TimeoutError("Post-decision quote unavailable")
+
+    def decide(self):
+        from arm_a_decide import run
+
+        b = self.book
+        state = b.reconcile()
+        if state["halt"]:
+            return
+        timing = b.terms["experiment"].get("timing")
+        revision = self.status["revision"]
+        self.decision = "preflight"
+        frame = read(FRAME)
+        proof = b.preflight(frame, qualification(b), now())
+        basket = b.terms["experiment"].get("flat_scan_seconds")
+        if proof["qualified_until"] - now() < (2950 if basket else 3600):
+            return
+        ref = remember(frame)
+        body = {
+            "observation": frame | {"registered_by": "arm-a-coverage"},
+            "watch": {
+                "mandate": b.mandate,
+                "positions": list(proof["positions"]),
+                "horizon_ms": (
+                    timing["horizon_seconds"] if timing else b.terms["review_seconds"]
+                )
+                * 1000,
+                "view": "all",
+            },
+        }
+        payload = gzip.compress(
+            json.dumps(body, separators=(",", ":")).encode(), compresslevel=1
+        )
+        if not self.permitted() or proof["qualified_until"] - now() < (
+            2600 if basket else 3000
+        ):
+            return
+        event = (
+            self.c.post(
+                BASE + "wake",
+                content=payload,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            .raise_for_status()
+            .json()
+        )
+        if event["digest"] != ref or event["receipt"] != ref:
+            raise ValueError("Unrelated frame")
+        self.acked.add(ref)
+        if event["status"] != "review":
+            self.decision = "waiting"
+            return
+        episode = state["episode"] if D(state["quantity"]) else str(uuid4())
+        account = (
+            proof
+            | account_fields(b, proof, state)
+            | {
+                "mandate": b.mandate,
+                "wake": event["wake"],
+                "session_id": self.session,
+                "episode_id": episode,
+                "environment": b.terms["paper_risk"]["environment"],
+                "portfolio": b.portfolio,
+                "reconciled": True,
+            }
+        )
+        self.decision = "calling"
+        with self.decision_lock:
+            record = run(
+                self.c,
+                self.spool,
+                b.agent,
+                account,
+                Path(os.environ["ARM_A_DECISION_KEY_FILE"]).read_bytes().strip(),
+            )
+            write(self.spool / b.agent / (record["parent_event_id"] + ".ack"), record)
+        self.decision = record["status"]
+        print(
+            "capture to cutoff ms",
+            record["cutoff_ms"] - frame["receipt"]["result"]["as_of"],
+            flush=True,
+        )
+        self.fault = ""
+        print("decision", self.decision, record["event_id"], flush=True)
+        if (record.get("answer") or {}).get("action") not in (
+            "enter",
+            "resize",
+            "exit",
+        ) or not self.permitted():
+            return
+        if timing:
+            self.decision = "revalidating"
+            state, frame, proof = self.refresh(record, state, timing, revision)
+        grant = (
+            self.c.get(BASE + "grant/" + record["event_id"]).raise_for_status().json()
+        )
+        if (
+            grant["frame"] != frame["receipt"]["receipt_digest"]
+            or grant["proposal"] != read("experiment.json")["contract"]
+            or (basket and grant.get("listing") != record["answer"]["listing"])
+        ):
+            raise ValueError("Grant mismatch")
+        ctx = risk_context(b, state, frame, proof, grant)
+        intent = decision_intent(grant, ctx)
+        if (
+            not self.permitted()
+            or self.status["revision"] != revision
+            or now() >= proof["qualified_until"]
+        ):
+            return
+        write(
+            ARCHIVE / (intent.intent_id + ".input"), {"approval": grant, "context": ctx}
+        )
+        risk = paper_risk_receipt(
+            b.path, intent=intent, context=ctx, approval=grant, keys=b.keys, clock=now
+        )
+        remember(risk)
+        if not self.permitted() or self.status["revision"] != revision:
+            raise ValueError("Paper control changed during reservation")
+        b.submit(intent, risk, now())
+        self.decision = "journaled"
+
+    def loop(self):
+        next_at = 0
+        while True:
+            time.sleep(0.2)
+            if (
+                self.permitted()
+                and wake_available(self.status, self.book.terms["max_calls"])
+                and now() >= next_at
+                and not self.pending
+            ):
+                basket = self.book.terms["experiment"].get("flat_scan_seconds")
+                if not recent("quote.json", 1600 if basket else 850):
+                    continue
+                state = head(self.book)
+                if D(state["remaining"]) or state["halt"]:
+                    continue
+                started = now()
+                try:
+                    self.decide()
+                    next_at = started + (
+                        500
+                        if self.decision == "preflight"
+                        else (
+                            basket
+                            if basket
+                            and self.decision == "journaled"
+                            and not exposed(head(self.book))
+                            else self.book.terms["review_seconds"]
+                        )
+                        * 1000
+                    )
+                except Exception as exc:  # noqa: BLE001 - isolate role failures and report only the category
+                    self.fault = self.decision + " " + describe(exc)
+                    print(self.fault, flush=True)
+                    self.decision = "blocked"
+                    next_at = started + self.book.terms["review_seconds"] * 1000
+
+    def serve(self):
+        threads = [
+            threading.Thread(target=f, daemon=True) for f in (self.journal, self.loop)
+        ]
+        if self.book.exp.get("competency_revision"):
+            from arm_a_onboard import revision
+
+            if revision() != self.book.exp["competency_revision"]:
+                raise ValueError("Model changed. Requalify before activation.")
+            threads.append(
+                threading.Thread(target=monitor_specs, args=(self.book,), daemon=True)
+            )
+        for t in threads:
+            t.start()
+        while all(t.is_alive() for t in threads):
+            try:
+                s = self.status
+                state = head(self.book)
+                quote = recent("quote.json", 5000).get("stamp", 0)
+                journal = now() - self.journal_at < 1600 and not self.sync_fault
+                space = (
+                    shutil.disk_usage(".").free >= 20 * 1024**3
+                    and sum(f.stat().st_size for f in ARCHIVE.iterdir()) < 512 * 1024**2
+                )
+                halted = state["halt"] or ("manual_stop" if STOP.exists() else "")
+                if (
+                    not wake_available(s, self.book.terms["max_calls"])
+                    and s
+                    and self.decision == "idle"
+                ):
+                    self.decision = "exhausted"
+                status = self.post(
+                    "heartbeat",
+                    {
+                        "mandate": self.book.mandate,
+                        "stamp": now(),
+                        "revision": s.get("revision", 0),
+                        **qualification_health(self.book),
+                        "watchdog": bool(recent("watch.json")),
+                        "quote_ms": quote,
+                        "journal": journal and not self.pending,
+                        "pending": self.pending,
+                        "capacity": bool(s.get("capacity")),
+                        "decision": self.decision,
+                        "fault": self.sync_fault
+                        or self.fault
+                        or (
+                            "" if space and s.get("storage", True) else "storage limit"
+                        ),
+                        "halt": halted,
+                        "quantity": state["quantity"],
+                        "net": state["net"],
+                    },
+                )
+                status.update(at=now(), storage=space and status["storage"])
+                if status["action"] == "stop":
+                    STOP.touch(exist_ok=True)
+                feed = feed_required(status, state)
+                write(
+                    "health.json",
+                    {
+                        "stamp": now(),
+                        "feed": feed,
+                        "connected": bool(quote),
+                        "pool_factor": status.get("pool_factor", 0),
+                        "quota_ok": status["capacity"] and status["storage"],
+                        "journal_ok": journal,
+                        "action": status["action"],
+                    },
+                )
+                self.status = status
+            except Exception as exc:  # noqa: BLE001 - isolate role failures and report only the category
+                self.status = {}
+                print("heartbeat", describe(exc), flush=True)
+            time.sleep(0.45)
+        raise RuntimeError("Supervisor thread stopped")
+
+
+def main():
+    os.umask(0o077)
+    ARCHIVE.mkdir(exist_ok=True)
+    role = sys.argv[1]
+    with open(role + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        book = open_book()
+        if role == "watch":
+            watch(book)
+        elif role == "feed":
+            feed(book)
+        elif role == "runner":
+            url = os.environ["SWARM_API_URL"]
+            if (
+                not url.startswith("https://")
+                or os.environ["SWARM_OPENAI_BILLING_LANE"] != "subscription"
+                or book.terms["model_version"] != os.environ["SWARM_CODEX_MODEL"]
+            ):
+                raise ValueError("Pilot configuration")
+            auth = read(Path(os.environ["SWARM_CODEX_HOME"]) / "auth.json")
+            if auth.get("auth_mode") != "chatgpt" or auth.get("OPENAI_API_KEY"):
+                raise ValueError("Subscription required")
+            token = Path("supervisor.key").read_text().strip()
+            os.environ["SWARM_AGENT_TOKEN"] = token
+            with httpx.Client(
+                base_url=url,
+                timeout=8,
+                trust_env=False,
+                verify=ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"]),
+                headers={"Authorization": "Bearer " + token},
+            ) as c:
+                Runner(book, c).serve()
+        else:
+            raise ValueError("Unknown role")
+
+
+if __name__ == "__main__":
+    main()

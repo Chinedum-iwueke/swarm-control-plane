@@ -1,0 +1,15 @@
+[Unit]
+Description=Arm A retrospective paper audit %i
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/share/arm-a/%i
+EnvironmentFile=%h/.local/share/arm-a/%i/reflection.env
+EnvironmentFile=%h/.local/share/arm-a/%i/audit.env
+Type=oneshot
+PrivateTmp=true
+ExecStart=%h/Projects/bulletproof_bt/.venv/bin/python -u -B %h/.local/share/arm-a/ops/arm_a_audit.py
+Nice=10
+NoNewPrivileges=true
+UMask=0077
+UnsetEnvironment=ARM_A_REFLECTION_KEY_FILE ARM_A_AUDIT_REVIEWER_FILE ARM_A_COMPARISON_EVALUATOR_FILE OPENAI_API_KEY CODEX_API_KEY SWARM_AGENT_TOKEN ARM_A_EXECUTION_KEY_FILE ARM_A_RISK_KEY_FILE ARM_A_AUTHORITY_KEY_FILE ARM_A_REVIEW_KEY_FILE ARM_A_COMPARISON_B_FILE ARM_A_COMPARISON_C_FILE ARM_A_COMPARISON_REVIEWER_FILE

@@ -5,8 +5,7 @@ import os
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import ValidationError
+from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import func, select
 
 from app.api.routes import arm_a
@@ -14,11 +13,23 @@ from app.core.config import read_secret
 from app.models.arm_a import Approval, AttentionLog, DecisionEvent, Standby
 from app.schemas.arm_a import Mandate
 from app.schemas.arm_a_coverage import Decision
-from app.schemas.arm_a_decision import Answer, Finish, Protection, Reserve
+from app.schemas.arm_a_decision import (
+    Answer,
+    Debate,
+    ExperimentalAnswer,
+    Finish,
+    Objection,
+    Protection,
+    Reconsidered,
+    Reserve,
+)
 from app.services.arm_a_attention import advance, current
+from app.services.arm_a_fleet import lanes, session_scope
 from app.services.quantitative_receipt import _digest
 
-router = APIRouter(prefix="/v1/arm-a/{agent_id}/session")
+router = APIRouter(
+    prefix="/v1/arm-a/{agent_id}/session", dependencies=[Depends(session_scope)]
+)
 Signature = Annotated[str, Header(alias="X-Arm-Signature")]
 VERSION = "arm-a-004/v1"
 
@@ -68,7 +79,9 @@ def publish(db, row, agent, episode, mandate, observed, parent, **data):
         sequence=row.sequence,
         kind=row.kind,
         producer="vm1",
-        role="paper_protection" if row.kind == "protect" else "codex_worker",
+        role={"protect": "paper_protection", "execution": "bulletproof"}.get(
+            row.kind, "codex_worker"
+        ),
         mode="paper",
         agent_id=str(agent.id),
         journal_id=str(agent.journal_id),
@@ -88,7 +101,13 @@ def publish(db, row, agent, episode, mandate, observed, parent, **data):
 def response(row):
     result = row.record | {"committed_at": row.committed_at}
     if row.kind == "reserve":
-        result["output_schema"] = Answer.model_json_schema()
+        schema = ExperimentalAnswer if "cohort" in row.record["context"] else Answer
+        result["output_schema"] = schema.model_json_schema()
+        if row.record["context"].get("challenge_ms"):
+            result.update(
+                review_schema=Objection.model_json_schema(),
+                final_schema=Reconsidered.model_json_schema(),
+            )
     return result
 
 
@@ -170,10 +189,62 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         )
     )
     cost = int(os.getenv("ARM_A_CALL_CEILING_CENTS", "0"))
-    check(
-        0 < cost <= terms.max_cost_usd_cents - spent
-        and log.state["calls"] <= terms.max_calls
-    )
+    experiment = terms.experiment
+    challenge_ms = 0
+    calls = log.state["calls"]
+    if experiment:
+        if head.digest in lanes():
+            from app.api.routes.arm_a_pilot import running
+
+            running(db, mandate)
+        arm_a.admission(mandate)
+        proof = body.model_dump(
+            mode="json",
+            include={
+                "rules",
+                "as_of_ms",
+                "equity_cents",
+                "positions",
+                "orders",
+                "qualified_until",
+                "spec_validation",
+            },
+        )
+        scope = _digest([head.digest, entry.digest, proof])
+        check(
+            bool(experiment.competency_revision) == bool(body.spec_validation)
+            and body.qualification
+            and body.qualified_until
+            and now < body.qualified_until
+            and hmac.compare_digest(
+                body.qualification,
+                arm_a.signature("ARM_A_RISK_KEY_FILE", "paper-exam/v1:" + scope),
+            )
+        )
+
+        if experiment.flat_scan_seconds:
+            check(
+                len(body.positions) <= 1
+                and set(body.positions) == set(review.event["watch"]["positions"])
+                and {m["listing"] for m in review.event["seen"]} == set(terms.listings)
+            )
+        challenge = experiment.challenge
+        if challenge:
+            from app.api.routes.arm_a_pilot import review_calls
+
+            calls += review_calls(db, agent_id, head.digest)
+            # Select before the model sees the case. No draw during position
+            # management, and no fall back to a cheaper arm on budget failure.
+            if not body.positions and not body.orders:
+                draw = arm_a.signature(
+                    "ARM_A_EXPERIMENT_KEY_FILE", "challenge:" + head.digest + body.wake
+                )
+                if int(draw, 16) % 10000 < challenge.sample_bps:
+                    check(cost * 2 <= challenge.extra_cost_cents)
+                    challenge_ms = challenge.timeout_ms
+                    calls += 2
+                    cost *= 3
+    check(0 < cost <= terms.max_cost_usd_cents - spent and calls <= terms.max_calls)
     prior = [
         {"id": str(r.id), "answer": r.record["answer"]}
         for r in db.scalars(
@@ -197,9 +268,69 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             active["deadline"], body.as_of_ms + terms.max_quote_age_ms + 1
         ),
         "horizon_ms": active["horizon_ms"],
-        "remaining_calls": terms.max_calls - log.state["calls"],
+        "remaining_calls": terms.max_calls - calls,
         "remaining_cost_cents": terms.max_cost_usd_cents - spent - cost,
     }
+    if experiment:
+        if experiment.timing:
+            check(0 <= now - active["origin"] <= terms.max_quote_age_ms)
+            context["deadline_ms"] = active["deadline"]
+            context["intent_deadline_ms"] = min(
+                active["origin"] + active["horizon_ms"],
+                int(terms.end.timestamp() * 1000),
+            )
+        else:
+            context["deadline_ms"] = min(context["deadline_ms"], body.qualified_until)
+        context["prompt_version"] = "arm-a-experiment/v1"
+        context["challenge_ms"] = challenge_ms
+        if challenge:
+            context["audit_group"] = (
+                "management"
+                if body.positions or body.orders
+                else "challenge"
+                if challenge_ms
+                else "self"
+            )
+        context["endowment_cents"] = agent.virtual_usdt_cents
+        context["terms"].pop("experiment")
+        context["cohort"] = experiment.cohort
+        if experiment.policy:
+            context["policy"] = experiment.policy.model_dump(
+                include={"allocation_bps", "stressed_loss_bps"}
+            )
+        if experiment.cohort == "self_managed":
+            last = db.scalar(
+                history.where(DecisionEvent.kind == "execution")
+                .order_by(DecisionEvent.sequence.desc())
+                .limit(1)
+            )
+            if last:
+                e = last.record["execution"]
+                context["own_ledger"] = {
+                    key: e[key]
+                    for key in (
+                        "listing",
+                        "quantity",
+                        "entry",
+                        "fees",
+                        "funding",
+                        "realized",
+                        "net",
+                        "opened_ms",
+                        "observed_ms",
+                    )
+                }
+            context["simulation"] = {
+                "impact_bps": experiment.impact_bps,
+                "latency_ms": experiment.latency_ms,
+            }
+            for name in (
+                "paper_risk",
+                "daily_drawdown_usdt_cents",
+                "total_drawdown_usdt_cents",
+                "max_hold_seconds",
+            ):
+                context["terms"].pop(name)
     publish(
         db,
         row,
@@ -224,9 +355,17 @@ def grounded(answer, c, now):
     before = acct["positions"].get(answer.listing, 0)
     target = answer.target_signed_cents
     action = answer.action
+    if (
+        len(c["terms"].get("bybit_linear_perpetual", [])) > 1
+        and acct["positions"]
+        and answer.listing not in acct["positions"]
+    ):
+        return False
     intended = action in ("enter", "resize", "cancel", "exit")
     if intended:
-        if not answer.expires_ms or not now < answer.expires_ms <= c["deadline_ms"]:
+        if not answer.expires_ms or not now < answer.expires_ms <= c.get(
+            "intent_deadline_ms", c["deadline_ms"]
+        ):
             return False
     elif answer.expires_ms is not None:
         return False
@@ -249,9 +388,15 @@ def grounded(answer, c, now):
     if abs(target) > abs(before) and (
         abs(target) - abs(before) > acct["remaining_exposure_cents"]
         or abs(target) > c["terms"]["max_exposure_usdt_cents"]
-        or not min(
+        or c.get("cohort") != "self_managed"
+        and not min(
             acct["remaining_daily_loss_cents"], acct["remaining_total_loss_cents"]
         )
+    ):
+        return False
+    if isinstance(answer, ExperimentalAnswer) and (
+        (target and not answer.downside_usdt_cents)
+        or answer.risk_plan.casefold() == answer.allocation_case.casefold()
     ):
         return False
     if not (
@@ -287,6 +432,41 @@ def grounded(answer, c, now):
     )
 
 
+def supported(review, original, context):
+    view = next(
+        (m["view"] for m in context["market"] if m["listing"] == original.listing), {}
+    )
+    return view.get(review.field) == review.value and {
+        review.field,
+        review.value,
+    } <= set(review.explanation.split())
+
+
+def reviewed_answer(raw, context, now):
+    if not context.get("challenge_ms"):
+        schema = ExperimentalAnswer if "cohort" in context else Answer
+        return schema.model_validate(raw), None
+    debate = Debate.model_validate(raw)
+    review = debate.review
+    original = debate.original
+    final = ExperimentalAnswer.model_validate(
+        debate.final.model_dump(exclude={"response", "disposition"})
+    )
+    changed = (
+        original.action,
+        original.target_signed_cents,
+        original.cancel_order,
+    ) != (final.action, final.target_signed_cents, final.cancel_order)
+    if (
+        not grounded(original, context, now)
+        or original.listing != final.listing
+        or changed != (debate.final.disposition == "revise")
+        or not supported(review, original, context)
+    ):
+        raise ValueError("Unbound challenge")
+    return final, debate.model_dump(mode="json")
+
+
 @router.post("/finish")
 def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signature):
     agent, row = begin(db, agent_id, "finish", str(body.reservation), body, signature)
@@ -304,7 +484,45 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
     log = attention(db, agent_id)
     head = current(db, agent_id)
     check(c["cutoff_ms"] <= body.observed_ms <= int(arm_a.now_utc().timestamp() * 1000))
+    # Keep validated public evidence even when a later call fails or expires.
+    partial = {}
+    stages = {}
+    raw = body.answer.copy() if body.answer else {}
+    if c.get("challenge_ms"):
+        stamps = raw.pop("stages", {})
+        previous = c["cutoff_ms"]
+        for k in ("original_ms", "review_start_ms", "review_ms", "final_ms"):
+            value = stamps.get(k) if isinstance(stamps, dict) else None
+            if type(value) is not int or not previous <= value <= body.observed_ms:
+                break
+            stages[k] = previous = value
+        if (
+            "review_ms" in stages
+            and stages["review_ms"] - stages["review_start_ms"] >= c["challenge_ms"]
+        ):
+            stages.pop("final_ms", None)
+            stages.pop("review_ms")
+    if c.get("challenge_ms") and body.answer:
+        for name, schema in (
+            ("original", ExperimentalAnswer),
+            ("review", Objection),
+            ("final", Reconsidered),
+        ):
+            try:
+                partial[name] = schema.model_validate(body.answer.get(name)).model_dump(
+                    mode="json"
+                )
+            except ValueError:
+                break
+    debate = None
     status = "expired"
+    now = int(arm_a.now_utc().timestamp() * 1000)
+    end = int(
+        Mandate.model_validate(
+            db.get(Approval, r["mandate"]).contract
+        ).terms.end.timestamp()
+        * 1000
+    )
     if (
         head
         and head.digest == r["mandate"]
@@ -312,7 +530,9 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
         and log.mandate == head.digest
         and (log.state["active"] or {}).get("wake") == r["wake"]
     ):
-        entry, frame = arm_a.latest_frame(db)
+        entry, frame = arm_a.latest_frame(
+            db, c["snapshot"] if "intent_deadline_ms" in c else None
+        )
         now = int(arm_a.now_utc().timestamp() * 1000)
         check(now >= log.at_ms and c["cutoff_ms"] <= body.observed_ms <= now)
         mandate = Mandate.model_validate(head.contract)
@@ -340,10 +560,24 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
                 status = body.outcome
                 if status == "answer":
                     try:
-                        answer = Answer.model_validate(body.answer)
+                        if c.get("challenge_ms") and "final_ms" not in stages:
+                            raise ValueError("Missing or late review")
+                        answer, debate = reviewed_answer(raw, c, now)
                         status = "journaled" if grounded(answer, c, now) else "invalid"
-                    except ValidationError:
+                    except ValueError:
                         status = "invalid"
+    audit = {}
+    if "audit_group" in c:
+        audit = {"group": c["audit_group"], "stages": stages, "snapshot": c["snapshot"]}
+        if "original" in partial:
+            original = ExperimentalAnswer.model_validate(partial["original"])
+            audit["original_valid"] = "original_ms" in stages and grounded(
+                original, c, stages["original_ms"]
+            )
+            if "review" in partial:
+                audit["citation_valid"] = supported(
+                    Objection.model_validate(partial["review"]), original, c
+                )
     publish(
         db,
         row,
@@ -352,7 +586,33 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
         r["mandate"],
         body.observed_ms,
         str(reservation.id),
+        **(
+            {
+                "cohort": c["cohort"],
+                "debate": debate or partial or None,
+                "review_status": "completed"
+                if debate
+                else "incomplete"
+                if c["challenge_ms"]
+                else "not_selected",
+            }
+            if "cohort" in c
+            else {}
+        ),
+        **({"audit": audit} if audit else {}),
         status=status,
+        finished_ms=now,
+        reason=(
+            "mandate_expired"
+            if now >= end
+            else "capacity"
+            if body.outcome == "capacity"
+            else "timeout"
+            if body.outcome == "timeout" or now >= c["deadline_ms"]
+            else "observation_invalidated"
+            if status == "expired"
+            else status
+        ),
         decision_id=str(row.id),
         intent_id=str(uuid4())
         if status == "journaled"

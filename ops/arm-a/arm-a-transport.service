@@ -1,0 +1,22 @@
+[Unit]
+Description=Private Arm A paper service TLS
+After=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+User=omenka
+WorkingDirectory=/home/omenka/arm-a-ops
+Environment=PILOT_IP=100.112.117.59
+Environment=PILOT_CERT=/home/omenka/arm-a-ops/tls.crt
+Environment=PILOT_KEY=/home/omenka/arm-a-ops/tls.key
+ExecStart=/usr/bin/caddy run --config /home/omenka/arm-a-ops/Caddyfile --adapter caddyfile
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

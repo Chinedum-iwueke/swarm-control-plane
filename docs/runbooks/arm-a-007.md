@@ -1,0 +1,31 @@
+# Arm A five-agent paper console
+
+## Authority and configuration
+
+The single-worker configuration remains the default. Keep that configuration during the supervised pilot. Require the P0 operational review and individual, independently qualified founder-confirmed mandates before expanding. This release provisions no accounts, calls, virtual balances or exchange credentials automatically.
+
+On VM2 install the API, Mission Control and Telegram gateway changes together. Reuse the persistent ARM_A_PILOT_STORE, ARM_A_CONTROL_FILE and orchestrator authentication. Keep the operator API off the VM1 transport. The existing private Caddy route exposes the worker-only heartbeat, permit, evidence, wake, grant and session routes. Never give the control or founder secrets to agents.
+
+1. Register one to five standby identities on the founder roster. Slot five is reserved for the self-managed experiment. Each needs its own virtual portfolio UUID. An architect policy still requires two independent signatures.
+2. Select an identity in Mission Control, edit its objective and settings, then preview. On an empty slot supply the complete Objective fields in the settings editor. Use UTC windows. Review the interpretation and digest. Preview recompiles the experimental candidate and grants no authority. Use the existing ARM-A-001 and ARM-A-005E founder workflow for confirmation, including new signatures when policy inputs changed.
+3. To permit overlap after review, pin each exact proposed digest in the private VM2 ARM_A_FLEET_FILE before confirmation. The JSON object maps each 64-character digest to the absolute VM2 path of its unique supervisor secret, at least 32 random characters. Include all active and draining mandates. The file supersedes the single pilot mapping. In fleet mode every session request requires its own bearer credential in addition to its signed envelope. A changed digest requires explicit provisioning. Never remove a lane with open exposure or unsynchronized evidence.
+4. Use a separate ARM_A_REFLECTION_FLEET_FILE in the same format for independent observer credentials. Keep the ARM-A-006 reviewer key separate. Keep approval, operator, worker, feed and observer credentials distinct. Use the existing pinned signing configuration and private HTTPS transport.
+5. Optional Telegram delivery requires ARM_A_EPISODE_ALERTS=1 on VM2 and HERMES_TELEGRAM_MISSION_CONTROL_URL configured with the authenticated HTTPS origin on the gateway. Enable the gateway first. Halt, veto and close events enqueue a deduplicated founder notification. Links include only agent, mandate and episode identifiers. Opening the link requires normal Mission Control access.
+
+## VM1
+
+Follow [model onboarding and rule validation](arm-a-qualification.md) for each new experiment. Give workers read-only access to the collector’s signed .specs file beside the shared frame.
+
+Install the worker scripts in ~/.local/share/arm-a/ops for each service account. Pin the clean Bulletproof checkout and Python dependencies as in the pilot runbook. Use separate OS service accounts and private home directories for the agents. Do not share their SQLite files, Codex homes, decision buffers, STOP files, health files or writable workspace.
+
+Use one collector account with the approved VPS1 transport. Install arm-a-shared-feed.service and create ~/.local/share/arm-a/public/feed.env with BT_ROOT, PYTHONPATH, ARM_A_BULLETPROOF_COMMIT, ARM_A_SIGNING_KEY_FILE, ARM_A_SHARED_SYMBOLS (comma-separated union of qualified contracts) and ARM_A_SHARED_FRAME (absolute output path). Give the collector write access and agent services read-only group access to the frame directory. The feed service is independent of any agent's start or stop state. No agent service should have private venue permissions or direct exchange egress.
+
+Install arm-a-feed@, arm-a-watch@ and arm-a-runner@ user units for each agent. Use its UUID as instance name and private working directory under ~/.local/share/arm-a. Populate book.env, decision.env, runtime.env, supervisor.key, experiment.json and confirmation.json using that agent's own approved artifacts. Set ARM_A_PILOT_DIGEST locally to the exact mandate. Set ARM_A_SHARED_FRAME to the same public input on each worker. Keep ARM_A_RESERVATION_DB, ARM_A_DECISION_SPOOL and SWARM_CODEX_HOME inside the UUID directory. The feed unit verifies shared frames against the local book before publishing local health. Start the watchdog, feed consumer, journal runner and separate ARM-A-006 observer before issuing Start. Never run the legacy and fleet supervisors against the same book.
+
+## Operation and recovery
+
+The table compares reported balances and counts. Net and fees are sums of the latest journaled book totals only. Missing books are excluded. No aggregate funds exist. Coverage is the last reviewed subset of the approved universe. Margin is the last risk snapshot. Inspect quote age and worker health separately. Correlated decisions on shared data are one market observation for research purposes.
+
+Start enables approved paper decisions. Pause blocks new decisions and leaves protection active. A pending order can trigger a protective halt. Drain retires the mandate and directs the watchdog to reduce on qualified depth under its protection policy. Emergency Stop latches the mandate and sets the worker stop marker. Stop all latches every pinned mandate in one control transaction, including disconnected agents. Other group commands require matching revisions and roll back together on conflict. A recorded command does not establish a flat position. Check worker acknowledgements, inventory, remaining quantity and the reconciled journal.
+
+On disconnection keep the watchdog and shared feed running. Restore the same service identity, workspace and control store. Inspect the episode through Trigger, Decision, Risk, Execution and Assessment. Unavailable prices and delayed assessments remain unknown. Verify stops survived restart and protected exits have reconciled. For rollback retire the fleet first, preserve every journal and stop latch, then restore the prior services and single pilot configuration. Never roll back to a single worker while other books require protection.

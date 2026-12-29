@@ -28,6 +28,9 @@ from app.schemas.arm_a import Confirmation, Mandate, Objective, Registration
 from app.schemas.arm_a_coverage import Decision, Watch, verify_frame
 from app.schemas.quantitative_receipt import QuantitativeReceiptCreate
 from app.services.arm_a_attention import advance, current, fresh
+from app.services.arm_a_experiment import authorize, compile_experiment
+from app.services.arm_a_fleet import lanes, parallel_allowed
+from app.services.arm_a_reflection import summary as reflection_summary
 from app.services.arm_a_risk import decision_parent, signature
 from app.services.quantitative_receipt import _digest
 
@@ -39,6 +42,30 @@ router = APIRouter(
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def decision_reason(db, event):
+    record = event.record
+    if record.get("reason") or record["status"] != "expired":
+        return record.get("reason", record["status"])
+    # Older finishes lost the outcome on expiry. Only recover an exact
+    # authenticated request match. Never infer a timeout from age alone.
+    reservation = db.get(DecisionEvent, UUID(record["parent_event_id"]))
+    if reservation:
+        for outcome in ("timeout", "capacity"):
+            body = {
+                "reservation": record["parent_event_id"],
+                "context_digest": reservation.record["context_digest"],
+                "observed_ms": record["observed_ms"],
+                "answer": None,
+                "outcome": outcome,
+            }
+            if (
+                _digest([record["schema"], record["agent_id"], "finish", body])
+                == event.request_digest
+            ):
+                return outcome
+    return "expired"
 
 
 def mandate_state(
@@ -127,11 +154,59 @@ def preview(agent_id: UUID, body: Objective, db: Database) -> Confirmation:
 
 @router.post("/{agent_id}/confirm", status_code=201)
 def confirm(agent_id: UUID, body: Confirmation, db: Database):
-    db.scalar(select(Standby).where(Standby.id == agent_id).with_for_update())
+    # Lock all five slots in a fixed order. Two different agents cannot
+    # race a portfolio binding or the default single pilot window.
+    list(db.scalars(select(Standby).order_by(Standby.slot).with_for_update()))
     expected = preview(agent_id, body.proposal.terms, db)
     if body != expected:
         raise HTTPException(409, "Changed proposal or stale digest. Preview again.")
+    terms = expected.proposal.terms
     approved_at = now_utc()
+    if terms.experiment:
+        if not terms.experiment.competency_revision:
+            raise HTTPException(
+                409,
+                "New experimental mandates require model competency and automatic specification checks",
+            )
+        from app.api.routes.arm_a_pilot import require_competency
+
+        require_competency(agent_id, terms)
+        if terms.experiment.policy:
+            from app.api.routes.arm_risk import require_policy
+
+            require_policy(db, agent_id, terms)
+        admission(expected.proposal)
+    for old in db.scalars(select(Approval)):
+        previous = Mandate.model_validate(old.contract)
+        prior = previous.terms
+        if not (terms.experiment or prior.experiment):
+            continue
+        if (
+            prior.paper_risk
+            and terms.paper_risk
+            and prior.paper_risk.portfolio == terms.paper_risk.portfolio
+        ):
+            raise HTTPException(409, "Virtual book already bound")
+        if (
+            prior.experiment
+            and prior.experiment.cohort == "self_managed"
+            and old.agent_id == agent_id
+        ):
+            raise HTTPException(409, "Self-managed endowment cannot be reset")
+        if (
+            prior.experiment
+            and prior.end > approved_at
+            and (
+                old.agent_id == agent_id
+                or (
+                    terms.experiment
+                    and terms.start < prior.end
+                    and prior.start < terms.end
+                    and not parallel_allowed(previous, expected.proposal)
+                )
+            )
+        ):
+            raise HTTPException(409, "Experimental pilot already reserved")
     if approved_at >= body.proposal.terms.end:
         raise HTTPException(409, "Expired during confirmation")
     save(
@@ -147,6 +222,60 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
     return {"digest": body.digest, "approved_at": approved_at, "status": "standby"}
 
 
+def admission(contract):
+    try:
+        return authorize(contract)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            409, "Paper admission or independent policy verification failed"
+        ) from exc
+
+
+@router.post("/{agent_id}/experiment/compile")
+def compile_policy(agent_id: UUID, body: Objective, db: Database):
+    if not body.experiment:
+        raise HTTPException(422, "Expected experimental paper terms")
+    proposal = preview(agent_id, body, db).proposal
+    policy, data = compile_experiment(body)
+    return {
+        "policy": policy,
+        "candidate": _digest(policy),
+        "signing_scopes": {
+            role: _digest(
+                [
+                    body.experiment.version,
+                    role,
+                    str(agent_id),
+                    proposal.registration.model_dump(),
+                    data,
+                ]
+            )
+            for role in ("architect", "reviewer")
+        },
+    }
+
+
+@router.get("/{agent_id}/experiment")
+def experiment(agent_id: UUID, db: Database):
+    head = current(db, agent_id)
+    if not head:
+        raise HTTPException(409, "Founder approval required")
+    contract = Mandate.model_validate(head.contract)
+    if (
+        contract.agent_id != agent_id
+        or contract.digest() != head.digest
+        or now_utc() >= contract.terms.end
+    ):
+        raise HTTPException(409, "Invalid experimental approval")
+    token = admission(contract)
+    return {
+        "contract": head.contract,
+        "policy": compile_experiment(contract.terms)[0],
+        "admission": token,
+        "dossier": None,
+    }
+
+
 def latest_frame(db: Session, receipt: str | None = None):
     entry = (
         db.get(MarketFrame, receipt)
@@ -155,6 +284,11 @@ def latest_frame(db: Session, receipt: str | None = None):
     )
     if not entry:
         raise HTTPException(404, "No signed inventory")
+    verified = db.info.get("pilot_observation")
+    if verified and receipt is None:
+        if entry.digest != verified[0] or entry.as_of != verified[1].as_of:
+            raise HTTPException(409, "Observation superseded")
+        return entry, verified[1]
     record = db.scalar(
         select(QuantitativeProducerReceipt).where(
             QuantitativeProducerReceipt.receipt_digest == entry.digest
@@ -291,9 +425,20 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
     now = now_utc()
     if not contract.terms.start <= now < contract.terms.end:
         raise HTTPException(409, "Outside paper mandate")
-    row = next(
-        (r for r in frame.rows if r.listing_id == contract.terms.listings[0]), None
-    )
+    selected = contract.terms.listings[0]
+    if len(contract.terms.listings) > 1:
+        decision = db.get(DecisionEvent, decision_id) if decision_id else None
+        if (
+            not decision
+            or decision.agent_id != agent_id
+            or decision.kind != "finish"
+            or not decision.record.get("answer")
+        ):
+            raise HTTPException(409, "Basket decision required")
+        selected = decision.record["answer"]["listing"]
+        if selected not in contract.terms.listings:
+            raise HTTPException(409, "Outside basket")
+    row = next((r for r in frame.rows if r.listing_id == selected), None)
     if (
         set(frame.inventory.values()) != {"ok"}
         or row is None
@@ -304,6 +449,10 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
         raise HTTPException(
             409, "VPS1 coverage degraded. Require a fresh complete observation."
         )
+    if approval.digest in lanes():
+        from app.api.routes.arm_a_pilot import running
+
+        running(db, contract)
     binding = {}
     if contract.terms.model == "codex":
         try:
@@ -314,23 +463,54 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
                 approval.digest,
                 entry.digest,
                 int(now.timestamp() * 1000),
+                observation=frame,
             )
         except ValueError as exc:
             raise HTTPException(
                 409, "Current committed order decision required"
             ) from exc
         binding = {
+            **({"listing": selected} if len(contract.terms.listings) > 1 else {}),
             "parent": parent["event_id"],
             "intent_id": parent["intent_id"],
             "episode": parent["episode_id"],
-            "deadline_ms": parent["answer"]["expires_ms"],
+            "deadline_ms": parent.get(
+                "execution_deadline_ms", parent["answer"]["expires_ms"]
+            ),
             "target_signed_cents": parent["answer"]["target_signed_cents"],
+            "action": parent["answer"]["action"],
         }
+        if (
+            contract.terms.experiment
+            and contract.terms.experiment.timing
+            and approval.digest in lanes()
+        ):
+            from app.api.routes.arm_a_pilot import state, store
+
+            with store() as con:
+                s = state(con, approval.digest)
+                if s["action"] != "start" or s["changed_ms"] > parent["cutoff_ms"]:
+                    raise HTTPException(409, "Control changed during decision")
+                con.execute(
+                    "INSERT OR IGNORE INTO grants VALUES (?,?)",
+                    (str(decision_id), entry.digest),
+                )
+                if (
+                    con.execute(
+                        "SELECT frame FROM grants WHERE decision=?", (str(decision_id),)
+                    ).fetchone()[0]
+                    != entry.digest
+                ):
+                    raise HTTPException(409, "Decision already bound")
     try:
-        mac = signature("ARM_A_AUTHORITY_KEY_FILE", approval.digest + entry.digest)
+        scope = approval.digest + entry.digest
+        if binding:
+            scope += _digest(binding)
+        mac = signature("ARM_A_AUTHORITY_KEY_FILE", scope)
     except ValueError as exc:
         raise HTTPException(503, "Paper signing unavailable") from exc
     return {
+        **({"admission": admission(contract)} if contract.terms.experiment else {}),
         "proposal": approval.contract,
         "signature": mac,
         **binding,
@@ -418,16 +598,26 @@ def projection(
     )
     if decision:
         rec = decision.record
+        debate = rec.get("debate") or {}
         result["decision"] = {
             "event_id": decision.id,
             "committed_at": decision.committed_at,
+            "cohort": rec.get("cohort"),
+            "review": rec.get("review_status"),
+            "original_action": debate.get("original", {}).get("action"),
+            "review_finding": debate.get("review", {}).get("finding"),
+            "disposition": debate.get("final", {}).get("disposition"),
             "status": rec["status"],
+            "reason": decision_reason(db, decision),
             "cutoff_ms": rec["cutoff_ms"],
             **{
                 k: v
                 for k, v in (rec["answer"] or {}).items()
                 if k
                 in {
+                    "allocation_case",
+                    "risk_plan",
+                    "downside_usdt_cents",
                     "forecast",
                     "horizon_ms",
                     "evidence_field",
@@ -445,6 +635,62 @@ def projection(
                     "uncertainty",
                     "review_trigger",
                 }
+            },
+        }
+    execution = db.scalar(
+        select(DecisionEvent)
+        .where(DecisionEvent.kind == "execution")
+        .order_by(DecisionEvent.committed_at.desc(), DecisionEvent.id.desc())
+        .limit(1)
+    )
+    if execution:
+        data = execution.record["execution"]
+        entries = db.scalars(
+            select(DecisionEvent)
+            .where(
+                DecisionEvent.agent_id == execution.agent_id,
+                DecisionEvent.kind == "execution",
+                DecisionEvent.record["episode_id"].as_string() == data["episode"],
+                DecisionEvent.record["execution"]["kind"].as_string() != "mark",
+            )
+            .order_by(DecisionEvent.sequence.desc())
+            .limit(20)
+        )
+        timeline = [
+            {
+                k: row.record["execution"][k]
+                for k in (
+                    "kind",
+                    "intent_id",
+                    "fill_quantity",
+                    "fill_price",
+                    "fee",
+                    "observed_ms",
+                )
+            }
+            for row in entries
+        ]
+        result["execution"] = {
+            "timeline": timeline[::-1],
+            "committed_at": execution.committed_at,
+            **{
+                key: data[key]
+                for key in (
+                    "episode",
+                    "decision_id",
+                    "intent_id",
+                    "listing",
+                    "kind",
+                    "quantity",
+                    "entry",
+                    "remaining",
+                    "fees",
+                    "funding",
+                    "net",
+                    "halt",
+                    "protecting",
+                    "observed_ms",
+                )
             },
         }
     latest = db.scalar(
@@ -472,6 +718,7 @@ def projection(
             if k not in {"risk_receipt", "venue_receipt"}
         }
         result["latest"]["event_id"] = latest.id
+    result["assessments"] = reflection_summary(db, int(now.timestamp() * 1000))
     return result
 
 

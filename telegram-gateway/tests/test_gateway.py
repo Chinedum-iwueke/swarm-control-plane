@@ -1618,3 +1618,18 @@ async def test_approvals_command_returns_one_mission_plan_not_phase_approvals(
     assert len(telegram.sent) == 1
     assert "M9-PILOT" in telegram.sent[0][1]
     assert telegram.sent[0][2]["button_text"] == "Review mission plan"
+
+@pytest.mark.asyncio
+async def test_paper_episode_link(tmp_path: Path) -> None:
+    telegram=Telegram()
+    channel=Channel()
+    channel.notification_values=[{"kind":"arm_a_episode","id":"paper","payload":{"agent_id":"a","mandate":"m","episode_id":"e","event":"veto","slot":1}}]
+    store=HandoffStore(tmp_path/"gateway.sqlite3")
+    store.initialize()
+    config=settings(tmp_path)
+    config.mission_control_url="https://console.test"
+    gateway=RestrictedTelegramGateway(config,telegram=telegram,channel=channel,store=store)
+    await gateway._notify_outbox()
+    await gateway._notify_outbox()
+    assert len(telegram.sent)==1
+    assert telegram.sent[0][2]["button_url"]=="https://console.test/?arm_agent=a&arm_mandate=m&arm_episode=e"
