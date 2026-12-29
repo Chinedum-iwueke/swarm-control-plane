@@ -39,6 +39,24 @@ def check(ok):
         raise HTTPException(409, "Unconfirmed decision input")
 
 
+def analysis_frame(db, terms, review, origin):
+    # A sibling can publish between wake and reserve. Timed discovery reviews
+    # retain the signed observation that passed attention's freshness gate.
+    exp = terms.experiment
+    pinned = bool(exp and exp.timing and len(terms.listings) > 8)
+    check(review)
+    entry, frame = (
+        arm_a.latest_frame(db, review.frame) if pinned else arm_a.latest_frame(db)
+    )
+    now = int(arm_a.now_utc().timestamp() * 1000)
+    if exp and exp.timing:
+        cutoff = review.at_ms if pinned else now
+        check(0 <= cutoff - origin <= terms.max_quote_age_ms)
+        if pinned:
+            check(frame.as_of <= cutoff <= now <= frame.as_of + terms.max_quote_age_ms)
+    return entry, frame, now
+
+
 def begin(db, agent_id, kind, source, body, signature):
     key = read_secret(os.getenv("ARM_A_DECISION_KEY_FILE"))
     digest = _digest([VERSION, str(agent_id), kind, body.model_dump(mode="json")])
@@ -151,8 +169,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             AttentionLog.event["status"].as_string() == "review",
         )
     )
-    entry, frame = arm_a.latest_frame(db)
-    now = int(arm_a.now_utc().timestamp() * 1000)
+    entry, frame, now = analysis_frame(db, terms, review, active["origin"])
     check(
         review
         and entry.digest == review.frame
@@ -298,7 +315,6 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         ]
     if experiment:
         if experiment.timing:
-            check(0 <= now - active["origin"] <= terms.max_quote_age_ms)
             context["deadline_ms"] = active["deadline"]
             context["intent_deadline_ms"] = min(
                 active["origin"] + active["horizon_ms"],

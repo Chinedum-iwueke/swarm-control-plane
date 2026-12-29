@@ -55,6 +55,7 @@ def test_no_trade_day_and_missed_opportunity_census():
             },
         }
     )
+    rows[1]["observed_ms"] = rows[1].pop("finished_ms")
     jobs = list(census(approval, rows, start + 6000))
     assert [i["job"]["disposition"] for i in jobs[:3]] == [[], [], ["veto"]]
     assert all(i["job"]["events"] == [] for i in jobs[:3])
