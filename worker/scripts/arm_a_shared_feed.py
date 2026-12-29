@@ -1,4 +1,4 @@
-"""Single VM1 public collector for the union of pinned paper universes."""
+"""Single VM1 public collector for dynamic discovery or pinned paper universes."""
 
 import fcntl
 import os
@@ -27,16 +27,20 @@ def collect_specs(path, symbols, key):
 
 def main():
     path = Path(os.environ["ARM_A_SHARED_FRAME"])
-    symbols = sorted(set(os.environ["ARM_A_SHARED_SYMBOLS"].split(",")))
+    dynamic = os.environ.get("ARM_A_DISCOVERY_ONLY") == "1"
+    symbols = sorted(set(filter(None, os.getenv("ARM_A_SHARED_SYMBOLS", "").split(","))))
+    if dynamic == bool(symbols) or len(symbols) > 100:
+        raise ValueError("Choose discovery only or 1–100 pinned symbols")
     key = Path(os.environ["ARM_A_SIGNING_KEY_FILE"]).read_bytes().strip()
     commit = pinned_commit()
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        threading.Thread(
-            target=collect_specs,
-            args=(path.with_suffix(".specs"), symbols, key),
-            daemon=True,
-        ).start()
+        if not dynamic:
+            threading.Thread(
+                target=collect_specs,
+                args=(path.with_suffix(".specs"), symbols, key),
+                daemon=True,
+            ).start()
         with vps1() as tunnel:
             run(
                 tunnel,
@@ -44,6 +48,7 @@ def main():
                 commit,
                 symbols,
                 lambda frame: write(path, frame),
+                dynamic=dynamic,
             )
 
 
