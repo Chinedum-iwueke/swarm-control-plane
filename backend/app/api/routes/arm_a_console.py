@@ -505,7 +505,7 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
 @router.get("/risk-policies")
 def risk_policies(db: DB):
     """Read-only projection. Missing signatures remain visible and never confer authority."""
-    from app.api.routes import arm_risk, arm_risk_pool
+    from app.api.routes import arm_risk, arm_risk_pool, arm_risk_exam
 
     event = arm_risk.Event
     at = pilot.millis()
@@ -645,5 +645,6 @@ def risk_policies(db: DB):
         "as_of": at,
         "policies": output,
         "certifications": certs,
+        "architect_exams": arm_risk_exam.recent(db),
         "order_rights": False,
     }

@@ -74,6 +74,18 @@
       if(id!==seq)return;
       if(!response.ok||data.order_rights!==false)throw Error();
       result.textContent=data.policies.length?"Latest 50 authorities · as of "+date(data.as_of):"No recorded risk authorities.";
+      for(const exam of data.architect_exams||[]){
+        const detail=add(result,"details"),who=exam.candidate,s=exam.score;
+        add(detail,"summary","Q01 · "+(who?.architect||"Unknown architect")+" · "+exam.status+(exam.current?" · current":"")+(s?" · "+s.points+"/"+s.maximum:""));
+        if(who)add(detail,"p",who.model+" · "+who.release+" · revision "+who.revision);
+        if(exam.issued_ms)add(detail,"p","Issued "+date(exam.issued_ms)+" · submission deadline "+date(exam.deadline_ms));
+        if(s){
+          add(detail,"p",Object.entries(s.hits).map(([field,n])=>field+" "+n+"/"+s.cases).join(" · ")+" · critical misses "+s.critical.length);
+          for(const miss of s.misses)add(detail,"p",miss.domain+" · "+miss.fields.join(", "));
+        }
+        add(detail,"p","Receipt "+exam.digest+" · rubric "+(exam.rubric||"unverified"));
+        add(detail,"p","Synthetic competency screen only. No trading authority.");
+      }
       for(const c of data.certifications||[]){
         const detail=add(result,"details");
         add(detail,"summary","Paper certification · "+c.status+" · "+date(c.at));

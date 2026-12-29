@@ -13,7 +13,7 @@ from tests.test_arm_a import START
 BASE = "/v1/arm-a/risk/"
 
 
-def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
+def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     import arm_risk_policy as worker
 
     data = json.loads(
@@ -30,7 +30,12 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
         divergence_bps=100,
         rule_version="test-linear-1",
     )
+    from tests.arm_q01 import qualify
+
+    grade = qualify(client, monkeypatch, engine, signers)
     authority = {
+        "qualification": grade["digest"],
+        "architect_revision": grade["candidate"]["revision"],
         "agents": [agents[1], agents[2]],
         "pool": {
             "sleeves": {
@@ -87,6 +92,9 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
         post("authority-preview", authority | change, 422)
     post("authority-preview", authority | {"agents": [agents[5]], "pool": None}, 409)
     post("authority-preview", authority | {"start_ms": at}, 409)
+    post("authority-preview", authority | {"qualification": "0" * 64}, 409)
+    post("authority-preview", authority | {"architect_revision": "a" * 64}, 409)
+    post("authority-preview", authority | {"architect": "other"}, 409)
     ref = post("authority-preview", authority)["digest"]
     post("authority/" + ref, authority | {"buffer_cents": 120}, 409)
     auth = post("authority/" + ref, authority)
@@ -128,6 +136,12 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start):
 
     proposal = worker.propose(
         auth, data, at, key, "test", propose, signers["architect"].sign
+    )
+    wrong = proposal["body"] | {"model": "another"}
+    post(
+        "submit",
+        worker.packet("proposal", proposal["parent"], wrong, signers["architect"].sign),
+        409,
     )
     tampered = deepcopy(proposal)
     tampered["body"]["choice"]["allocation_bps"] += 1

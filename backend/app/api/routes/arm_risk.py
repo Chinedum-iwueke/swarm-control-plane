@@ -31,6 +31,8 @@ VERSION = "arm-risk/v1"
 
 
 class Authority(Contract):
+    qualification: Digest
+    architect_revision: Digest
     pool: SharedLimits | None = None
     contract: Literal["paper", "study"]
     agents: list[UUID] = Field(min_length=1, max_length=4)
@@ -147,7 +149,15 @@ def identity(kind, parent, body):
 
 def verify(kind, ref, sig):
     try:
-        if kind in ("authority", "approved", "declined", "portfolio", "certification"):
+        if kind in (
+            "authority",
+            "approved",
+            "declined",
+            "portfolio",
+            "certification",
+            "q01_issue",
+            "q01_grade",
+        ):
             expected = arm_a.signature(
                 "ARM_RISK_REGISTRY_KEY_FILE", VERSION + ":" + ref
             )
@@ -239,6 +249,9 @@ def validate_authority(db, a):
         now() < a.start_ms and a.commit == os.getenv("ARM_A_BULLETPROOF_COMMIT"),
         "Require future clock and pinned source",
     )
+    from app.api.routes.arm_risk_exam import require as require_exam
+
+    require_exam(db, a.model_dump(mode="json"))
     stream = _digest([a.contract, sorted(map(str, a.agents))])
     prev = head(db, stream)
     check((prev.digest if prev else None) == a.previous, "Stale authority revision")
@@ -428,6 +441,9 @@ def submit(body: Receipt, db: DB):
                 < prior.record["start_ms"],
                 "Proposal outside authority",
             )
+            from app.api.routes.arm_risk_exam import require as require_exam
+
+            require_exam(db, prior.record, record)
             validate_report(prior.record, record)
         else:
             check(
@@ -468,6 +484,9 @@ def decision(review: Digest, action: Literal["approved", "declined"], db: DB):
     check(head(db, r.stream) == r, "Stale review")
     if action == "approved":
         check(now() < a.record["start_ms"], "Policy window already open")
+        from app.api.routes.arm_risk_exam import require as require_exam
+
+        require_exam(db, a.record, p.record)
         validate_review(a.record, p.record, r.record)
     return append(
         db,
@@ -489,6 +508,9 @@ def require_policy(db, agent, t):
     p = load(db, r.parent, "proposal")
     auth = load(db, p.parent, "authority")
     a = auth.record
+    from app.api.routes.arm_risk_exam import require as require_exam
+
+    require_exam(db, a, p.record)
     final = head(db, r.stream)
     check(
         final.kind == "approved"

@@ -31,6 +31,57 @@ admission rules remain separate.
   Keep model calls, policy keys and founder authority off VPS1. Use fresh
   feed evidence after authorization. Replaying a fixture cannot qualify a venue.
 
+## Q01 blind Architect examination
+
+Use the same VM2 ae009ace0009 registry. Keep its database, the grading
+module and the answer keys outside the VM1 model workspace. VM1 only needs
+the trusted worker, Bulletproof runtime and architect role credentials.
+Use a private persistent SWARM_CODEX_HOME for this role. Set
+SWARM_OPENAI_BILLING_LANE to subscription and ARM_A_MODEL_REVISION to the
+specific deployed release identifier. The operator verifies this pin against
+the deployment. A signature attests to the configured runner and declared
+identity. It cannot independently identify the model behind a provider alias.
+
+1. As the VM1 architect run the following command without a challenge to
+   produce a public candidate manifest. This makes no model call.
+
+       python worker/scripts/arm_risk_exam.py
+
+2. From the VM2 founder channel GET /v1/arm-a/risk/exams. POST to
+   /v1/arm-a/risk/exams/issue with candidate set to the manifest object
+   and previous set to null on first issue or the current receipt digest.
+   Issuing a fresh attempt supersedes any prior pass under this signing key
+   for future approvals. VM2 rejects overlapping open attempts. Transfer
+   only the returned challenge JSON to VM1. The key and salt stay on VM2.
+3. Run the following command once. The worker checks identity and capacity,
+   creates an exclusive output file under risk-exams beside SWARM_CODEX_HOME,
+   and uses one ephemeral structured call with tools disabled. Allow up to
+   five minutes within the twenty-minute submission window.
+
+       python worker/scripts/arm_risk_exam.py challenge.json
+
+4. POST the signed file printed by the worker to /v1/arm-a/risk/exams/submit
+   through the founder channel. Retry lost delivery using the identical file.
+   A changed submission cannot replace a grade. If inference fails, preserve
+   the spent path and request a fresh exam after expiry. Review the result
+   in Mission Control under Arm A, Risk Architect. Only a current passed
+   result can qualify new policies. Copy the grade digest into qualification
+   and candidate.revision into architect_revision in the Authority object.
+   The signing key, identity, model, release, author prompt and output schema
+   must match. Repeat after a material change. In-flight unsigned policies
+   without these fields require fresh authority. Existing confirmed books
+   keep their original limits and protective monitoring.
+
+The v1 rubric is fixed before issue. Each of 13 synthetic cases scores
+three points for the decision, two for the exact integer, two for the
+diagnosis and one for the remedy. Require at least 90% of 104 points and
+80% in each field. Every action must be correct. Any error on a required
+abstention or on authority, margin, liquidity, combined loss or portfolio
+capacity fails the entire attempt. The choices test recognition of specific
+causes and corrective actions. They cannot establish open-ended investigative
+skill, real-world performance or permission to trade. Passing never changes
+the independent policy reviewer, trading-agent competency or venue checks.
+
 ## Issue and review one version
 
 Use the authenticated VM2 founder channel under /v1/arm-a/risk. Retain

@@ -63,6 +63,13 @@ def scope(authority):
 def propose(authority, data, at, key, model, reason, sign):
     a, ref = scope(authority)
     require(at < a["start_ms"], "window_open")
+    pinned = candidate()
+    require(
+        a["architect_revision"] == pinned["revision"]
+        and model == pinned["model"]
+        and a["architect"] == pinned["architect"],
+        "Q01 requalification required",
+    )
     facts = evidence(a, data, at, key)
     if facts["alternatives"]:
         choice = reason({"authority": a, "facts": facts}, schema(False), AUTHOR)
@@ -116,6 +123,24 @@ def review(authority, data, proposal, key, model, reason, sign, verify_author):
     )
     result.update({k: opinion[k] for k in ("verdict", "challenge", "findings")})
     return packet("review", parent, result, sign)
+
+
+def candidate():
+    release = os.environ["ARM_A_MODEL_REVISION"].strip()
+    require(
+        release and release.lower() not in ("latest", "auto", "current"),
+        "pin_model_revision",
+    )
+    model = os.environ["SWARM_CODEX_MODEL"]
+    identity = os.environ["ARM_RISK_IDENTITY"]
+    return {
+        "architect": identity,
+        "model": model,
+        "release": release,
+        "revision": digest(
+            ["arm-risk-q01/v1", identity, model, release, AUTHOR, schema(False)]
+        ),
+    }
 
 
 def main():

@@ -85,7 +85,7 @@ def test_three_paper_mandates_and_control_builder(
         ).json()["agent_id"]
     from tests.arm_risk_registry import prepare
 
-    prepare(client, monkeypatch, tmp_path, t, signers, agents, start)
+    prepare(client, monkeypatch, tmp_path, t, signers, agents, start, registry)
     for slot, agent in agents.items():
         base = "/v1/arm-a/" + agent
         terms = deepcopy(t)
