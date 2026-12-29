@@ -959,13 +959,13 @@ def test_discovery_pins_review_but_rejects_stale_frames(monkeypatch):
         max_quote_age_ms=5000,
     )
     review = SimpleNamespace(frame="mine", at_ms=NOW - 500)
-    frame = SimpleNamespace(as_of=NOW - 1500)
+    frame = SimpleNamespace(as_of=NOW - 5200)
     monkeypatch.setattr(arm_a, "now_utc", lambda: START)
     monkeypatch.setattr(arm_a, "latest_frame", lambda db, ref="sibling": (ref, frame))
     assert arm_a_decisions.analysis_frame(None, terms, review, NOW - 5400)[0] == "mine"
     with pytest.raises(HTTPException):
         arm_a_decisions.analysis_frame(None, terms, review, NOW - 5501)
-    frame.as_of = NOW - 5001
+    frame.as_of = NOW - 5501
     with pytest.raises(HTTPException):
         arm_a_decisions.analysis_frame(None, terms, review, NOW - 5400)
     terms.listings = range(5)

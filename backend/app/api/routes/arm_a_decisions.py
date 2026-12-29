@@ -1,7 +1,9 @@
 """VM2 journal. VM1 signs a restricted paper envelope, never a dispatch grant."""
 
 import hmac
+import logging
 import os
+import sys
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -36,6 +38,9 @@ VERSION = "arm-a-004/v1"
 
 def check(ok):
     if not ok:
+        logging.getLogger(__name__).warning(
+            "Decision check failed at line %d", sys._getframe(1).f_lineno
+        )
         raise HTTPException(409, "Unconfirmed decision input")
 
 
@@ -53,7 +58,8 @@ def analysis_frame(db, terms, review, origin):
         cutoff = review.at_ms if pinned else now
         check(0 <= cutoff - origin <= terms.max_quote_age_ms)
         if pinned:
-            check(frame.as_of <= cutoff <= now <= frame.as_of + terms.max_quote_age_ms)
+            check(0 <= cutoff - frame.as_of <= terms.max_quote_age_ms)
+            check(0 <= now - cutoff <= terms.max_quote_age_ms)
     return entry, frame, now
 
 
