@@ -1,0 +1,23 @@
+[Unit]
+Description=DISC-010 independent descriptive diagnostic reviewer
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=true
+SupplementaryGroups=disc010-review
+LoadCredential=token:/etc/disc010-reviewer/token
+LoadCredential=api:/etc/invariance-swarm/disc010-api-url
+ExecStart=/usr/bin/python3 -I -B /opt/disc010-reviewer/disc010_reviewer.py
+TimeoutStartSec=55
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=96M
+UMask=0077
