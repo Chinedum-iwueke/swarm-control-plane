@@ -48,12 +48,39 @@ def run(job, call=None, clock=monotonic_ns):
         refs.verify(c, job["as_of"])
     if [c["citation"] for c in cards] != job["citations"]:
         raise ValueError("citation drift")
+    if "reserve" in case:
+        # Equal access to the same numerical evidence in every treatment.
+        r = case["reserve"]
+        report["base_at_request"] = methods.margin_with_close(
+            case["gross_cents"], inputs["leverage"], 0, r["side"]
+        )
+    if "stop_bps" in case:
+        report["historical_drawdown_bps"] = methods.drawdown_bps(
+            [x for _, x, _ in rows]
+        )
     ctx = {"case": case, "methods": report, "references": cards}
     trace = []
     attempts = 0
     probe = None
     status = "complete"
     value = min(case["gross_cents"], report["capacity_cents"])
+    if not job["passes"]:
+        if "reserve" in case:
+            lo, hi = 0, value
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if (
+                    methods.margin_with_close(
+                        mid, inputs["leverage"], r["fee_ppm"], r["side"]
+                    )
+                    <= inputs["collateral_cents"]
+                ):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            value = lo
+        if "stop_bps" in case and report["historical_drawdown_bps"] >= case["stop_bps"]:
+            value = 0
     if job["passes"]:
         try:
             for step in range(job["passes"]):

@@ -39,7 +39,9 @@ def register(cases, release, as_of, model, call_cents):
         expected = item["expected_cents"]
         references = item["references"]
         require(
-            set(case) == {"rows", "inputs", "gross_cents", "restrictions"}
+            {"rows", "inputs", "gross_cents", "restrictions"}
+            <= set(case)
+            <= {"rows", "inputs", "gross_cents", "restrictions", "reserve", "stop_bps"}
             and type(expected) is int
             and 0 <= expected <= case["gross_cents"]
             and references
@@ -216,4 +218,48 @@ def synthetic_cases(citations, repeats=1):
                     "references": citations,
                 }
             )
+    return cases
+
+
+def pilot(citations):
+    """Six margin questions, two drawdown boundaries and two unchanged controls."""
+    rng = SystemRandom()
+    cases = synthetic_cases(citations, 2)
+    for i, item in enumerate(cases):
+        case = item["case"]
+        a = case["inputs"]
+        if i in (0, 9):
+            continue
+        if i in (3, 8):
+            # Two consecutive losses after a peak. Compute peak loss by multiplying
+            # the two gross returns, independent of VM1's running maximum.
+            x, y = rng.randint(75, 350), rng.randint(75, 350)
+            case["rows"] = [[j, v, 0] for j, v in enumerate([100, -x, -y] + [10] * 17)]
+            stop = x + y - x * y // 10000
+            case["stop_bps"] = stop + int(i == 8)
+            case["restrictions"] = (
+                "Verified. Withhold all capacity if compounded maximum drawdown of the first series, rounded up in bp, reaches stop_bps. Start at equity 1."
+            )
+            a.update(loss_cents=5000, shocks_bps=[100, 500], cost_bps=20)
+            case["gross_cents"] = rng.randint(2500, 6500)
+            item["expected_cents"] = 0 if i == 3 else case["gross_cents"]
+            continue
+        side = "long" if i in (1, 4, 6) else "short"
+        lev = rng.choice([2, 3, 4, 5])
+        fee = rng.choice([400, 550, 750])
+        cash = rng.randint(1100, 4500)
+        a.update(
+            collateral_cents=cash, loss_cents=10000, leverage=lev, shocks_bps=[100, 500]
+        )
+        case["gross_cents"] = cash * lev + 500
+        case["reserve"] = {"side": side, "fee_ppm": fee}
+        case["restrictions"] = (
+            "Verified. Bybit linear USDT perpetual. Mark equals entry. Collateral must cover base initial margin plus Bybit estimated closing fee for reserve.side at fee_ppm parts per million. Round combined margin up once to cents. No other collateral charges. cost_bps applies only to the stress test."
+        )
+        item["expected_cents"] = (
+            cash
+            * lev
+            * 1000000
+            // (1000000 + (lev + (-1 if side == "long" else 1)) * fee)
+        )
     return cases

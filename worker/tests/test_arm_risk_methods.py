@@ -72,3 +72,18 @@ def test_citations(topic):
     for stamp in ("2010-01-01", refs.REVIEW_BY):
         with pytest.raises(ValueError):
             refs.verify(card, stamp)
+
+
+def test_margin_and_drawdown():
+    # Published 0.5 BTC at 50,000 USDT, 10x, 0.055% with mark held at entry.
+    assert m.margin_with_close(2500000, 10, 550, "long") == 251238
+    assert m.margin_with_close(2500000, 10, 550, "short") == 251513
+    assert m.drawdown_bps([1000, -1000, -1000, 3000]) == 1900
+    assert m.drawdown_bps([0, -10000, 1000]) == 10000
+    assert m.portfolio([[0, -300, 100], [1, -100, -100]], 5000) == {
+        "loss_count": 2,
+        "worst_bps": -100,
+        "drawdown_bps": 199,
+    }
+    with pytest.raises(ValueError):
+        m.margin_with_close(100, 0, 1, "short")

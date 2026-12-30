@@ -30,6 +30,11 @@ CARDS = {
         "failure": "Closing fees, tier limits and maintenance margin can constrain orders. Inverse products require a different calculation.",
     },
 }
+CARDS["closing_fee"] = CARDS["linear_margin"] | {
+    "method": "margin_with_close",
+    "applies": "Bybit USDT estimated closing fee uses absolute entry notional times taker rate times (1 minus reciprocal leverage) for longs or (1 plus reciprocal leverage) for shorts. Add it to base margin.",
+    "failure": "Mark and entry can differ. Closing reserve is not an opening fee or a guarantee of execution price.",
+}
 VERSION = "arm-risk-references/v1"
 REVIEW_BY = "2027-01-30"
 

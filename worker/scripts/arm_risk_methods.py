@@ -109,3 +109,51 @@ def study(
         "scenarios": cases,
         "capacity_cents": cases[-1]["notional_cents"],
     }
+
+
+def margin_with_close(notional, leverage, fee_ppm, side):
+    """Linear mark equals entry. Round the combined margin up once in cents."""
+    integer(notional, 0, 10**14)
+    integer(leverage, 1, 100)
+    integer(fee_ppm, 0, 1000000)
+    if side not in ("long", "short"):
+        raise ValueError("unknown side")
+    factor = 1 + Fraction(1 if side == "short" else -1, leverage)
+    fee = notional * factor * fee_ppm / 1000000
+    return ceil(Fraction(notional, leverage) + fee)
+
+
+def drawdown_bps(returns):
+    """Conservative ceiling of compounded peak-to-trough drawdown."""
+    if not 1 <= len(returns) <= 10000:
+        raise ValueError("invalid path")
+    peak = wealth = Fraction(1)
+    worst = Fraction(0)
+    for r in returns:
+        wealth *= Fraction(10000 + integer(r, -10000, 1000000), 10000)
+        peak = max(peak, wealth)
+        worst = max(worst, 1 - wealth / peak)
+    return ceil(10000 * worst)
+
+
+def portfolio(rows, weight_bps):
+    """Constant weight, rebalanced per observation, no incremental fees."""
+    integer(weight_bps, 0, 10000)
+    if not 2 <= len(rows) <= 10000:
+        raise ValueError("invalid sample")
+    net = []
+    last = -1
+    for stamp, a, b in rows:
+        last = integer(stamp, last + 1, 2**63 - 1)
+        net.append(
+            (
+                integer(a, -10000, 1000000) * weight_bps
+                + integer(b, -10000, 1000000) * (10000 - weight_bps)
+            )
+            // 10000
+        )
+    return {
+        "drawdown_bps": drawdown_bps(net),
+        "worst_bps": min(net),
+        "loss_count": sum(v < 0 for v in net),
+    }

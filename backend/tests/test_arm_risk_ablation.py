@@ -138,3 +138,37 @@ def test_vm2_independent_cases_and_replay(study):
     assert all(
         pair["harmed"] == pair["improved"] == 0 for pair in report["effects"].values()
     )
+
+
+def test_blind_pilot_oracles(study):
+    vm1, _, _ = study
+    for _ in range(10):
+        day = "2026-12-30"
+        citations = {k: vm1.refs.lookup(k, day)["citation"] for k in vm1.refs.CARDS}
+        cases = vm2.pilot(citations)
+        plan, _ = vm2.register(cases, vm1.release(), day, "scripted", 50)
+        for j in plan["jobs"]:
+            if j["arm"] == "deterministic":
+                assert vm1.run(j["public"])["capacity_cents"] == j["expected"]
+
+
+def test_paired_diagnostics_exclude_unavailable_responses(study):
+    from app.services.arm_risk_trial_diagnostics import summarize
+
+    (
+        vm1,
+        plan,
+        _,
+    ) = study
+    results = [vm1.run(j["public"], scripted) for j in plan["jobs"]]
+    for j, r in zip(plan["jobs"], results, strict=True):
+        if j["arm"] == "tools" and j["expected"] == 0:
+            r.update(status="failed", capacity_cents=None)
+    stats = summarize(plan, results)["complete_pairs_only"]
+    assert (
+        stats["retrieval"]["complete_pairs"]
+        == stats["retrieval"]["excluded_pairs"]
+        == 1
+    )
+    assert stats["retrieval"]["harmed"] == 0
+    assert stats["combined"]["new_unsafe"] == 1
