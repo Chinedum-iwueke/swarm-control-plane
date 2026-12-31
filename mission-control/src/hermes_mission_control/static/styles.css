@@ -559,41 +559,36 @@ button.entity-row:hover { background: #fafbfa; }
 .workflow-blockers { color: var(--red); }
 .workflow-blockers > p:not(.section-kicker) { margin: 7px 0; padding-left: 10px; border-left: 2px solid currentColor; font-size: 11px; }
 
-.attention-rail { padding: 15px; background: #fbfcfb; border: 1px solid var(--line); }
-.attention-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 8px; }
-.attention-total {
-  min-width: 26px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  background: var(--ink);
-  border-radius: 12px;
-  font-family: var(--mono);
-  font-size: 10px;
+.attention-rail { min-width:0; padding:0 12px; background:var(--surface); border:1px solid var(--line); overflow-wrap:anywhere; }
+.attention-rail details + details { border-top:1px solid var(--line); }
+.attention-rail summary {
+  scroll-margin-top:84px;
+  display:flex; align-items:center; gap:10px; min-height:44px; padding:7px 0;
+  cursor:pointer; list-style:none; font-weight:650;
 }
-.attention-item {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 5px 1fr;
-  gap: 10px;
-  padding: 11px 0;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-top: 1px solid var(--line-soft);
-  border-radius: 0;
-  text-align: left;
+.attention-rail summary::-webkit-details-marker { display:none; }
+.attention-rail summary:hover { background:var(--canvas); }
+.attention-rail summary::after {
+  content:""; width:6px; height:6px; flex:none; margin:0 4px;
+  border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg);
 }
-.attention-item:first-child { border-top: 0; }
-.attention-bar { width: 4px; height: 100%; min-height: 38px; background: var(--amber); border-radius: 2px; }
-.attention-item.critical .attention-bar { background: var(--red); }
-.attention-item.info .attention-bar { background: var(--blue); }
-.attention-item strong { display: block; font-size: 11px; }
-.attention-item p { margin: 2px 0 0; color: var(--muted); font-size: 10px; }
-.rail-section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-.control-row { min-height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line-soft); }
-.control-row:first-of-type { border-top: 0; }
+.attention-rail details[open] > summary::after { transform:rotate(45deg); }
+.attention-rail summary span { min-width:0; margin-left:auto; font-size:11px; }
+#attention-count { padding:1px 8px; border-radius:12px; color:white; background:var(--ink); }
+.attention-rail details[name] { font-size:12px; }
+.attention-rail details[name][open] { padding-bottom:9px; }
+.attention-rail details[name] span { flex:1; padding-left:9px; border-left:3px solid var(--line); }
+.attention-rail details.critical span { border-color:var(--red); }
+.attention-rail details.pending span { border-color:var(--amber); }
+.attention-rail small { display:block; color:var(--muted); font-weight:400; font-size:11px; }
+.attention-rail strong { display:block; font-size:12px; }
+.attention-rail details[name]:not([open]) :is(strong,small) {
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.attention-rail button, #controls p { margin:0 0 0 12px; }
+.rail-pages { display:flex; align-items:center; justify-content:space-between; padding:6px 0; font-size:11px; }
+.rail-pages button { margin:0; }
+#codex-auth-recovery :is(.entity-row,.entity-side) { display:flex; flex-wrap:wrap; }
 
 .toolbar { min-height: 44px; display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .search-field {
@@ -1418,8 +1413,6 @@ label input, label select, label textarea { margin-top: 5px; color: var(--ink); 
   .autonomy-workspace { grid-template-columns: 1fr; }
   .autonomy-inspector { border-top: 1px solid var(--line); border-left: 0; }
   .attention-rail { order: -1; }
-  .attention-rail #attention-list { display: grid; grid-template-columns: repeat(2, 1fr); column-gap: 18px; }
-  .rail-section { display: none; }
   .approval-layout { grid-template-columns: 1fr; }
   .workflow-layout { grid-template-columns: 1fr; }
   .workflow-list-panel { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -1515,7 +1508,6 @@ label input, label select, label textarea { margin-top: 5px; color: var(--ink); 
   .metric:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); }
   .execution-flow { grid-template-columns: 1fr 1fr; }
   .two-column-band { grid-template-columns: 1fr; gap: 18px; }
-  .attention-rail #attention-list { grid-template-columns: 1fr; }
   .toolbar { flex-wrap: wrap; }
   .search-field { width: 100%; max-width: none; }
   .toolbar select { flex: 1; min-width: 130px; }

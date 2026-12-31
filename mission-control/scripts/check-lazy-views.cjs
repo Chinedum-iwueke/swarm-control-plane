@@ -21,6 +21,50 @@ const root = path.resolve(__dirname, "../src/hermes_mission_control/static");
       await page.waitForSelector("#work.active .conversation-list-item",{state:"attached"});
       assert.equal(await page.locator("#close-inspector").count(),1);
       assert.equal(await page.locator("#graph, #library-reader").count(),0);
+      await page.locator('.nav-item[data-view="command"]').click();
+      await page.evaluate(() => {
+        const long = "x".repeat(220);
+        state.dashboard.proposals = Array.from({length:9}, (_, id) => ({
+          id, status:"proposed", proposal:{summary:"Review proposal " + id + " " + long, recommended_action:"review"}
+        }));
+        state.dashboard.control_scopes = Array.from({length:6}, (_, i) => ({
+          scope_key:"Scope " + i + long, scope_type:"workflow", is_paused:i === 5, reason:long
+        }));
+        renderAttention();
+        renderControls();
+      });
+      const queue = page.locator("#attention-list");
+      const scopes = page.locator("#controls");
+      const rail = page.locator(".attention-rail");
+      assert.equal(await queue.locator("details").count(), 4);
+      assert.equal(await queue.locator("details button:visible").count(), 0);
+      await queue.locator("summary").first().press("Enter");
+      await queue.locator("summary").nth(1).click();
+      assert.equal(await queue.locator("details[open]").count(), 1);
+      await queue.getByText("Next").click();
+      await queue.locator("summary").first().click();
+      await page.evaluate(() => {
+        state.dashboard.proposals.unshift({...state.dashboard.proposals[0], id:99});
+        renderAttention();
+      });
+      assert.equal(await queue.locator("details[open]").getAttribute("data-key"), "proposal:4");
+      assert.equal(await queue.locator("details[open] button").innerText(), "Review proposal");
+      assert.equal(await scopes.isVisible(), false);
+      await rail.getByText("Governance", {exact:false}).first().click();
+      assert.match(await scopes.locator("summary").first().innerText(), /Paused/);
+      await scopes.locator("summary").first().click();
+      for (const width of [1440, 1100, 390, 320]) {
+        await page.setViewportSize({width,height:850});
+        assert(await scopes.isVisible());
+        assert(await rail.evaluate(el => el.scrollWidth <= el.clientWidth), "rail overflow at "+width);
+      }
+      await page.setViewportSize({width:1280,height:850});
+      await queue.locator("details[open] button").click();
+      assert.match(await page.locator("#inspector-title").innerText(), /^Review proposal 4 /);
+      await page.locator("#close-inspector").click();
+      await rail.locator(":scope > details > summary").first().click();
+      assert.equal(await queue.isVisible(),false);
+      await page.reload();
       // Exercise the real composer against an isolated list response.
       const writes = [];
       page.on("request", req => { if (req.method() === "POST") writes.push(req.url()); });
