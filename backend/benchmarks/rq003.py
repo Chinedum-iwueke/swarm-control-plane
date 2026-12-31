@@ -129,22 +129,26 @@ def call(root, name, prompt, items, shapes, generate):
     return result
 
 
-def author(root, cards, generate):
+def author(root, cards, generate, *, claim_study=None):
     output = {arm: {} for arm in ARMS}
     for n in range(10):
         keys = list(cohort())[n::10]
         for arm in ARMS[::(-1 if n % 2 else 1)]:
             items = {k: cards[arm][k] for k in keys if cards[arm][k]["windows"]}
-            grounded = arm == "grounded"
-            answers = call(root, f"read-{arm}-{n}", ASSESS + (GROUND if grounded else ""),
-                           items, {k: assessment_shape(c["windows"], grounded)
-                                   for k, c in items.items()}, generate)
+            grounded = bool(claim_study) or arm == "grounded"
+            prompt = ASSESS + (GROUND if grounded else "")
+            shapes = {k: assessment_shape(c["windows"], grounded) for k, c in items.items()}
+            if claim_study:
+                prompt += claim_study[0]
+                shapes = {k: claim_study[1](shape, items[k]["windows"]) for k, shape in shapes.items()}
+            answers = call(root, f"read-{arm}-{n}", prompt, items, shapes, generate)
             inputs, shapes = {}, {}
             for k in keys:
                 card = cards[arm][k]
                 windows = card["windows"]
                 verdict = dict(answers.get(k, {}))
                 analysis = verdict.pop("passage_analysis", None)
+                claims = verdict.pop("claims", None) if claim_study else None
                 target = output[arm][k] = {
                     **card, "assessment": verdict, "proposal": {"decision": "abstain"},
                     "status": "empty",
@@ -155,6 +159,11 @@ def author(root, cards, generate):
                     support = qualify(cohort()[k]["program"], windows, verdict)
                     if grounded:
                         support["passage_analysis"] = ground_assessment(verdict, analysis, windows)
+                    if claim_study:
+                        from app.contracts.discovery_investigation import map_claims
+                        map_claims(support, claims, windows)
+                        target["claims"] = support["claims"]
+                        target["research_track"] = support["research_track"]
                 except ValueError:
                     target.update(status="invalid_read", assessment={})
                     continue

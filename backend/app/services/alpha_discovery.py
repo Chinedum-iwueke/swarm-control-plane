@@ -722,11 +722,12 @@ def _discovery_corpus(db, mandate) -> dict:
     citations = {}
     receipts = []
     corpus_digest = None
-    adaptive = getattr(mandate, "specification", {}).get("investigation_mode") == "adaptive_v1"
+    mode = getattr(mandate, "specification", {}).get("investigation_mode")
+    adaptive = mode in ("adaptive_v1", "adaptive_v2")
     try:
         for query in queries:
             retrieval = hybrid_search(
-                db, HybridRetrievalRequest(query=query, limit=6),
+                db, HybridRetrievalRequest(query=query, limit=18 if mode == "adaptive_v2" else 6),
                 investigation.DISCOVERY_ACCESS if adaptive else ORCHESTRATOR_ACCESS
             )
             current_digest = retrieval["corpus_digest"]
@@ -1216,6 +1217,10 @@ def _task(
     *,
     task_number: str | None = None,
 ) -> Task:
+    from app.contracts.discovery_delivery import plan_delivery
+
+    # Run before task creation on initial dispatch, follow-ups and replacements.
+    _, delivery = plan_delivery(context)
     stage_code = {"intelligence": "I", "hypothesis": "H", "representation": "R"}[stage]
     titles = {
         "intelligence": "Synthesize evidence for an alpha discovery cycle",
@@ -1270,6 +1275,7 @@ def _task(
             approval_policy={
                 "kind": "canonical_research_mandate",
                 "mandate_digest": mandate.mandate_digest,
+                **({"discovery_delivery": delivery} if delivery else {}),
             },
             approval_required=False,
             required_capabilities=capabilities[stage],
@@ -1509,7 +1515,24 @@ def _automatically_retry_failed_discovery_stage(
 ) -> bool:
     """Retry a terminal discovery-worker failure without expanding authority."""
     failure = previous.failure if isinstance(previous.failure, dict) else {}
-    if failure.get("retryable") is False:
+    quotation = failure.get("error_category") == "invalid_reading_quotation"
+    query_repair = failure.get("error_category") == "invalid_search_concepts"
+    if quotation or query_repair:
+        binding = previous.input_contract or {}
+        if not (
+            stage == "intelligence" and previous.status == "failed"
+            and previous.id == cycle.intelligence_task_id
+            and mandate.status == "active" and mandate.valid_from <= now() < mandate.valid_until
+            and binding.get("stage") == stage and binding.get("cycle_id") == str(cycle.id)
+            and binding.get("mandate_digest") == mandate.mandate_digest
+            and binding.get("context", {}).get("investigation_round", {}).get("windows")
+        ):
+            return False
+        if query_repair:
+            state = binding["context"]["investigation_round"]
+            if state.get("query_policy") != "concepts-v1" or state.get("step") != "gap":
+                return False
+    elif failure.get("retryable") is False:
         return False
     retry_count = int(
         db.scalar(
@@ -1535,6 +1558,15 @@ def _automatically_retry_failed_discovery_stage(
             "return a complete schema-valid bounded result",
         ],
     }
+    if query_repair:
+        recovery_context["recovery_feedback"]["correction_requirements"].append(
+            "Reformulate with distinct, short search concepts. Do not repeat earlier terms in a new order."
+        )
+    if quotation:
+        recovery_context["recovery_feedback"]["correction_requirements"].append(
+            "Verify every reading sample against its own window: copy 3-6 contiguous words "
+            "verbatim (entire text if shorter), at most 120 characters. Never invent unavailable text."
+        )
     replacement = _task(
         db,
         mandate,
@@ -1889,10 +1921,17 @@ def _new_cycle(
                 "novel, or testable with admitted data; otherwise formalize it as a candidate."
             ),
         }
-    if (mandate.specification.get("investigation_mode") == "adaptive_v1"
+    if (discovery_reasoning.required(context)
+            and "statistical" in context.get("method_design_policy", {}).get("discovery_programs", [])):
+        from app.services.statistical_memory import select_lessons
+        lessons = select_lessons(db, context, mandate.valid_until)
+        if lessons:
+            context = {**context, "reviewed_observations": lessons}
+    if (mandate.specification.get("investigation_mode") in ("adaptive_v1", "adaptive_v2")
             and not grounding.get("investigation")
             and not (founder_idea and founder_idea.constraints.get("retained_candidate_recovery"))):
-        context = {**context, "investigation_round": investigation.start_investigation(context)}
+        context = {**context, "investigation_round": investigation.start_investigation(
+            context, gap_driven=mandate.specification["investigation_mode"] == "adaptive_v2")}
     cycle_digest = digest_document(
         {
             "mandate_digest": mandate.mandate_digest,
@@ -3399,6 +3438,49 @@ def _discovery_creation_paused(db: Session) -> bool:
     )
 
 
+def _recover_reading_checkpoint(db, mandate, cycle):
+    """Resume only a verified formatting rejection. Normal advance rechecks all evidence."""
+    from app.contracts.discovery_delivery import reading_repairs
+
+    if cycle.phase != "intelligence_synthesis" or cycle.campaign_id or cycle.hypothesis_task_id:
+        return False
+    task = db.get(Task, cycle.intelligence_task_id)
+    if task is None or task.status != "succeeded":
+        return False
+    contract = task.input_contract or {}
+    if (contract.get("stage") != "intelligence"
+            or contract.get("cycle_id") != str(cycle.id)
+            or contract.get("mandate_id") != str(mandate.id)
+            or contract.get("mandate_digest") != mandate.mandate_digest):
+        return False
+    try:
+        context = contract["context"]
+        brief = task.result["summary"]["alpha_discovery_output"]["research_brief"]
+        repairs = reading_repairs(context["investigation_round"], context["research_intelligence"], brief)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return False
+    if not repairs or _discovery_creation_paused(db):
+        return False
+    last = db.scalar(select(AlphaDiscoveryEvent).where(
+        AlphaDiscoveryEvent.mandate_id == mandate.id,
+        AlphaDiscoveryEvent.cycle_id == cycle.id,
+        AlphaDiscoveryEvent.event_type.in_(("discovery_evidence_access_blocked",
+                                            "discovery_reading_checkpoint_recovered")),
+    ).order_by(AlphaDiscoveryEvent.sequence.desc()).limit(1))
+    if (not last or last.event_type != "discovery_evidence_access_blocked"
+            or last.payload.get("task_id") != str(task.id)
+            or last.payload.get("reason") != "unverified_reading_sample"
+            or last.payload.get("search_dispatched") is not False):
+        return False
+    _event(db, mandate, "discovery_reading_checkpoint_recovered", {
+        "task_id": str(task.id), "rejection_digest": last.event_digest,
+        "repairs": repairs, "scientific_assessment": False, "model_calls": 0,
+    }, cycle)
+    cycle.status = "running"
+    cycle.next_action = "await_research_intelligence_director"
+    return True
+
+
 def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
     moment = now()
     mandate.heartbeat_at = moment
@@ -3435,7 +3517,8 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
             return
     cycle.heartbeat_at = moment
     if cycle.status == "needs_attention" and cycle.next_action == "repair_discovery_evidence_access":
-        return
+        if not _recover_reading_checkpoint(db, mandate, cycle):
+            return
     pipeline_depth, active_campaigns = _question_pipeline_state(db, mandate)
     if cycle.campaign_id and cycle.status not in _TERMINAL_CYCLE:
         if _mandate_budget_exhausted(mandate) or _discovery_creation_paused(db):
@@ -3552,6 +3635,12 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         elif elapsed >= mandate.budget["cadence_seconds"] and active_campaigns == 0:
             _new_cycle(db, mandate)
         return
+    if cycle.context.get("reviewed_observations"):
+        from app.services.statistical_memory import current
+        if not current(db, cycle.context, moment):
+            cycle.status = "needs_attention"
+            cycle.next_action = "revalidate_statistical_observations"
+            return
     intelligence = db.get(Task, cycle.intelligence_task_id)
     if intelligence is None or intelligence.status not in {
         "succeeded",
@@ -3643,6 +3732,8 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
             cycle.research_brief = brief
             _event(db, mandate, "discovery_investigation_assessed", {
                 "receipt_digest": receipt["receipt_digest"], "status": receipt["summary"]["status"],
+                "research_track": receipt["summary"].get("research_track"),
+                "disposition": receipt["summary"].get("disposition", {}).get("action"),
                 "task_id": str(intelligence.id)}, cycle)
             if receipt["summary"]["status"] == "insufficient":
                 _portfolio_and_campaign(db, mandate, cycle, [])

@@ -92,7 +92,11 @@ def save(path, data):
 def begin(task, files):
     target = request("intervention-targets/" + str(task))
     if target.get("binding_scope") == "discovery":
-        valid = target.get("status") == "failed" and all(
+        valid = (target.get("status") == "failed" or (
+            target.get("status") == "succeeded"
+            and target.get("discovery_stage") == "intelligence"
+            and target.get("handoff_rejection")
+        )) and all(
             target.get(k)
             for k in (
                 "mandate_id",
@@ -187,6 +191,8 @@ def prepare(directory, start, args):
         )
         if args.stage != stage:
             raise ValueError(f"Use --stage {stage} for this discovery task.")
+        if t.get("handoff_rejection"):
+            report["expected_handoff_rejection"] = t["handoff_rejection"]
         report.update(
             mandate_id=t["mandate_id"],
             expected_mandate_digest=t["mandate_digest"],

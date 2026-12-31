@@ -41,9 +41,18 @@ def required(context):
     )
 
 
+class ObservationUse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    pin: str = Field(pattern=r"^[a-f0-9]{64}$")
+    decision: Literal["adapt", "replication_proposal", "distinguish", "not_applicable"]
+    rationale: str = Field(min_length=20, max_length=500)
+    test_implication: str = Field(min_length=20, max_length=500)
+
+
 class Contrast(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     program: str
+    claim_scope: Literal["prediction_only"] | None = None
     rival_index: int = Field(ge=0)
     falsifier_index: int = Field(ge=0)
     observable: str = Field(min_length=20)
@@ -52,6 +61,7 @@ class Contrast(BaseModel):
     discriminator: str = Field(min_length=20)
     rejection_rule: str = Field(min_length=20)
     decisions: list[DesignDecision] = Field(min_length=1, max_length=128)
+    observation_use: list[ObservationUse] | None = Field(default=None, min_length=1, max_length=3)
 
 
 def bind_reasoning(candidate, context):
@@ -71,6 +81,25 @@ def bind_reasoning(candidate, context):
         ) from exc
     if contrast.program not in PROGRAMS:
         raise ValueError("unknown discovery program")
+    lessons = {item["pin"]: item for item in context.get("reviewed_observations", [])}
+    uses = contrast.observation_use or []
+    if len(uses) != len(lessons) or {u.pin for u in uses} != set(lessons):
+        raise ValueError("assess each delivered observation exactly once")
+    for use in uses:
+        if use.decision not in ("adapt", "replication_proposal"):
+            continue
+        lesson = lessons[use.pin]
+        data = candidate.get("data", {})
+        if not isinstance(data, dict):
+            raise ValueError("invalid observation data")
+        parent = lesson["contract"]
+        if (lesson["venue"] != data.get("venue")
+                or not {parent["predictor_instrument"], parent["target_instrument"]}
+                <= set(data.get("instruments", []))
+                or not set(lesson["required_columns"]) <= set(data.get("required_fields", []))
+                or (use.decision == "replication_proposal"
+                    and lesson["frame"] != data.get("research_timeframe"))):
+            raise ValueError("observation scope mismatch")
     investigation = context.get("research_intelligence", {}).get("investigation")
     if investigation and investigation["program"] != contrast.program:
         raise ValueError("investigation program mismatch")
@@ -162,7 +191,7 @@ def bind_reasoning(candidate, context):
         "version": 1,
         "scope": "initial_proposal_only",
         "question": question,
-        "contrast": contrast.model_dump(mode="json"),
+        "contrast": contrast.model_dump(mode="json", exclude_none=True),
         "values": values,
         "mechanism": mechanism,
         "rival": rival,
@@ -171,5 +200,19 @@ def bind_reasoning(candidate, context):
         "execution_authority": False,
         "revision_rule": "Prospective choices may change only with justification and fresh review. Preserve external constraints and frozen history.",
     }
+    if uses:
+        record["observation_lineage"] = [
+            {k: lessons[use.pin][k] for k in ("pin", "trial", "checkpoint",
+                                             "decision_digest", "receipt_digest")}
+            for use in uses
+        ]
+    if investigation and "disposition" in investigation:
+        decision = investigation["disposition"]
+        if (decision["action"] not in {"specify", "explore"}
+                or contrast.claim_scope != "prediction_only"
+                or decision["claim_scope"] != contrast.claim_scope):
+            raise ValueError("investigation requires predictive-only specification")
+        record["investigation_digest"] = investigation["trace_digest"]
+        record["disposition"] = decision
     require_resource_budget(record)
     return {**record, "record_digest": digest(record)}

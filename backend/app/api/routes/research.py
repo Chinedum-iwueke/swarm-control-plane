@@ -63,6 +63,7 @@ from app.schemas.research import (
     RetrievalEvaluationResponse,
 )
 from app.services.proposals import create_proposal
+from app.services import statistical_memory
 from app.services.research import (
     add_review,
     create_brief,
@@ -89,6 +90,17 @@ router = APIRouter(
     tags=["research-registry"],
     dependencies=[Depends(require_orchestrator)],
 )
+
+
+@router.post("/statistical-observations")
+def submit_observation(payload: statistical_memory.Replay, db: Annotated[Session, Depends(get_db)]):
+    return statistical_memory.submit(db, payload)
+
+
+@router.post("/statistical-observations/{pin}/revoke")
+def revoke_observation(pin: str, payload: statistical_memory.Revocation,
+                       db: Annotated[Session, Depends(get_db)]):
+    return statistical_memory.revoke(db, pin, payload)
 
 
 @router.post("/domains", response_model=DomainProfileResponse, status_code=201)

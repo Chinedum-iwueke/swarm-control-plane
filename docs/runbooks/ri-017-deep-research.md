@@ -106,6 +106,78 @@ VM1 owns bounded reasoning and isolated collection. No venue access.
    independent scientific review, admission and execution authority separate.
    Expose the evidence trail and abstention reason, not private reasoning.
 
+## RI-017C acquisition and verification
+
+2026-12-29: offline-tested connector and bridge, not a live authorization.
+This path does not extend the deployed metadata worker's rights. Use a
+single private root (0700) per operator-controlled ledger, a reviewed policy
+and a separate read-only permission file managed outside the reader. A hash
+binds inputs; it does not authenticate an approver. Never give the public
+reader the bridge's API credentials.
+
+1. Freeze public-only `topic`, UTC Unix seconds `start` and `deadline`,
+   two to six `queries` (query and role, including at least one replication
+   or counterevidence search), and `papers` keyed by versioned arXiv IDs.
+   Each reviewed paper requires title, authors, rights, robots_permitted,
+   first_available (ISO timestamp), format (html/pdf), allow_quarantine.
+   No paper grants means metadata only. The trusted launcher supplies the
+   approved SHA-256 of sorted compact JSON, not a digest chosen by the reader.
+2. The permission file carries policy digest in `policy`, enabled, checked_at,
+   expires_at (Unix seconds, at most 30 minutes), and papers with grant_digest,
+   status=current, retracted=false and revoked=false. Never fabricate those
+   checks. Protect its parent directory and enforce revocation separately.
+3. Run `worker/scripts/ri017_session.py` with --root, --policy, --rights and
+   --approved-digest. Inspect session.json and the receipt in the private
+   ledger. Exact public queries go to export.arxiv.org; full text is limited
+   to arxiv.org. No redirects. The locked ledger reserves up to six 200,000
+   byte searches and twelve 2,500,000 byte reads, two citation hops, 30 MiB
+   and 30 minutes. Reuse the same root on restart. A stranded reservation
+   blocks transfer; reconcile it, never delete it or reset the budget.
+4. After separate review, --reviewed-receipt and --version prepare a local
+   packet only. The trusted `worker/scripts/ri017_bridge.py` takes the same
+   binding and --api-url-file and --token-file. Its `quarantine` action
+   checks the existing digest before POST and rejects conflicting origins.
+   Do not submit under read-only authority. The bridge cannot authorize
+   processing, publication or rebuilding. HTML with formulas, images or
+   tables needs reviewed extraction; raw PDFs go through normal ingestion.
+5. After independently authorized admission and indexing, `verify` requires
+   current permissions and an unexpired grant. It checks the approved topic
+   against a fresh corpus, filters by the job's published IDs and replays
+   exact text and coordinates. A miss is not contrary evidence. Never treat
+   a citation replay as scientific acceptance. Bind a new corpus only in a
+   new authorized cycle.
+
+Remaining commissioning dependencies: reviewed source-specific permissions,
+isolated egress, trusted review-file provisioning and live ingestion/replay.
+Query selection is from a frozen list, not a model browsing the web.
+Deduplication is exact, not a guarantee of independent sources. The adaptive
+controller reasons over admitted evidence only. Indexing that outlasts this
+grant requires new authority; do not extend a signed deadline in place.
+
+### Adaptive public acquisition (offline implementation)
+
+For a new reviewed policy include `"selection_policy": "gap-v1"` before
+computing its approval digest. Supply a mechanism query and at least one
+replication or counterevidence query. Optional alternative public phrasings
+must also be in the approved list. Existing grants default to fixed order.
+Do not copy internal task text or queries into this grant.
+
+The reader tries one query per role, prioritizes counter-search papers, and
+tries alternatives only for roles lacking complete, nonduplicate HTML reads.
+This is a deterministic coverage heuristic, not a relevance verdict. A PDF
+still needs extraction. An interrupted reservation stops adaptive selection.
+Inspect `searches.*.selection`, exclusions, blocked versions, unreadable
+documents and remaining queries. Missing evidence is not negative evidence.
+
+The adaptive bridge requires completed primary and counter-search metadata,
+matches version dates against the cutoff, compares title and ordered authors
+to the grant and rebuilds the citation path from saved bytes, rechecking
+rights through at most two hops. Failure blocks transfer. It does not
+authenticate the publisher or replace independent scientific assessment.
+Only a subsequently published, non-abstained, independently replayed hit
+counts as retrievable. No automatic ingestion, index rebuild, live egress
+authorization or modification of an active Alpha cycle is implied.
+
 ## Commissioning gate
 
 Start offline with a primary paper, its syndicated copy, a conflicting

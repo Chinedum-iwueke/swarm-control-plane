@@ -1802,6 +1802,34 @@ def _legacy_strategy_engineering_task(
     return None
 
 
+def _review_input(subject, qualification, kind, subject_digest, *, route=None, assignment=None, profile=None):
+    # Before routing, reserve the exact width of each UUID and SHA-256.
+    placeholder = "00000000-0000-0000-0000-000000000000"
+    return {
+        "repository": "bulletproof_bt",
+        "workflow": "alpha-strategy-review",
+        "base_ref": subject["source_commit"],
+        "route_id": str(route.id) if route else placeholder,
+        "assignment_id": str(assignment.id) if assignment else placeholder,
+        "evaluator_agent_id": str(profile.agent_id) if profile else placeholder,
+        "evaluator_profile_digest": profile.profile_digest if profile else "0" * 64,
+        "evaluator_package_digest": profile.package_digest if profile else "0" * 64,
+        "review_kind": kind,
+        "subject_digest": subject_digest,
+        "subject": deepcopy(subject),
+        "qualification": deepcopy(qualification),
+        "max_duration_seconds": 900,
+        "authority": "review_only_no_execution",
+    }
+
+
+def preflight_requirements_review(subject, qualification, subject_digest):
+    from app.services.review_context import review_context
+
+    for kind in ("strategy_spec", "causality_leakage"):
+        review_context(_review_input(subject, qualification, kind, subject_digest))
+
+
 def _materialize_strategy_review_tasks(
     db: Session,
     route: EvaluationRoute,
@@ -1837,22 +1865,10 @@ def _materialize_strategy_review_tasks(
                     f"alpha-strategy-review-{assignment.review_kind}"
                 ],
                 allowed_machines=[profile.machine],
-                input_contract={
-                    "repository": "bulletproof_bt",
-                    "workflow": "alpha-strategy-review",
-                    "base_ref": subject["source_commit"],
-                    "route_id": str(route.id),
-                    "assignment_id": str(assignment.id),
-                    "evaluator_agent_id": str(profile.agent_id),
-                    "evaluator_profile_digest": profile.profile_digest,
-                    "evaluator_package_digest": profile.package_digest,
-                    "review_kind": assignment.review_kind,
-                    "subject_digest": route.subject_digest,
-                    "subject": deepcopy(subject),
-                    "qualification": deepcopy(qualification),
-                    "max_duration_seconds": 900,
-                    "authority": "review_only_no_execution",
-                },
+                input_contract=_review_input(
+                    subject, qualification, assignment.review_kind, route.subject_digest,
+                    route=route, assignment=assignment, profile=profile,
+                ),
                 expected_outputs=[
                     "typed strategy review verdict",
                     "retained review logs",

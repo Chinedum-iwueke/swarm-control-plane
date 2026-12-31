@@ -190,8 +190,8 @@ def external_context(db, mandate, context, now):
         inventory_digest=digest_document(context["data_availability"]),
         corpus_digest=context["research_intelligence"]["digest"],
         policy="systematic-research/internal; metadata is a lead only",
-        search_limit=2,
-        intelligence_steps=3,
+        search_limit=3 if mandate.specification.get("investigation_mode") == "adaptive_v2" else 2,
+        intelligence_steps=4 if mandate.specification.get("investigation_mode") == "adaptive_v2" else 3,
         network_access=False,
         execution_authority=False,
     )

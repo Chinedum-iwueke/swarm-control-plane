@@ -5,7 +5,6 @@ The existing campaign event chain is the publication ledger; task numbers are
 unique, making repeated reconciliation and process restarts idempotent.
 """
 
-import json
 from copy import deepcopy
 from datetime import UTC, datetime
 
@@ -123,6 +122,7 @@ def reconcile_coverage_successor(db, campaign, parent):
     from app.services.alpha_campaign import (
         _append_event,
         _materialize_strategy_review_tasks,
+        preflight_requirements_review,
     )
 
     if parent.status != "failed":
@@ -196,10 +196,6 @@ def reconcile_coverage_successor(db, campaign, parent):
             "coverage_successor_context": evidence["coverage_successor_context"],
         },
     }
-    if len(json.dumps(qualification, allow_nan=False).encode()) > 80_000:
-        campaign.status = "needs_attention"
-        campaign.next_action = "coverage_review_context_exceeds_bound"
-        return None, True
     subject = {
         "review_scope": "coverage_window_successor",
         "parent_task_id": str(parent.id),
@@ -209,6 +205,12 @@ def reconcile_coverage_successor(db, campaign, parent):
         "artifact_bundle_digest": digest_document(qualification["artifact_bundle"]),
         "producer_agent_ids": [str(identity["agent_id"])],
     }
+    try:
+        preflight_requirements_review(subject, qualification, digest_document(subject))
+    except ValueError:
+        campaign.status = "needs_attention"
+        campaign.next_action = "coverage_review_context_exceeds_bound"
+        return None, True
     events = db.scalars(
         select(AlphaCampaignEvent).where(
             AlphaCampaignEvent.campaign_id == campaign.id,

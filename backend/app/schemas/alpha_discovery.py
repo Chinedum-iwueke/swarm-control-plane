@@ -172,7 +172,7 @@ class ExternalSeed(StrictModel):
 class AlphaResearchMandateCreate(StrictModel):
     external_seed: ExternalSeed | None = Field(default=None, exclude_if=lambda v: v is None)
     investigation: Investigation | None = Field(default=None, exclude_if=lambda value: value is None)
-    investigation_mode: Literal["adaptive_v1", "fixed"] = "adaptive_v1"
+    investigation_mode: Literal["adaptive_v1", "adaptive_v2", "fixed"] = "adaptive_v1"
     accepted_requirements_successor: AcceptedRequirementsSuccessor | None = Field(
         default=None, exclude_if=lambda value: value is None)
     deadline_recovery_parent: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -217,7 +217,7 @@ class AlphaResearchMandateCreate(StrictModel):
     @model_validator(mode="after")
     def bounded_authority_window(self):
         if self.external_seed and (
-            self.investigation or not self.discovery_enabled or self.investigation_mode != "adaptive_v1"
+            self.investigation or not self.discovery_enabled or self.investigation_mode == "fixed"
             or self.budget.maximum_cycles != 1 or self.budget.maximum_parallel_campaigns != 1
             or self.campaign_activation_policy != "explicit_founder"
             or len(self.objective)>1000

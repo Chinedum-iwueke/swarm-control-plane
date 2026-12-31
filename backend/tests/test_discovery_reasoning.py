@@ -51,6 +51,27 @@ def proposal():
     return candidate, context
 
 
+def test_rq004_prediction_boundary_survives_binding(proposal):
+    candidate, context = proposal
+    investigation = {
+        "program": "literature", "roles": {"mechanism": ["W1"]},
+        "window_objects": {"W1": ["passage"]}, "trace_digest": "b"*64,
+        "research_track": "predictive_exploratory",
+        "disposition": {"claim_scope": "prediction_only", "action": "explore",
+                        "control": "Separate first-bar bounce."},
+    }
+    context["research_intelligence"]["investigation"] = investigation
+    reasoning = candidate["discovery_reasoning"]
+    for scope in (None, "causal"):
+        reasoning["claim_scope"] = scope
+        with pytest.raises(ValueError):
+            bind_reasoning(candidate, context)
+    reasoning["claim_scope"] = "prediction_only"
+    result = bind_reasoning(candidate, context)
+    assert result["investigation_digest"] == "b"*64
+    assert result["disposition"] == investigation["disposition"]
+
+
 @pytest.mark.parametrize("program", PROGRAMS)
 def test_investigation_requires_matching_program_and_mechanism(program, proposal):
     candidate, context = proposal

@@ -10,6 +10,37 @@ from app.services.alpha_method_evidence import method_evidence_context
 from app.contracts.discovery_reasoning import PROGRAMS
 
 
+def test_recover_exact_controller_checkpoint_once(monkeypatch):
+    mandate = NS(id=uuid4(), mandate_digest="a"*64)
+    cycle = NS(id=uuid4(), phase="intelligence_synthesis", campaign_id=None,
+               intelligence_task_id=uuid4(), hypothesis_task_id=None, status="needs_attention")
+    context = {"investigation_round": {"windows": {"W1": ["e"]}},
+               "research_intelligence": {"citations": [{"object_id": "e", "text": "chang-\ning market conditions"}]}}
+    brief = {"evidence_access": "read", "reading_samples": {"W1": "changing market conditions"}}
+    task = NS(id=cycle.intelligence_task_id, status="succeeded", input_contract={
+        "cycle_id": str(cycle.id), "mandate_id": str(mandate.id), "stage": "intelligence",
+        "mandate_digest": mandate.mandate_digest, "context": context},
+        result={"summary": {"alpha_discovery_output": {"research_brief": brief}}})
+    event = NS(event_type="discovery_evidence_access_blocked", event_digest="d"*64,
+               payload={"task_id": str(task.id), "reason": "unverified_reading_sample",
+                        "search_dispatched": False})
+    db = NS(get=lambda *_: task, scalar=lambda _: event)
+    recorded = []
+    monkeypatch.setattr(service, "_event", lambda *args: recorded.append(args[3]))
+    monkeypatch.setattr(service, "_discovery_creation_paused", lambda _: True)
+    recover = service._recover_reading_checkpoint
+    assert not recover(db, mandate, cycle)
+    monkeypatch.setattr(service, "_discovery_creation_paused", lambda _: False)
+    event.payload["search_dispatched"] = True
+    assert not recover(db, mandate, cycle)
+    event.payload["search_dispatched"] = False
+    assert recover(db, mandate, cycle)
+    assert cycle.status == "running" and recorded[0]["model_calls"] == 0
+    assert recorded[0]["repairs"]["W1"]["rule"] == "ascii-line-wrap-v1"
+    event.event_type = "discovery_reading_checkpoint_recovered"
+    assert not recover(db, mandate, cycle) and len(recorded) == 1
+
+
 def test_reference_density_allows_clipped_borders_but_not_cited_argument():
     from app.services.discovery_investigation import _reference_list
 
