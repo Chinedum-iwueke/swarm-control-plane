@@ -34,7 +34,7 @@ const agents=Array.from({length:5},(_,i)=>({
 }));
 window.confirm=()=>true;
 window.fetch=async(url,options)=>{
-  if(url.endsWith("risk-policies"))return {ok:true,json:async()=>({order_rights:false,as_of:1500,architect_exams:[{candidate:{architect:"chief",model:"offline",release:"v1"},status:"failed",current:true,score:{points:90,maximum:104,critical:["x"],hits:{value:12},cases:13,misses:[{domain:"margin",fields:["value"]}]}}],certifications:[{status:"blocked",control:"trial",at:1000,digest:"cert",books:{},blockers:["missing seal"],outstanding:["LIVE-001 approval"]}],policies:[{
+  if(url.endsWith("risk-policies"))return {ok:true,json:async()=>({order_rights:false,as_of:1500,forward_reports:[{digest:"prospective",settled:1200,locked_answers:5,expected:6,calibration:{n:5,coverage:.8,mae_bp:1.6},arms:{guided:{n:6,mean_net_bp:-2,score:-2,max_drawdown_bp:12,cash:1}}}],architect_exams:[{candidate:{architect:"chief",model:"offline",release:"v1"},status:"failed",current:true,score:{points:90,maximum:104,critical:["x"],hits:{value:12},cases:13,misses:[{domain:"margin",fields:["value"]}]}}],certifications:[{status:"blocked",control:"trial",at:1000,digest:"cert",books:{},blockers:["missing seal"],outstanding:["LIVE-001 approval"]}],policies:[{
     cash_outcome:{allocation_bps:0},portfolio:{at:1000,gross_cents:500,loss_cents:100,drawdown_cents:0,factor:5000,members:{},last_change:{trigger:"drawdown",delta:-5000,at:990,until:2000}},
     state:"awaiting founder",verified:true,authority:{pool:{gross_cents:1000,loss_cents:200},agents:["a2"],products:["BTCUSDT"],start_ms:2000,end_ms:9000,objective:"<img src=x>",contract:"paper"},
     events:[{kind:"proposal",recorded_ms:500,digest:"signed",choice:{},report:{investigation:{reserved_cents:25,steps:[{index:1,start_ms:1,end_ms:5,request:{tool:"history",hypothesis:"<img src=x>",rival:"Alternative view",expression:"x-y",start:0,stop:30},result:{mean:"1",lower_tail_mean:"-8"}}]},history:{},alternatives:{},rules_until:1000,reasons:[]},
@@ -82,7 +82,7 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   document.querySelector("#paper-policies").open=true;
   await wait();
   const policy=document.querySelector("#paper-policy-results").textContent;
-  if(!policy.includes("Cash comparator")||!policy.includes("lower tail -8")||!policy.includes("25 internal cents")||!policy.includes("Q01 · chief · failed")||!policy.includes("margin · value")||!policy.includes("50% of approved limits")||!policy.includes("missing seal")||!policy.includes("awaiting founder")||!policy.includes("outage")||!policy.includes("Historical or stale")||document.querySelector("img"))throw Error("policy");
+  if(!policy.includes("Q05 · BTCUSDT shadow · 5/6")||!policy.includes("coverage 80.0%")||!policy.includes("guided · net -2.00 bp")||!policy.includes("Cash comparator")||!policy.includes("lower tail -8")||!policy.includes("25 internal cents")||!policy.includes("Q01 · chief · failed")||!policy.includes("margin · value")||!policy.includes("50% of approved limits")||!policy.includes("missing seal")||!policy.includes("awaiting founder")||!policy.includes("outage")||!policy.includes("Historical or stale")||document.querySelector("img"))throw Error("policy");
   document.querySelector("#paper-audits").open=true;
   await wait();
   if(!document.querySelector("#paper-audit-results").textContent.includes("Insufficient history") || !document.querySelector("#paper-audit-results a").href.includes("arm_episode=e2"))throw Error("audit history");

@@ -390,3 +390,68 @@ VM2 and run arm_risk_contest.py grade PIN. Preserve the signed result,
 identities and exact source revisions. Each failed or invalid response
 remains cash. No scores grant authority. The 12 quarterly dates used in
 this pilot are public after grading and cannot serve as new blind evidence.
+
+## Q05 prospective shadow evaluation
+
+This fixed pilot measures six one-minute BTCUSDT perpetual long sleeves.
+No account, allocation, order or trading mandate is involved. Obtain a
+separate call allowance and use a fresh directory for each authorized study.
+Keep the host clocks synchronized. VM2 time governs all forecast deadlines.
+
+1. Use the passing current Q01 response as grade.json in a private VM1
+   study directory. Verify the release pin and architect public key against
+   the enrolled key. Start the public collector in the pinned Bulletproof
+   environment with ARM_A_SIGNING_KEY_FILE set. The only network path is
+   the approved SSH relay to VPS1. Precreate the candles subdirectory and
+   allow at least three confirmed one-minute bars before running the bridge.
+
+       python worker/scripts/arm_risk_live.py STUDY/candles 1200
+
+2. Prepare an operator-owned executable wrapper under the isolated Q01
+   service configuration. The wrapper receives one basename job-N.json
+   with N in 0 through 5. Mount that single job read-only in the service.
+   Use a persistent private state directory, a separate temporary Codex
+   home per call, the enrolled ARM_RISK_ROLE_KEY_FILE, capacity token and
+   systemd auth credential. Run the exact pinned arm_risk_forecast.py with
+   the mounted file path. Its stdout is one JSON response. Keep founder
+   credentials, market signing keys and the SSH client outside this process.
+   Limit wrapper access to the approved operator. No automatic retries.
+
+3. The operator bridge uses the existing trusted vm2 SSH alias to run the
+   scorer inside swarm-api over stdin. The plan hashes the worker source and
+   VM2 scorer. The model sees only the specified completed changes, menu and
+   fixed instructions. The current minute is reserved for reasoning. VM2
+   checks the Q01 grade, collector signatures, cutoff, target, model signature
+   and replay uniqueness before recording each forecast in its own policy
+   event stream. The scorer reads entry and exit prices only after the last
+   target minute has closed. Keep the application image stable until settlement.
+
+       python ops/arm-a/forward.py STUDY worker/scripts/arm_risk_forecast.py WRAPPER
+       python ops/arm-a/verify_forward.py STUDY ARCHITECT_PUBLIC_FILE
+
+4. Preserve private inputs, reservations, model signatures and receipt chain.
+   If interrupted, inspect the study stream on VM2 and retain every spent
+   call. Never replace an expired forecast. A missing answer with locked
+   inputs counts as cash. A missing input or outcome remains unscored.
+   A later settlement can use only signed bars for those same targets and
+   the original scorer. Do not start another study to replace missing data.
+   The VM2 command accepts JSON on stdin inside the authorized API environment.
+
+       python -m app.services.arm_risk_forward settle
+
+   Supply plan (the original digest) and bars (a map keyed by target epoch
+   milliseconds). VM2 allows incomplete outcomes only after one extra minute.
+   The operator can read the latest five completed studies in Mission Control
+   under Arm A risk policies. No outcome can change policy or promote a model.
+
+For each arm report mean net bp per scored minute, cumulative peak drawdown,
+mean exposure, net bp per unit exposure and adverse excursions beyond 200 bp
+of equity. The score deducts excess adverse bp from net bp. Fixed fractional,
+volatility targeting, stress, cash and the capped hybrid all use the same
+15 bp round trip, grid and hypothetical entry and exit. This cost is a
+simulation assumption. There is no order book simulation, funding or fill.
+The short history makes volatility estimates unstable. Forecast quality is
+reported separately using empirical coverage, descriptive Wilson bounds,
+mean absolute error and 90th percentile quantile loss. Serial dependence
+limits interpretation. Report sample size and missing windows alongside
+every comparison. Six minutes test instrumentation, not long-run skill.
