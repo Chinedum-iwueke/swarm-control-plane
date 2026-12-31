@@ -157,6 +157,58 @@ def validate_execution(record, context, observation, terms, now):
     return deadline
 
 
+def risk_parent(db, result, frame, terms):
+    """Replay a signed zero-duration denial against its existing grant only."""
+    timing = terms.experiment and terms.experiment.timing
+    late_denial = (
+        result.status == "veto"
+        and result.expires_ms == result.observed_ms
+        and timing
+        and (event := db.get(DecisionEvent, result.parent)) is not None
+        and event.kind == "finish"
+        and "finished_ms" in event.record
+        and result.observed_ms >= event.record["finished_ms"] + timing.execution_ms
+    )
+    at = result.observed_ms
+    if late_denial:
+        from app.api.routes.arm_a_pilot import store
+
+        with store() as con:
+            grant = con.execute(
+                "SELECT frame FROM grants WHERE decision=?", (str(result.parent),)
+            ).fetchone()
+        if (
+            not grant
+            or grant[0] != result.frame
+            or not (frame.as_of <= at <= arm_a_clock_ms())
+        ):
+            raise ValueError("Unbound denial")
+        # Validate the original granted observation. The signed late denial
+        # retains its real timestamp and can only produce a no-fill event.
+        at = frame.as_of
+    parent = decision_parent(
+        db, result.agent_id, result.parent, result.mandate, result.frame, at
+    )
+    if (
+        parent["intent_id"] != str(result.intent_id)
+        or parent["episode_id"] != str(result.episode)
+        or parent["answer"]["listing"] != result.listing_id
+        or (
+            not late_denial
+            and result.expires_ms
+            > parent.get("execution_deadline_ms", parent["answer"]["expires_ms"])
+        )
+    ):
+        raise ValueError("Risk receipt outside decision")
+    return parent
+
+
+def arm_a_clock_ms():
+    from app.api.routes.arm_a import now_utc
+
+    return int(now_utc().timestamp() * 1000)
+
+
 def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecision:
     doc = payload.receipt
     if (
@@ -199,22 +251,7 @@ def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecisio
     ):
         raise ValueError("Different environment or mandate")
     if mandate.terms.model == "codex":
-        parent = decision_parent(
-            db,
-            result.agent_id,
-            result.parent,
-            result.mandate,
-            result.frame,
-            result.observed_ms,
-        )
-        if (
-            parent["intent_id"] != str(result.intent_id)
-            or parent["episode_id"] != str(result.episode)
-            or parent["answer"]["listing"] != result.listing_id
-            or result.expires_ms
-            > parent.get("execution_deadline_ms", parent["answer"]["expires_ms"])
-        ):
-            raise ValueError("Risk receipt outside decision")
+        risk_parent(db, result, frame, mandate.terms)
     if result.status == "reserved" and not (
         max(
             frame.as_of,
