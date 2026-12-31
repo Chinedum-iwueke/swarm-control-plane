@@ -171,6 +171,17 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
         from app.api.routes.arm_a_pilot import require_competency
 
         require_competency(agent_id, terms)
+        if terms.paper_risk.leverage > 1:
+            from app.api.routes.arm_a_pilot import store
+
+            with store() as con:
+                if not con.execute(
+                    "SELECT 1 FROM leverage_approvals WHERE mandate=? AND agent=? AND leverage=?",
+                    (body.digest, str(agent_id), terms.paper_risk.leverage),
+                ).fetchone():
+                    raise HTTPException(
+                        409, "Approve the exact leverage draft in Mission Control first"
+                    )
         if terms.experiment.policy:
             from app.api.routes.arm_risk import require_policy
 
@@ -478,6 +489,11 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
             ) from exc
         binding = {
             **({"listing": selected} if len(contract.terms.listings) > 1 else {}),
+            **(
+                {"side": parent["answer"]["opportunity"]}
+                if contract.terms.experiment and contract.terms.experiment.positions
+                else {}
+            ),
             "parent": parent["event_id"],
             "intent_id": parent["intent_id"],
             "episode": parent["episode_id"],

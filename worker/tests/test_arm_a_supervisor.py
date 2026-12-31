@@ -378,3 +378,16 @@ def test_attempt_recovery_is_idempotent_and_redacted(monkeypatch, tmp_path):
     assert not queued.exists() and queued.with_suffix(".sent").read_bytes() == data
     assert ops.rejection(ValueError("do not forward this")) == "invalid_input"
     assert ops.rejection(ValueError("dislocated_market")) == "dislocated_market"
+
+
+def test_feed_keeps_fresh_legs_for_watchdog():
+    def quote(frame, at, listing):
+        if listing not in frame:
+            raise ValueError("stale")
+        return frame[listing], {}
+
+    book = SimpleNamespace(_quote=quote)
+    state = {"book": {"legs": {"a": {"listing": "ETH"}, "b": {"listing": "BTC"}}}}
+    assert ops.feed_stamp(book, state, {"BTC": 999}, "ETH") == 999
+    with pytest.raises(ValueError):
+        ops.feed_stamp(book, state, {"SOL": 999}, "ETH")

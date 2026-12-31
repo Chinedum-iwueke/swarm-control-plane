@@ -119,7 +119,11 @@ def head(book):
 
 
 def exposed(state):
-    return bool(D(state.get("quantity", "0")) or D(state.get("remaining", "0")))
+    return bool(
+        state.get("book", {}).get("legs")
+        or D(state.get("quantity", "0"))
+        or D(state.get("remaining", "0"))
+    )
 
 
 def feed_required(status, state):
@@ -186,6 +190,21 @@ def archived_frame(ref):
     return read(ARCHIVE / (ref + ".json"))
 
 
+def feed_stamp(book, state, frame, listing):
+    """Keep fresh protective depth available even if the selected leg is stale."""
+    at = now()
+    names = dict.fromkeys(
+        [listing]
+        + [v["listing"] for v in state.get("book", {}).get("legs", {}).values()]
+    )
+    for name in names:
+        try:
+            return book._quote(frame, at, name)[0]
+        except (ValueError, KeyError, TypeError, ArithmeticError):
+            continue
+    raise ValueError("stale")
+
+
 def feed(book):
     from arm_a_coverage import run, vps1
 
@@ -206,7 +225,7 @@ def feed(book):
                     ),
                     key=lambda r: r["quote"]["exchange_time"],
                 )["listing_id"]
-            stamp, _ = book._quote(frame, now(), listing)
+            stamp = feed_stamp(book, state, frame, listing)
         except (ValueError, KeyError, TypeError, ArithmeticError):
             return
         write(FRAME, frame)
@@ -453,13 +472,24 @@ def account_fields(book, proof, state):
     terms = book.terms
     pnl = proof["equity_cents"] - int(book.endowment * 100)
     loss = max(0, int(D(state["peak"]) * 100) - pnl)
+    daily = loss
+    if proof.get("margin_book"):
+        daily = max(
+            0, int(D(proof["margin_book"]["anchor"]) * 100) - proof["equity_cents"]
+        )
     return {
         "remaining_exposure_cents": max(
             0,
             terms["max_exposure_usdt_cents"]
-            - sum(map(abs, proof["positions"].values())),
+            - (
+                int(D(proof["margin_book"]["gross"]) * 100)
+                if proof.get("margin_book")
+                else sum(map(abs, proof["positions"].values()))
+            ),
         ),
-        "remaining_daily_loss_cents": max(0, terms["daily_drawdown_usdt_cents"] - loss),
+        "remaining_daily_loss_cents": max(
+            0, terms["daily_drawdown_usdt_cents"] - daily
+        ),
         "remaining_total_loss_cents": max(0, terms["total_drawdown_usdt_cents"] - loss),
     }
 
@@ -490,6 +520,25 @@ def risk_context(book, state, frame, proof, grant):
         if "listing" in grant
         else book.terms["bybit_linear_perpetual"][0],
     }
+    if grant.get("side"):
+        account["mode"] = "cross_" + book.terms["experiment"]["positions"]["mode"]
+        account["daily_loss"] = str(
+            max(D(0), D(proof["margin_book"]["anchor"]) - D(account["equity"]))
+        )
+        listing = "bybit:linear:" + account["symbol"]
+        account["quantity"] = (
+            proof["margin_book"]["legs"]
+            .get(listing + "/" + grant["side"], {})
+            .get("quantity", "0")
+        )
+        mark = next(
+            r["quote"]["view"]["markPrice"]
+            for r in frame["receipt"]["result"]["rows"]
+            if r["listing_id"] == listing
+        )
+        account["other_gross"] = str(
+            D(proof["margin_book"]["gross"]) - abs(D(mark) * D(account["quantity"]))
+        )
     return {
         "environment": book.env,
         "exam": qualification(book),
@@ -658,7 +707,7 @@ class Runner:
                 for k in ("quantity", "remaining", "entry", "net", "episode")
             ):
                 raise ValueError("Account changed during decision")
-            if not exposed(state) and not observer_ready(
+            if (not exposed(state) or "book" in state) and not observer_ready(
                 self.book, record["answer"]["listing"]
             ):
                 raise ValueError("Reflection unavailable before entry")
@@ -781,8 +830,15 @@ class Runner:
             raise ValueError("account_changed")
         data = original["receipt"]["result"]
         _, anchor = b._validated_quote(data, data["as_of"], listing)
+        quantity = state["quantity"]
+        if "book" in state:
+            quantity = (
+                state["book"]["legs"]
+                .get(listing + "/" + record["answer"]["opportunity"], {})
+                .get("quantity", "0")
+            )
         if abs(record["answer"]["target_signed_cents"]) > abs(
-            D(state["quantity"]) * D(anchor["markPrice"]) * 100
+            D(quantity) * D(anchor["markPrice"]) * 100
         ):
             check_drift(anchor, view, timing["max_drift_bps"])
             env = member(b.env, listing.split(":")[-1])

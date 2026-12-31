@@ -84,6 +84,8 @@ def store():
         con.execute("""CREATE TABLE IF NOT EXISTS competency_attempts(
             attempt TEXT PRIMARY KEY, agent TEXT, model TEXT, revision TEXT,
             issued INTEGER, exam TEXT)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS leverage_approvals(
+            mandate TEXT PRIMARY KEY, agent TEXT NOT NULL, leverage INTEGER NOT NULL, stamp INTEGER NOT NULL)""")
         con.execute("BEGIN IMMEDIATE")
         yield con
 

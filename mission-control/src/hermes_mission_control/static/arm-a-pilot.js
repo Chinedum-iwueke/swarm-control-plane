@@ -34,6 +34,17 @@
         <button id="paper-build" class="secondary" type="button">Build self-managed draft</button>
       </fieldset>
       <label>Mandate settings · JSON<textarea id="paper-terms" rows="9" spellcheck="false"></textarea></label>
+      <fieldset id="paper-margin">
+        <legend>Portfolio · cross margin</legend>
+        <div class="paper-toolbar">
+          <label>Position mode<select id="paper-mode"><option value="">Legacy single position</option><option value="one_way">One-way per symbol</option><option value="hedge">Hedge · long and short</option></select></label>
+          <label>Leverage ×<input id="paper-leverage" type="number" min="1" max="150" value="1" step="1"></label>
+          <label>Maximum legs<input id="paper-legs" type="number" min="1" max="200" value="200" step="1"></label>
+        </div>
+        <small id="paper-ceiling"></small>
+        <p>Venue tiers can lower the effective maximum. All positions share collateral. Liquidation can exhaust the account.</p>
+        <button type="button" id="paper-approve-leverage" disabled>Approve leverage for preview</button>
+      </fieldset>
       <fieldset id="paper-audit" hidden>
         <legend>Independent challenge</legend>
         <label><input type="checkbox" id="paper-critic"> Sample flat decisions for one review and one reconsideration</label>
@@ -103,7 +114,7 @@
   }
   function select(agent) {
     if(busy)return;
-    ++draft; ++replayRequest;
+    invalidateLeverage(); ++draft; ++replayRequest;
     selected = agent; current = null;
     el("replay").hidden = true;
     el("open").disabled=true;
@@ -124,7 +135,7 @@
     const title=node("h3","HyroTrader One-Step · paper evaluation");
     panel.append(title,node("p",book.objective),node("p",
       cash+" USDT initial · "+cash*.04+" daily allowance · "+cash*.92+" absolute floor · "+cash*.1+" target"),
-      node("p","Simulator · 1× · one position · VPS1 market data · external compliance unverified"));
+      node("p","Simulator · "+(s.leverage||1)+"× · VPS1 market data · external compliance unverified"));
     const rules=node("details");
     rules.open=true;
     rules.append(node("summary","Evaluation rules and review requirements"));
@@ -216,7 +227,7 @@
       const tr=node("tr"),td=node("td"),b=node("button",s.slot+" · "+s.identity);
       b.className="text-button"; b.disabled=busy; b.onclick=()=>select(s.agent_id);
       td.append(b);tr.append(td);tr.setAttribute("aria-selected",String(selected===s.agent_id));
-      for(const v of [s.state,s.online?s.health.quantity:"—",s.execution?.net,s.execution?.fees,s.vetoes,count(s.reviews)]) tr.append(node("td",v??"—"));
+      for(const v of [s.state,s.execution?.book?Object.keys(s.execution.book.legs).length+" legs":s.online?s.health.quantity:"—",s.execution?.net,s.execution?.fees,s.vetoes,count(s.reviews)]) tr.append(node("td",v??"—"));
       return tr;
     }));
     for(const b of groups){
@@ -229,6 +240,22 @@
     }
     const s=current, h=s?.health||{}, age=s?.now_ms-h.quote_ms;
     activity(s);
+    const book=s?.execution?.book;
+    if(book){
+      const panel=el("activity"), amount=v=>Number(v).toFixed(2);
+      panel.append(node("h3","Cross margin · "+book.leverage+"× · "+Object.keys(book.legs).length+" open legs"),
+        node("p",["Equity "+amount(book.equity),"Available "+amount(book.available),"Initial margin "+amount(book.initial),"Maintenance "+amount(book.maintenance),"Gross "+amount(book.gross),"Net exposure "+amount(book.net_exposure),"Unrealized "+amount(book.floating),"Funding paid "+amount(book.funding)].join(" · ")+" USDT"));
+      const table=node("table");table.className="paper-fleet";
+      const tr=node("tr");
+      for(const title of ["Contract","Side","Quantity","Entry","Mark","Fees","Funding"])tr.append(node("th",title));
+      table.append(tr);
+      for(const leg of Object.values(book.legs)){
+        const row=node("tr");
+        for(const value of [leg.listing,leg.side,leg.quantity,leg.entry,book.marks[leg.listing].mark,amount(leg.fees),amount(leg.funding)])row.append(node("td",value));
+        table.append(row);
+      }
+      panel.append(table);
+    }
     const ready = !busy && s?.configured && s?.mandate && !["stop","drain"].includes(s.action);
     button("start").disabled=!ready || !qualified(s) || !s.active || !s.online || h.halt || !h.watchdog || !h.journal || s.calls>=s.limit || s.action==="start";
     button("pause").disabled=!ready || s.action!=="start";
@@ -254,9 +281,9 @@
     }));
     el("account").textContent=s?.mandate ? [s.model,s.calls+"/"+s.limit+" reserved calls",s.symbol,
       "Last decision "+label(s.last?.action || s.outcome),s.last?.listing,
-      s.online?"Position "+h.quantity+" · Realized net "+h.net+" USDT":"Current position unknown"].filter(Boolean).join(" · ") : "";
+      s.online?(book?Object.keys(book.legs).length+" positions":"Position "+h.quantity)+" · Realized net "+h.net+" USDT":"Current position unknown"].filter(Boolean).join(" · ") : "";
     el("details").textContent=s?.mandate ? [s.objective,"Virtual USDT "+s.endowment/100,
-      s.cohort==="self_managed"?"Self-managed · No top-ups · 1× · "+(s.execution?.halt||"isolated"):"",
+      s.cohort==="self_managed"?"Self-managed · No top-ups · "+(s.leverage||1)+"× · "+(s.execution?.halt||"isolated"):"",
       s.registry?"Managed policy "+s.registry:"",s.registry?remaining(s.remaining,s.now_ms,s.max_age):"",sizing(s.sizing),
       ...(s.discovery?.groups ? [Object.entries(s.discovery.groups).map(([k,v])=>k+" "+v.length).join(" · ")+(s.discovery.requested?" · Inspect "+s.discovery.requested:"")] : []),
       "Last review coverage "+s.coverage.length+"/"+s.universe.length+(s.coverage_ms?" at "+stamp(s.coverage_ms):""),
@@ -405,7 +432,17 @@
       panel.scrollIntoView({block:"nearest"});
     } catch {if(seq===replayRequest)panel.textContent="Episode unavailable or access denied.";}
   }
+  let pendingLeverage;
+  function invalidateLeverage(){
+    pendingLeverage=null;el("approve-leverage").disabled=true;
+  }
   function showPolicy(terms){
+    invalidateLeverage();
+    const config=terms?.experiment?.positions;
+    el("mode").value=config?.mode||"";
+    el("leverage").value=terms?.paper_risk?.leverage||1;
+    el("legs").value=config?.max_legs||200;
+    el("ceiling").textContent="Mandate gross ceiling "+((terms?.max_exposure_usdt_cents||0)/100)+" USDT · preview required";
     const exp=terms?.experiment, policy=exp?.challenge;
     el("audit").hidden=!exp || exp.cohort==="self_managed";
     el("critic").checked=!!policy;
@@ -445,7 +482,36 @@
     try{showPolicy(JSON.parse(el("terms").value));}catch{showPolicy(null);}
     el("objective").oninput();
   };
-  el("objective").oninput=()=>{++draft;el("interpretation").textContent="Unconfirmed edits";};
+  for(const id of ["leverage","mode","legs"])el(id).onchange=()=>{
+    invalidateLeverage();
+    try{
+      const t=JSON.parse(el("terms").value), exp=t.experiment, risk=t.paper_risk;
+      if(!exp||!risk)throw Error("Load a paper mandate draft first.");
+      if(!el("mode").value&&el("leverage").valueAsNumber>1)el("mode").value="hedge";
+      const lev=el("mode").value?el("leverage").valueAsNumber:1;
+      if(!Number.isInteger(lev)||lev<1||lev>150||!el("legs").checkValidity())throw Error("Use whole numbers within the displayed ranges.");
+      if(el("mode").value)exp.positions={mode:el("mode").value,max_legs:el("legs").valueAsNumber};
+      else delete exp.positions;
+      risk.leverage=lev;
+      if(["self_managed","hyro_one_step"].includes(exp.cohort)){
+        t.max_exposure_usdt_cents=risk.gross_cents=risk.net_cents=risk.cluster_cents=current.endowment*lev;
+      }
+      el("terms").value=JSON.stringify(t,null,2);
+      showPolicy(t);el("objective").oninput();
+    }catch(e){el("interpretation").textContent=e.message;}
+  };
+  el("approve-leverage").onclick=async()=>{
+    const d=pendingLeverage;
+    if(!d||d.agent_id!==current?.agent_id||d.seq!==draft)return;
+    if(!confirm("Approve "+d.leverage+"× cross margin for "+current.identity+" only? Gross cap "+d.terms.max_exposure_usdt_cents/100+" USDT. Only this paper draft "+d.digest+" is covered. No start."))return;
+    invalidateLeverage();
+    try{
+      const {seq,...body}=d;
+      const result=await api("leverage",body);
+      if(seq===draft&&result.digest===d.digest)el("interpretation").textContent=d.leverage+"× approved for "+d.digest+" · founder mandate confirmation still required";
+    }catch(e){el("interpretation").textContent="Approval unavailable. "+e.message;}
+  };
+  el("objective").oninput=()=>{invalidateLeverage();++draft;el("interpretation").textContent="Unconfirmed edits";};
   for(const id of ["template","portfolio","exam"])el(id).oninput=el("objective").oninput;
   el("build").onclick=async()=>{
     const seq=++draft;
@@ -463,7 +529,13 @@
     const seq=++draft;
     try{
       const terms={...JSON.parse(el("terms").value),objective:el("objective").value};
-      const r=await api("preview",{agent_id:current.agent_id,terms});
+      invalidateLeverage();
+      const agent_id=current.agent_id;
+      const r=await api("preview",{agent_id,terms});
+      if(seq===draft&&terms.experiment?.positions&&terms.paper_risk.leverage>1){
+        pendingLeverage={seq,agent_id,terms,digest:r.digest,leverage:terms.paper_risk.leverage};
+        el("approve-leverage").disabled=false;
+      }
       if(seq===draft)el("interpretation").textContent=r.interpretation+" · Unapproved digest "+r.digest;
     }catch(e){if(seq===draft)el("interpretation").textContent="Preview failed. "+e.message;}
   };

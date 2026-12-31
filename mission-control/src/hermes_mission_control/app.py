@@ -668,6 +668,10 @@ def create_app(
     async def paper_preview(payload: dict):
         return await client.paper_pilot(payload,route="objective-preview")
 
+    @app.post("/api/arm-a/leverage", dependencies=[Depends(_mutation_intent)])
+    async def paper_leverage(payload: dict):
+        return await client.paper_pilot(payload,route="leverage")
+
     @app.post("/api/arm-a/group", dependencies=[Depends(_mutation_intent)])
     async def paper_group(payload: dict):
         return await client.paper_pilot(payload,route="group")

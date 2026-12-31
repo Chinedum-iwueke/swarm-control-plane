@@ -144,6 +144,7 @@ def self_managed_context(context):
     ):
         raise ValueError("Unexpected policy on the self-managed control")
     fields = (
+        "positions_policy",
         "evaluation",
         "own_ledger",
         "simulation",
@@ -172,12 +173,22 @@ def self_managed_context(context):
         },
         "account": {
             k: context["account"][k]
-            for k in ("as_of_ms", "equity_cents", "positions", "orders", "rules")
+            for k in (
+                "as_of_ms",
+                "equity_cents",
+                "positions",
+                "orders",
+                "rules",
+                "margin_book",
+            )
+            if k in context["account"]
         },
         "venue": {
             "mode": "isolated virtual account",
-            "gross_leverage_ceiling": 1,
-            "one_way_positions": 1,
+            "gross_leverage_ceiling": context["account"]
+            .get("margin_book", {})
+            .get("leverage", 1),
+            **({} if context.get("positions_policy") else {"one_way_positions": 1}),
             "endowment_is_fixed": True,
             "liquidation": "equity at or below maintenance",
         },
@@ -270,7 +281,9 @@ def run(client, root: Path, agent, account, key):
                     prompt += " Use your own strategy. Follow evaluation.rules and progress. Until a classification is verified, count the full position as low-cap. Leave room for price moves. Explain why now, costs, exit and compliance in your public decision. Do not chase losses or force a qualifying day. "
                 if context.get("cohort") == "self_managed":
                     prompt += " You alone choose the allocation and risk management for your objective. No outside funds or resets. Assess your prior plan against current evidence and explain any revision. Venue and expiry rules remain binding. "
-                if len(context["terms"].get("bybit_linear_perpetual", [])) > 1:
+                if context.get("positions_policy"):
+                    prompt += " You manage one cross-margin portfolio. Use margin_book.legs for each listing/long or listing/short. positions is net per listing. Set opportunity to the selected leg even for an exit. Target signed cents for that leg alone, zero to exit. You may enter another listing or the opposite side in hedge mode. Honor approved leverage, margin, position count and gross limits. Never assume hedges release margin."
+                elif len(context["terms"].get("bybit_linear_perpetual", [])) > 1:
                     prompt += " Compare the detailed perpetuals in market. Use the full listing ID of the strongest candidate for a decision or abstention. If holding a position, review only that listing. One shared account and at most one position. Abstain freely when no opportunity justifies risk and costs."
                 if "intent_deadline_ms" in public:
                     prompt = prompt.replace(

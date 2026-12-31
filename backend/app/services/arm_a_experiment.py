@@ -40,6 +40,8 @@ def authorize(mandate):
     exp = terms.experiment
     if not exp or exp.source_commit != os.getenv("ARM_A_BULLETPROOF_COMMIT"):
         raise ValueError("Experimental source mismatch")
+    if exp.positions and exp.source_commit != os.getenv("ARM_A_PORTFOLIO_COMMIT"):
+        raise ValueError("Portfolio simulator release unavailable")
     if exp.cohort == "hyro_one_step" and exp.source_commit != os.getenv(
         "ARM_A_ONE_STEP_COMMIT"
     ):

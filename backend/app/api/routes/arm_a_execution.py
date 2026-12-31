@@ -31,9 +31,21 @@ class Valuation(Contract):
 
 
 class Execution(Contract):
+    book: dict | None = None
+    side: Literal["long", "short"] | None = None
     one_step: dict | None = None
     gate: (
         Literal[
+            "initial_margin",
+            "venue_tier",
+            "position_limit",
+            "opposite_position",
+            "gross_limit",
+            "net_limit",
+            "loss_budget",
+            "settlement_gap",
+            "liquidation",
+            "loss",
             "one_step_review",
             "one_step_inactive",
             "one_step_loss",
@@ -143,7 +155,7 @@ def check_transition(e: Execution, before: dict | None, new: bool):
         check(
             qty == prior("quantity") + delta
             and Decimal(e.fees) == prior("fees") + Decimal(e.fee)
-            and Decimal(e.funding) >= prior("funding")
+            and (e.book is not None or Decimal(e.funding) >= prior("funding"))
             and Decimal(e.net)
             == Decimal(e.realized) - Decimal(e.fees) - Decimal(e.funding)
         )
@@ -236,17 +248,101 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             .limit(1)
         )
         before = last.record["execution"] if last else None
+        multi = bool(mandate.terms.experiment and mandate.terms.experiment.positions)
+        check(bool(e.book) == multi and (e.side is not None) == multi)
+        switch = False
+        if multi:
+            from app.services import arm_a_portfolio as ledger
+
+            check(e.side == r.get("side"))
+            terms = approval.contract["terms"]
+            capital = Decimal(agent.virtual_usdt_cents) / 100
+            try:
+                marks = e.book["marks"]
+                with localcontext() as precision:
+                    precision.prec = 60
+                    rebuilt = ledger.transition(terms, capital, before, payload, marks)
+                    check(
+                        _digest(rebuilt) == _digest(e.book)
+                        and Decimal(e.funding) == Decimal(rebuilt["funding"])
+                    )
+                    if agent.slot == 6:
+                        check(
+                            _digest(e.one_step)
+                            == _digest(
+                                ledger.evaluation(terms, capital, before, payload)
+                            )
+                        )
+                    else:
+                        check(e.one_step is None)
+                    if Decimal(e.fill_quantity):
+                        check(
+                            e.valuation
+                            and Decimal(e.fee)
+                            == abs(Decimal(e.fill_quantity))
+                            * Decimal(e.fill_price)
+                            * Decimal(marks[e.listing]["fee"])
+                        )
+                        if Decimal(e.quantity) * Decimal(e.fill_quantity) > 0 and abs(
+                            Decimal(e.quantity)
+                        ) >= abs(Decimal(e.fill_quantity)):
+                            check(
+                                not ledger.gate(
+                                    terms,
+                                    capital,
+                                    rebuilt,
+                                    before or {},
+                                    e.observed_ms,
+                                    increase=True,
+                                )
+                            )
+                if before:
+                    if before["intent_id"] == str(e.intent_id):
+                        check(
+                            e.side == before["side"] and e.listing == before["listing"]
+                        )
+                    elif e.kind in ("mark", "halt"):
+                        leg = ledger.legs(before)[ledger.key(e.listing, e.side)]
+                        check(
+                            (
+                                (
+                                    not Decimal(before["quantity"])
+                                    and not Decimal(before["remaining"])
+                                )
+                                or (
+                                    before["halt"]
+                                    and before["protecting"]
+                                    and e.kind == "halt"
+                                    and e.protecting
+                                )
+                            )
+                            and leg["binding"]["intent_id"] == str(e.intent_id)
+                            and not Decimal(e.fill_quantity)
+                            and (not before["halt"] or e.halt == before["halt"])
+                            and (
+                                e.kind == "halt"
+                                and e.protecting
+                                or e.kind == "mark"
+                                and not e.halt
+                                and not Decimal(e.remaining)
+                            )
+                        )
+                        switch = True
+                    before = ledger.select_leg(before, e.listing, e.side)
+            except (ArithmeticError, KeyError, ValueError, TypeError) as exc:
+                raise HTTPException(409, "Invalid portfolio transition") from exc
         check(
             e.previous == (before["event_id"] if before else "0" * 64)
             and e.sequence == (before["sequence"] + 1 if before else 1)
             and (not before or e.observed_ms >= before["observed_ms"])
             and (
                 not before
+                or multi
                 or not Decimal(before["quantity"])
                 or e.listing == before["listing"]
             )
         )
-        if agent.slot == 6:
+        if not multi and agent.slot == 6:
             from app.services.arm_a_onestep import advance
 
             check(
@@ -255,7 +351,7 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             )
             if Decimal(e.fill_quantity):
                 check(e.valuation)
-        else:
+        elif not multi:
             check(
                 e.one_step is None
                 and e.halt != "one_step"
@@ -270,7 +366,9 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
                 and mandate.terms.experiment
                 and Decimal(before["remaining"]) * Decimal(before["quantity"]) >= 0
             )
-        if new:
+        if switch:
+            check(new)
+        elif new:
             check(
                 (
                     not before
@@ -304,7 +402,15 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
                 and e.risk == before["risk"]
                 and (not before["halt"] or e.halt == before["halt"])
             )
-        check_transition(e, before, new)
+        if not switch or e.kind == "halt":
+            check_transition(e, before, new)
+        else:
+            check(
+                Decimal(e.fees) == Decimal(before["fees"])
+                and Decimal(e.realized) == Decimal(before["realized"])
+                and Decimal(e.net)
+                == Decimal(e.realized) - Decimal(e.fees) - Decimal(e.funding)
+            )
         filled = e.kind in ("partial", "filled", "closed")
         check(
             bool(Decimal(e.fill_quantity)) == filled
@@ -329,6 +435,30 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
         if e.frame:
             _, frame = arm_a.latest_frame(db, e.frame)
             check(frame.as_of <= e.observed_ms)
+            if multi and e.kind != "halt":
+                quotes = {v.listing_id: v.quote for v in frame.rows}
+                for name, m in marks.items():
+                    if (
+                        (e.protecting or (before and before["protecting"]))
+                        and name != e.listing
+                        and before
+                        and m == before["book"]["marks"].get(name)
+                    ):
+                        continue
+                    q = quotes.get(name)
+                    check(
+                        q
+                        and q.view["markPrice"] == m["mark"]
+                        and q.view["fundingRate"] == m["rate"]
+                        and q.exchange_time == m["stamp"]
+                        and 0
+                        <= e.observed_ms - m["stamp"]
+                        <= mandate.terms.max_quote_age_ms
+                        and m["category"]
+                        == ledger.classification(
+                            terms, name.split(":")[-1], e.observed_ms
+                        )
+                    )
         if e.valuation:
             check(
                 e.frame

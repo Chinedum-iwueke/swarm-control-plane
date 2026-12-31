@@ -44,7 +44,7 @@ class PaperRisk(Contract):
     rule_version: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")
     environment: Digest
     exam: Digest
-    leverage: int = Field(strict=True, ge=1, le=1)
+    leverage: int = Field(default=1, strict=True, ge=1, le=150)
     gross_cents: Amount
     net_cents: Amount
     cluster_cents: Amount
@@ -135,7 +135,13 @@ class Classification(Contract):
     innovation_zone: bool = Field(strict=True)
 
 
+class Positions(Contract):
+    mode: Literal["one_way", "hedge"] = "hedge"
+    max_legs: int = Field(default=200, strict=True, ge=1, le=200)
+
+
 class Experiment(Contract):
+    positions: Positions | None = Field(default=None, exclude_if=lambda v: v is None)
     classifications: dict[Symbol, Classification] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
@@ -231,6 +237,24 @@ class Objective(Contract):
         if self.daily_drawdown_usdt_cents > self.total_drawdown_usdt_cents:
             raise ValueError("Daily stop exceeds total stop")
         risk = self.paper_risk
+        multi = self.experiment and self.experiment.positions
+        if risk and risk.leverage != 1 and not multi:
+            raise ValueError("Leverage requires a new portfolio mandate")
+        if multi and (
+            not self.experiment.competency_revision
+            or not self.experiment.timing
+            or (
+                self.experiment.policy
+                and (
+                    not self.experiment.policy.registry
+                    or not risk
+                    or risk.leverage != 1
+                )
+            )
+        ):
+            raise ValueError(
+                "Portfolio requires competency, timing and registered 1× policy when managed"
+            )
         if risk and (
             not self.bybit_linear_perpetual
             or (len(self.bybit_linear_perpetual) != 1 and not self.experiment)
@@ -351,18 +375,20 @@ class Mandate(Contract):
             if t
             else ""
         )
+        multi = terms.experiment and terms.experiment.positions
         if terms.experiment and terms.experiment.flat_scan_seconds:
-            timing += (
-                f" Compare the basket every {terms.experiment.flat_scan_seconds}s when flat. "
-                "One shared virtual balance, one position at a time. Abstention permitted."
-            )
+            if not multi:
+                timing += (
+                    f" Compare the basket every {terms.experiment.flat_scan_seconds}s when flat. "
+                    "One shared virtual balance, one position at a time. Abstention permitted."
+                )
         if terms.experiment and terms.experiment.competency_revision:
             timing += " Model competency required. VM1 validates public rules through VPS1 continuously and checks each paper order."
         if terms.experiment and terms.experiment.cohort == "hyro_one_step":
             from app.services.arm_a_onestep import RULES
 
             timing += " " + " ".join(RULES)
-        if t and terms.experiment.cohort == "self_managed":
+        if t and terms.experiment.cohort == "self_managed" and not multi:
             timing += " Slot five chooses its own allocation and risk management. Fixed virtual endowment, 1x, no top-ups, Architect or critic. Insolvency ends this account."
         if terms.experiment and terms.experiment.challenge:
             policy = terms.experiment.challenge
@@ -371,6 +397,12 @@ class Mandate(Contract):
                 f"One independent review within {policy.timeout_ms} ms and one reconsideration "
                 f"share the original deadline. Reserve up to {policy.extra_cost_cents} extra cents per selection. "
                 "Missing review blocks entry. Protection remains independent."
+            )
+        if multi:
+            return (
+                f"{terms.objective} On Bybit USDT perpetuals use cross margin, {multi.mode} mode, up to {multi.max_legs} legs, "
+                f"{terms.paper_risk.leverage}× leverage and {terms.max_exposure_usdt_cents / 100:g} USDT gross. "
+                f"Hold at most {terms.max_hold_seconds}s per leg. Venue limits apply. Paper only. {goal}{timing}"
             )
         return (
             f"Explore {', '.join(symbols)} on Bybit {market} without leverage "
@@ -381,10 +413,11 @@ class Mandate(Contract):
 
     @model_validator(mode="after")
     def check_balance(self) -> Self:
+        risk = self.terms.paper_risk
+        ceiling = self.registration.virtual_usdt_cents * (risk.leverage if risk else 1)
         if (
-            max(
-                self.terms.max_exposure_usdt_cents, self.terms.total_drawdown_usdt_cents
-            )
+            self.terms.max_exposure_usdt_cents > ceiling
+            or self.terms.total_drawdown_usdt_cents
             > self.registration.virtual_usdt_cents
         ):
             raise ValueError("Exposure and drawdown must fit the virtual balance")
@@ -413,7 +446,7 @@ class Mandate(Contract):
                     risk.cluster_cents,
                     t.max_exposure_usdt_cents,
                 }
-                == {cash}
+                == {ceiling}
             ):
                 raise ValueError(
                     "Invalid One-Step limits, objective or account isolation"
@@ -431,8 +464,11 @@ class Mandate(Contract):
                 risk.gross_cents,
                 risk.net_cents,
                 risk.cluster_cents,
-                risk.loss_cents,
                 self.terms.max_exposure_usdt_cents,
+            } != {ceiling}:
+                raise ValueError("Self-managed gross must match approved leverage")
+            if exp.cohort == "self_managed" and {
+                risk.loss_cents,
                 self.terms.total_drawdown_usdt_cents,
                 self.terms.daily_drawdown_usdt_cents,
             } != {self.registration.virtual_usdt_cents}:

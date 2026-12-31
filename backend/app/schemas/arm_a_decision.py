@@ -48,6 +48,7 @@ class Venue(Contract):
 
 
 class Reserve(Contract):
+    margin_book: dict | None = None
     eligible_listings: tuple[Listing, ...] | None = Field(default=None, max_length=100)
     spec_validation: Digest | None = None
     qualification: Digest | None = None

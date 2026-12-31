@@ -219,7 +219,12 @@ def portfolio_evidence(db, revision, now):
             if event["halt"]:
                 stops.add(event["halt"])
             last = event
-        flat = last and not Decimal(last["quantity"]) and not Decimal(last["remaining"])
+        flat = (
+            last
+            and not last.get("book", {}).get("legs")
+            and not Decimal(last["quantity"])
+            and not Decimal(last["remaining"])
+        )
         trials.append(
             dict(
                 mandate=row.digest,

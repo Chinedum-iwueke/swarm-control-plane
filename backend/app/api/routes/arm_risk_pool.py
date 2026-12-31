@@ -145,7 +145,10 @@ def update(state, pool, a, e, r, at):
     check(e["previous"] == x["event"], "Portfolio journal gap")
     qty, remaining = D(e["quantity"]), D(e["remaining"])
     pnl = D(e["net"])
-    if qty and e.get("valuation"):
+    open_legs = bool(e.get("book", {}).get("legs"))
+    if e.get("book"):
+        pnl += D(e["book"]["floating"])
+    elif qty and e.get("valuation"):
         pnl += qty * (D(e["valuation"]["mark"]) - D(e["entry"]))
     draw = max(
         0, int(((D(e["peak"]) - pnl) * 100).to_integral_value(rounding=ROUND_CEILING))
@@ -209,16 +212,18 @@ def update(state, pool, a, e, r, at):
                 "Invalid portfolio reduction",
             )
             x["binding"] = "reduction"
-    elif D(e["fill_quantity"]) and abs(qty) > abs(D(x["quantity"])):
+    elif D(e["fill_quantity"]) and abs(qty) > abs(
+        qty - D(e["fill_quantity"]) if e.get("book") else D(x["quantity"])
+    ):
         check(
             x["gross_cents"] and not x.get("denied"),
             "Fill without portfolio reservation",
         )
-    if not qty and not remaining:
+    if not open_legs and not qty and not remaining:
         x.update(gross_cents=0, loss_cents=0)
     if e["kind"] == "veto" and not x.get("denied"):
         x["binding"] = "native_veto"
-    if not qty and not remaining and e["kind"] != "veto":
+    if not open_legs and not qty and not remaining and e["kind"] != "veto":
         x["binding"] = "released"
     x.update(
         quantity=e["quantity"],

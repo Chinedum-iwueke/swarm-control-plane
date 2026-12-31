@@ -151,6 +151,7 @@ def card(db, row, pins):
         | {
             "activity": activity(db, row.id, digest),
             "configured": digest in pins and bool(t.experiment),
+            "leverage": t.paper_risk.leverage if t.paper_risk else 1,
             "cohort": t.experiment.cohort if t.experiment else "research",
             "start_ms": int(t.start.timestamp() * 1000),
             "end_ms": int(t.end.timestamp() * 1000),
@@ -185,6 +186,8 @@ def card(db, row, pins):
                 "halt",
                 "remaining",
                 "valuation",
+                "book",
+                "side",
             )
             if execution
             else None,
@@ -247,7 +250,10 @@ def fleet(db: DB):
             if ledgers
             else None,
             "fees": str(sum(Decimal(e["fees"]) for e in ledgers)) if ledgers else None,
-            "open_books": sum(bool(Decimal(e["quantity"])) for e in ledgers),
+            "open_books": sum(
+                bool(e.get("book", {}).get("legs") or Decimal(e["quantity"]))
+                for e in ledgers
+            ),
             "calls": sum(r.get("calls", 0) for r in agents),
             "vetoes": sum(r.get("vetoes", 0) for r in agents),
             "pending": sum(
@@ -385,6 +391,35 @@ def preview(body: Preview | SelfPreview, db: DB):
         "interpretation": result.proposal.interpretation,
         "mode": "paper_only",
         "approved": False,
+    }
+
+
+class LeverageApproval(Preview):
+    digest: Digest
+    leverage: int = Field(strict=True, ge=2, le=150)
+
+
+@router.post("/leverage")
+def leverage(body: LeverageApproval, db: DB):
+    """Consent covers this exact draft only. It cannot confirm the mandate or start a worker."""
+    result = preview(body, db)
+    if not (
+        body.terms.experiment
+        and body.terms.experiment.positions
+        and body.terms.paper_risk.leverage == body.leverage
+        and result["digest"] == body.digest
+    ):
+        raise HTTPException(409, "Refresh the leverage preview")
+    with pilot.store() as con:
+        con.execute(
+            "INSERT OR IGNORE INTO leverage_approvals VALUES(?,?,?,?)",
+            (body.digest, str(body.agent_id), body.leverage, pilot.millis()),
+        )
+    return {
+        "digest": body.digest,
+        "leverage": body.leverage,
+        "order_rights": False,
+        "mandate_confirmed": False,
     }
 
 

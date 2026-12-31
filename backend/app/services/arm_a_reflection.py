@@ -23,7 +23,7 @@ def census(approval, rows, now):
     corrections = {}
     closed = {}
     failures = {}
-    opening = None
+    openings = {}
     for r in rows:
         kind = r["kind"]
         if kind == "reserve":
@@ -32,13 +32,14 @@ def census(approval, rows, now):
             decisions[r["event_id"]] = r
         elif kind == "execution":
             e = r["execution"]
-            if opening is None and Decimal(e["fill_quantity"]):
-                opening = len(events)
+            k = (e["listing"], e.get("side")) if e.get("book") else None
+            if k not in openings and Decimal(e["fill_quantity"]):
+                openings[k] = len(events)
             events.append(e)
-            if e["kind"] == "closed" and opening is not None:
+            if e["kind"] == "closed" and k in openings:
+                opening = openings.pop(k)
                 first = events[opening]
                 closed[first["decision_id"]] = (opening, len(events), r["event_id"])
-                opening = None
         elif kind == "assess_failed":
             failures[r["subject"]] = r
         elif kind == "assessment":
@@ -111,6 +112,11 @@ def census(approval, rows, now):
         }
         items = []
         baseline = None
+        if (terms.get("experiment") or {}).get("positions"):
+            fields["portfolio_leg"] = a["listing"] + "/" + a["opportunity"]
+        opening = next(
+            (i for i in openings.values() if events[i]["decision_id"] == ident), None
+        )
         if ident in closed:
             lo, hi, parent = closed[ident]
             items = events[lo:hi]

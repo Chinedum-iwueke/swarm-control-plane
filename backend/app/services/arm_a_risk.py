@@ -63,7 +63,8 @@ class PaperDecision(Contract):
     spec_validation: Digest | None = None
     rule_version: Label
     portfolio: UUID
-    leverage: Literal[1]
+    leverage: int = Field(strict=True, ge=1, le=150)
+    side: Literal["long", "short"] | None = None
     status: Literal["reserved", "veto"]
     reasons: list[Label] = Field(max_length=64)
     experiment: Digest | None = None
@@ -145,6 +146,12 @@ def validate_execution(record, context, observation, terms, now):
     ):
         raise ValueError("Fresh post-decision observation required")
     before = context["account"]["positions"].get(listing, 0)
+    if context.get("positions_policy"):
+        before = (
+            context["account"]["margin_book"]["legs"]
+            .get(listing + "/" + answer["opportunity"], {})
+            .get("signed_cents", 0)
+        )
     if abs(answer["target_signed_cents"]) > abs(before):
         for key in ("bid", "ask", "markPrice"):
             old = Decimal(original["view"].get(key) or "0")
@@ -192,6 +199,10 @@ def risk_parent(db, result, frame, terms):
     if (
         parent["intent_id"] != str(result.intent_id)
         or parent["episode_id"] != str(result.episode)
+        or (
+            getattr(result, "side", None)
+            and parent["answer"]["opportunity"] != result.side
+        )
         or parent["answer"]["listing"] != result.listing_id
         or (
             not late_denial
@@ -245,6 +256,9 @@ def verify_risk(db: Session, payload: QuantitativeReceiptCreate) -> PaperDecisio
         or source.source_commit != doc.source_commit
         or mandate.digest() != result.mandate
         or not risk
+        or result.leverage != risk.leverage
+        or bool(result.side)
+        != bool(mandate.terms.experiment and mandate.terms.experiment.positions)
         or result.listing_id not in mandate.terms.listings
         or (result.environment, result.exam, result.portfolio, result.rule_version)
         != (risk.environment, risk.exam, risk.portfolio, risk.rule_version)

@@ -210,7 +210,15 @@ def validate_report(job, report):
         or isinstance(report["costs"], dict)
         and set(report["costs"]) == {"gross", "fees", "funding"}
     )
-    events = [e for e in job["events"] if e["observed_ms"] >= job["start"]]
+    events = [
+        e
+        for e in job["events"]
+        if e["observed_ms"] >= job["start"]
+        and (
+            not job.get("portfolio_leg")
+            or e["listing"] + "/" + e["side"] == job["portfolio_leg"]
+        )
+    ]
     check(
         all(isinstance(p, dict) for p in report["position_path"])
         and [p.get("event") for p in report["position_path"]]

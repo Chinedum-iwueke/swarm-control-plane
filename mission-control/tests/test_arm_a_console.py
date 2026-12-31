@@ -67,7 +67,7 @@ window.fetch=async(url,options)=>{
       {observed_ms:1100,stage:"Risk",sizing:{binding:"tier",permitted:0.2,requested:1,worst_headroom_cents:200},metrics:{maintenance:"3"}},
       {observed_ms:1200,stage:"Execution",execution:{listing:"BTC",fill_quantity:"1",fill_price:"102"}},
       {observed_ms:2000,decision_id:"d",stage:"Assessment",phase:"horizon",report:{forecast:"<img src=x>",unresolved:[],price_path:[{ms:1100,mid:"100"},{ms:2000,mid:"103"}]}}]}:
-    url.includes("settings")?{terms:{objective:"old",experiment:{cohort:"generalist"}}}:{digest:"abc",interpretation:"bounded"}};
+    url.includes("settings")?{terms:{objective:"old",paper_risk:{leverage:1},experiment:{cohort:"generalist"}}}:{digest:"abc",interpretation:"bounded"}};
 };
 window.addEventListener("error",e=>document.title=e.message);
 """
@@ -138,6 +138,19 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   document.querySelector('[data-group="start"]').click();
   await wait();
   if(recorded.slice(5).map(x=>x[1].mandate).join(",")!=="m0,m1"||!document.querySelector("#paper-message").textContent.includes("1 of 2"))throw Error("independent starts");
+  document.querySelectorAll("#paper-roster button")[2].click();
+  await wait();
+  document.querySelector("#paper-config").open=true;
+  await wait();
+  const lev=document.querySelector("#paper-leverage");
+  if(lev.value!=="1")throw Error("leverage default");
+  lev.value="3";lev.dispatchEvent(new Event("change"));
+  document.querySelector("#paper-preview").click();
+  await wait();
+  document.querySelector("#paper-approve-leverage").click();
+  await wait();
+  const request=recorded.at(-1);
+  if(!request[0].endsWith("/leverage")||request[1].leverage!==3||request[1].digest!=="abc"||request[1].agent_id!=="a2")throw Error("leverage consent");
   if(recorded[0][1].terms.experiment.challenge===null && recorded[0][1].terms.objective==="new" && recorded[0][1].agent_id==="a2" &&
     recorded[1][1].mandate==="m2" && recorded[1][1].revision===12 &&
     Object.keys(recorded[2][1].revisions).length===5 && recorded[3][0].endsWith("stop-all"))

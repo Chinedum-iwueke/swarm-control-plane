@@ -11,9 +11,8 @@ Use the founder API under /v1/arm-a/{agent_id}. A mandate without
 `experiment` retains [research-first admission](arm-a-003.md). For a
 prospective experiment, use the existing [005](arm-a-005.md) simulator
 with a new private book. Omit PORT and historical dependencies. There
-is no automatic fallback in either direction. The only authority is
-simulating one Bybit USDT linear perpetual position at a time in cross one-way mode
-at 1×. No broker account, demo, API order keys, capital or promotion.
+is no automatic fallback in either direction. Legacy mandates simulate one Bybit USDT linear perpetual at 1×.
+New experimental mandates can enable the [portfolio simulator](arm-a-portfolio.md). No broker account, demo, API order keys, capital or promotion.
 
 1. On VM2 bind the roster identity and virtual endowment. Use slots 1–4
    for generalist or architect, slot 5 for self-managed. Only one
@@ -164,13 +163,13 @@ deposit, payout, official result or automatic transition is supported.
 Register slot 6 as arm-a-hyro-one-step with 500000 virtual USDT cents.
 Use cohort hyro_one_step, UTC, the exact objective from arm_a_onestep,
 and the whole approved window as the holding horizon. Set gross, net,
-cluster and exposure to 500000, daily loss to 20000 and total to 40000.
+cluster and exposure to 500000 times approved leverage, daily loss to 20000 and total to 40000.
 Use a fresh private book and credentials. Recheck the product before
-approval. The simulator uses one unleveraged position, conservative funding
-and modeled fees. There is no reset or renewal of a spent book. A bounded
+approval. Portfolio mode applies loss floors and low-cap limits across all legs.
+Changing leverage leaves the initial balance and loss floors unchanged. There is no reset or renewal of a spent book. A bounded
 mandate ends data collection even though the evaluation has no deadline.
 
-Require VM1 Bulletproof ba04c612a585eff1b73f42055191c8c1929e9ab5 and matching
+Require the reviewed VM1 Bulletproof release and matching
 VM2 ARM_A_ONE_STEP_COMMIT and ARM_A_BULLETPROOF_COMMIT before confirmation.
 Changing the shared release invalidates the previous Q06 engine binding.
 Requalify that release independently. Check identical VM1 and VM2

@@ -231,6 +231,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
                 "rules",
                 "as_of_ms",
                 "equity_cents",
+                "margin_book",
                 "positions",
                 "orders",
                 "qualified_until",
@@ -240,7 +241,8 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         )
         scope = _digest([head.digest, entry.digest, proof])
         check(
-            bool(experiment.competency_revision) == bool(body.spec_validation)
+            bool(experiment.positions) == bool(body.margin_book)
+            and bool(experiment.competency_revision) == bool(body.spec_validation)
             and body.qualification
             and body.qualified_until
             and now < body.qualified_until
@@ -261,9 +263,13 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             )
         if experiment.flat_scan_seconds:
             check(
-                len(body.positions) <= 1
+                (experiment.positions or len(body.positions) <= 1)
                 and set(body.positions) == set(review.event["watch"]["positions"])
-                and set(body.positions) <= {m["listing"] for m in review.event["seen"]}
+                and (
+                    experiment.positions
+                    or set(body.positions)
+                    <= {m["listing"] for m in review.event["seen"]}
+                )
                 and (
                     len(terms.listings) > 8
                     or {m["listing"] for m in review.event["seen"]}
@@ -345,6 +351,8 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         context["endowment_cents"] = agent.virtual_usdt_cents
         context["terms"].pop("experiment")
         context["cohort"] = experiment.cohort
+        if experiment.positions:
+            context["positions_policy"] = experiment.positions.model_dump()
         if experiment.policy:
             context["policy"] = experiment.policy.model_dump(
                 include={"allocation_bps", "stressed_loss_bps"}
@@ -418,7 +426,15 @@ def grounded(answer, c, now):
     before = acct["positions"].get(answer.listing, 0)
     target = answer.target_signed_cents
     action = answer.action
-    if (
+    if c.get("positions_policy"):
+        before = (
+            acct["margin_book"]["legs"]
+            .get(answer.listing + "/" + answer.opportunity, {})
+            .get("signed_cents", 0)
+        )
+        if target and (target > 0) != (answer.opportunity == "long"):
+            return False
+    elif (
         len(c["terms"].get("bybit_linear_perpetual", [])) > 1
         and acct["positions"]
         and answer.listing not in acct["positions"]
