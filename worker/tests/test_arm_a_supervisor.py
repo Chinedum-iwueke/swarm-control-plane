@@ -330,3 +330,51 @@ def test_stopped_book_required_for_shutdown_seal(tmp_path, monkeypatch):
     state["remaining"] = "0.1"
     with pytest.raises(ValueError):
         cert.seal(book, 501, "a" * 40, {})
+
+
+def test_attempt_recovery_is_idempotent_and_redacted(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    import arm_a_decide
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ARM_A_DECISION_SPOOL", str(tmp_path))
+    key = tmp_path / "fixture-key"
+    key.write_bytes(b"d" * 40)
+    monkeypatch.setenv("ARM_A_DECISION_KEY_FILE", str(key))
+    ops.write("confirmation.json", {"roster": {"session_id": "test"}})
+    book = SimpleNamespace(agent=str(uuid4()), mandate="b" * 64)
+    root = tmp_path / book.agent
+    root.mkdir()
+    runner = ops.Runner(book, None)
+    finish = {
+        "event_id": str(uuid4()),
+        "mandate": book.mandate,
+        "status": "journaled",
+        "parent_event_id": str(uuid4()),
+        "answer": {"action": "enter", "why_now": "restricted"},
+    }
+    ops.write(root / (finish["parent_event_id"] + ".ack"), finish)
+    runner.recover_attempts()
+    queued = next(root.glob("*.attempt"))
+    data = queued.read_bytes()
+    assert (
+        b"restricted" not in data
+        and ops.read(queued)["json"]["reason"] == "interrupted"
+    )
+    runner.recover_attempts()
+    assert queued.read_bytes() == data
+    monkeypatch.setattr(
+        arm_a_decide, "send", lambda *args: {"parent_event_id": "wrong"}
+    )
+    with pytest.raises(ValueError):
+        runner.sync_attempts()
+    assert queued.exists()
+    monkeypatch.setattr(
+        arm_a_decide, "send", lambda *args: {"parent_event_id": finish["event_id"]}
+    )
+    runner.sync_attempts()
+    runner.recover_attempts()
+    assert not queued.exists() and queued.with_suffix(".sent").read_bytes() == data
+    assert ops.rejection(ValueError("do not forward this")) == "invalid_input"
+    assert ops.rejection(ValueError("dislocated_market")) == "dislocated_market"

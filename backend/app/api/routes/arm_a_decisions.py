@@ -17,6 +17,7 @@ from app.schemas.arm_a import Mandate
 from app.schemas.arm_a_coverage import Decision
 from app.schemas.arm_a_decision import (
     Answer,
+    Attempt,
     Debate,
     ExperimentalAnswer,
     Finish,
@@ -65,7 +66,10 @@ def analysis_frame(db, terms, review, origin):
 
 def begin(db, agent_id, kind, source, body, signature):
     key = read_secret(os.getenv("ARM_A_DECISION_KEY_FILE"))
-    digest = _digest([VERSION, str(agent_id), kind, body.model_dump(mode="json")])
+    payload = body.model_dump(mode="json")
+    if kind == "finish" and "starts" not in body.model_fields_set:
+        payload.pop("starts")
+    digest = _digest([VERSION, str(agent_id), kind, payload])
     if (
         not key
         or len(key) < 32
@@ -389,6 +393,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         wake=body.wake,
         context=context,
         context_digest=_digest(context),
+        observation_ms=frame.as_of,
         reserved_cents=cost,
         evidence=[entry.digest, row.request_digest],
     )
@@ -531,6 +536,19 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
     log = attention(db, agent_id)
     head = current(db, agent_id)
     check(c["cutoff_ms"] <= body.observed_ms <= int(arm_a.now_utc().timestamp() * 1000))
+    if body.starts is not None:
+        roles = (
+            ["decision", "critic", "revision"]
+            if c.get("challenge_ms")
+            else ["decision"]
+        )
+        check(set(body.starts) == set(roles[: len(body.starts)]))
+        stamps = [
+            c["cutoff_ms"],
+            *(body.starts[k] for k in roles if k in body.starts),
+            body.observed_ms,
+        ]
+        check(stamps == sorted(stamps))
     # Keep validated public evidence even when a later call fails or expires.
     partial = {}
     stages = {}
@@ -657,6 +675,7 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
         ),
         **({"audit": audit} if audit else {}),
         status=status,
+        starts=body.starts,
         finished_ms=now,
         reason=(
             "mandate_expired"
@@ -707,4 +726,66 @@ def protect(agent_id: UUID, body: Protection, db: arm_a.Database, signature: Sig
             protection=body.model_dump(mode="json"),
             evidence=[body.evidence],
         )
+    return response(row)
+
+
+@router.post("/attempt")
+def attempt(agent_id: UUID, body: Attempt, db: arm_a.Database, signature: Signature):
+    """One immutable, non-authorizing terminal observation per actionable finish."""
+    agent, row = begin(db, agent_id, "attempt", str(body.decision), body, signature)
+    if row.record:
+        return response(row)
+    finish = db.get(DecisionEvent, body.decision)
+    check(finish and finish.agent_id == agent_id and finish.kind == "finish")
+    record = finish.record
+    check(
+        record["mandate"] == body.mandate
+        and record["status"] == "journaled"
+        and record["answer"]["action"] in ("enter", "resize", "exit")
+    )
+    names = (
+        "refresh",
+        "validated",
+        "requested",
+        "granted",
+        "checked",
+        "risk",
+        "submitted",
+    )
+    stamps = [
+        record["finished_ms"],
+        *(body.times[k] for k in names if k in body.times),
+        body.observed_ms,
+    ]
+    check(
+        stamps == sorted(stamps)
+        and body.observed_ms <= arm_a.now_utc().timestamp() * 1000
+    )
+    if "quote" in body.times:
+        check(
+            record["finished_ms"]
+            < body.times["quote"]
+            <= body.times.get("validated", body.observed_ms)
+        )
+    if body.reason in ("working", "expired", "veto"):
+        check(
+            body.stage == "submit"
+            and "submitted" in body.times
+            and "granted" in body.times
+        )
+    publish(
+        db,
+        row,
+        agent,
+        record["episode_id"],
+        body.mandate,
+        body.observed_ms,
+        str(body.decision),
+        decision_id=str(body.decision),
+        stage=body.stage,
+        reason=body.reason,
+        times=body.times,
+        http_status=body.http_status,
+        listing=record["answer"]["listing"],
+    )
     return response(row)

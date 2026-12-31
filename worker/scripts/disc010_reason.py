@@ -12,6 +12,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 import disc010_science as science
@@ -258,6 +259,9 @@ class ChildFailure(RuntimeError):
     """Only expose a bounded category, never the provider response."""
 
 
+process_started = ContextVar("process_started", default=None)
+
+
 def invoke(command, env, cwd, payload, timeout):
     if timeout <= 0:
         raise subprocess.TimeoutExpired(command[0], timeout)
@@ -273,6 +277,14 @@ def invoke(command, env, cwd, payload, timeout):
             start_new_session=True,
         )
         try:
+            callback = process_started.get()
+            if callback:
+                try:
+                    callback()
+                except BaseException:
+                    proc.kill()
+                    proc.wait()
+                    raise
             proc.communicate(input=payload, timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)

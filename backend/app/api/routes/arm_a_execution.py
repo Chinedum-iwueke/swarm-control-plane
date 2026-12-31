@@ -31,6 +31,17 @@ class Valuation(Contract):
 
 
 class Execution(Contract):
+    gate: (
+        Literal[
+            "missing_anchor",
+            "drift",
+            "invalid_tick",
+            "thin_depth",
+            "dislocated_market",
+            "invalid_depth",
+        ]
+        | None
+    ) = None
     valuation: Valuation | None = None
     version: Literal["arm-a-005/v1"] = Field(alias="schema")
     mode: Literal["paper"]
@@ -227,6 +238,14 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             )
         )
         new = not before or before["intent_id"] != str(e.intent_id)
+        if e.gate:
+            check(
+                not new
+                and e.kind == "veto"
+                and e.frame
+                and mandate.terms.experiment
+                and Decimal(before["remaining"]) * Decimal(before["quantity"]) >= 0
+            )
         if new:
             check(
                 (
@@ -253,7 +272,7 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
                 and (
                     e.kind != "veto"
                     or (
-                        last.record.get("pool_denied")
+                        (last.record.get("pool_denied") or e.gate)
                         and Decimal(before["remaining"])
                         and not before["protecting"]
                     )
@@ -325,6 +344,24 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
                 and listing.stream == "subscribed"
                 and arm_a.fresh(listing, mandate.terms, e.observed_ms)
             )
+            if (
+                mandate.terms.experiment
+                and mandate.terms.experiment.timing
+                and not before["protecting"]
+                and Decimal(before["quantity"]) * Decimal(e.fill_quantity) >= 0
+            ):
+                from app.services.arm_a_risk import validate_execution
+
+                decision = db.get(DecisionEvent, e.decision_id).record
+                context = db.get(
+                    DecisionEvent, UUID(decision["parent_event_id"])
+                ).record["context"]
+                try:
+                    validate_execution(
+                        decision, context, frame, mandate.terms, e.observed_ms
+                    )
+                except ValueError as exc:
+                    raise HTTPException(409, "Fill outside decision tolerance") from exc
         head = db.scalar(events.order_by(DecisionEvent.sequence.desc()).limit(1))
         row = DecisionEvent(
             id=uuid4(),

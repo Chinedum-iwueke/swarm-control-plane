@@ -118,7 +118,65 @@ class Answer(Contract):
         return value
 
 
+class Attempt(Contract):
+    mandate: Digest
+    decision: UUID
+    observed_ms: Millis
+    stage: Literal["control", "refresh", "grant", "recheck", "risk", "submit"]
+    reason: Literal[
+        "working",
+        "veto",
+        "expired",
+        "control_changed",
+        "account_changed",
+        "observer_unavailable",
+        "quote_timeout",
+        "stale",
+        "dislocated_market",
+        "invalid_depth",
+        "invalid_tick",
+        "thin_depth",
+        "unqualified_symbol",
+        "unrepresentable_target",
+        "qualification_expired",
+        "qualification_mismatch",
+        "no_permitted_lot",
+        "drift",
+        "superseded",
+        "not_ready",
+        "grant_mismatch",
+        "bound",
+        "coverage",
+        "decision_invalid",
+        "http_error",
+        "transport_timeout",
+        "transport_error",
+        "storage_error",
+        "invalid_input",
+        "internal_error",
+        "interrupted",
+        "deadline",
+        "rules_changed",
+        "risk_changed",
+    ]
+    http_status: Annotated[int, Field(strict=True, ge=400, le=599)] | None
+    times: dict[
+        Literal[
+            "refresh",
+            "quote",
+            "validated",
+            "requested",
+            "granted",
+            "checked",
+            "risk",
+            "submitted",
+        ],
+        Millis,
+    ]
+
+
 class Finish(Contract):
+    starts: dict[Literal["decision", "critic", "revision"], Millis] | None = None
     reservation: UUID
     context_digest: Digest
     observed_ms: Millis

@@ -466,6 +466,11 @@ def paper_input(agent_id: UUID, db: Database, decision_id: UUID | None = None):
                 observation=frame,
             )
         except ValueError as exc:
+            if str(exc) in {
+                "Market moved outside decision tolerance",
+                "Fresh post-decision observation required",
+            }:
+                raise HTTPException(409, str(exc)) from exc
             raise HTTPException(
                 409, "Current committed order decision required"
             ) from exc

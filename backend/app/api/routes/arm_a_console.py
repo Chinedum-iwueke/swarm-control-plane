@@ -13,6 +13,7 @@ from app.api.routes import arm_a
 from app.api.routes import arm_a_pilot as pilot
 from app.models.arm_a import Approval, AttentionLog, DecisionEvent, RiskEvent, Standby
 from app.schemas.arm_a import Contract, Digest, Mandate, Objective
+from app.services.arm_a_activity import activity
 from app.services.arm_a_attention import current
 from app.services.arm_a_experiment import compile_experiment
 from app.services.arm_a_fleet import lanes
@@ -40,6 +41,10 @@ def classify(s):
     if (
         h.get("halt")
         or h.get("fault")
+        or (
+            h.get("competency_ok") is not None
+            and (not h["competency_ok"] or (h.get("specs_until") or 0) <= s["now_ms"])
+        )
         or not h.get("journal")
         or not h.get("watchdog")
         or not h.get("capacity")
@@ -125,6 +130,7 @@ def card(db, row, pins):
         basic
         | s
         | {
+            "activity": activity(db, row.id, digest),
             "configured": digest in pins and bool(t.experiment),
             "cohort": t.experiment.cohort if t.experiment else "research",
             "start_ms": int(t.start.timestamp() * 1000),
@@ -183,6 +189,14 @@ def card(db, row, pins):
                 "remaining_daily_loss_cents",
                 "remaining_total_loss_cents",
             ),
+            "risk_reasons": dict(
+                Counter(
+                    reason
+                    for r in risk
+                    if r["status"] == "veto"
+                    for reason in r["reasons"]
+                )
+            ),
             "vetoes": sum(r["status"] == "veto" for r in risk),
             "veto_reasons": next(
                 (r["reasons"] for r in risk if r["status"] == "veto"), []
@@ -200,10 +214,14 @@ def fleet(db: DB):
         card(db, r, pins) for r in db.scalars(select(Standby).order_by(Standby.slot))
     ]
     ledgers = [row["execution"] for row in agents if row.get("execution")]
+    totals = Counter()
+    for agent in agents:
+        totals.update(agent.get("activity", {}).get("counts", {}))
     return {
         "mode": "paper_only",
         "agents": agents,
         "aggregate": {
+            "activity": dict(totals),
             "states": dict(Counter(r["state"] for r in agents)),
             "reported_books": len(ledgers),
             "realized_net": str(sum(Decimal(e["net"]) for e in ledgers))
@@ -411,6 +429,8 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
                     r,
                     "answer",
                     "cutoff_ms",
+                    "starts",
+                    "finished_ms",
                     "status",
                     "reason",
                     "review_status",
@@ -419,11 +439,18 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
                     "evidence",
                 ),
             )
+        elif r["kind"] == "attempt":
+            item.update(
+                stage="Attempt",
+                gate=r["stage"],
+                **pick(r, "reason", "http_status", "times", "listing"),
+            )
         elif r["kind"] == "execution":
             item.update(
                 stage="Execution",
                 execution=pick(
                     r["execution"],
+                    "gate",
                     "kind",
                     "listing",
                     "quantity",

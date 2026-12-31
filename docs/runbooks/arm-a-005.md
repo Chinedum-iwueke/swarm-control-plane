@@ -114,3 +114,52 @@ producers, archive capacity, supervised watchdog uptime, VM2 publication
 latency and reconciliation against the VPS1 feed before a timed pilot.
 No operational candidate, actual model call or live-feed paper episode
 was created by these tests.
+
+## ARM-A-005F through 005H and ARM-A-007A
+
+Run the standalone synthetic certificate from the control-plane checkout.
+Use the matching Bulletproof checkout, both project virtual environments,
+Docker and a cached postgres:16-bookworm image. Set BT_PYTHON and
+BACKEND_PYTHON to absolute interpreter paths for worktrees without local
+virtual environments.
+
+```bash
+BT_ROOT="$HOME/Projects/bulletproof_bt" ops/arm-a/certify-paper.sh
+```
+
+The script makes a temporary virtual book and a disposable PostgreSQL
+container with networking disabled. It uses synthetic credentials, local
+FastAPI test clients, a simulated clock and a controlled model response.
+It fails on missing or skipped certification cases. A pass covers a short
+entry in two fills, emergency protection, close, fees, replay, idempotent
+delivery and a flat reconciled account. Seven adverse cases exercise
+pre-grant drift, stale observations, VM2 denial, timeout, pause, account
+change and drift after acknowledgement. The duration on the simulated
+clock is unsuitable for latency benchmarking.
+
+Deploy VM2 first, then the matched VM1 scripts and engine, then hosted
+and companion Mission Control. Include disc010_reason.py for the
+context-local launch hook. Keep VM1 and VM2 engine pins identical.
+Preserve the existing grant and session proxy paths. Keep old mandates
+stopped and use newly approved contracts for any prospective window.
+The existing decision table and outbox carry signed attempt records.
+VM1 creates the immutable paper_anchor table on opening the book.
+Rollback while flat, after reconciling pending events. Preserve the
+database and spool. Older readers cannot validate new watchdog gate fields.
+
+A timed grant POST carries the signed observation in a bounded gzip
+envelope. It can retry once on a superseded frame within the same deadline.
+A timeout never grants permission to submit. VM1 checks the latest local
+frame again and the watchdog measures drift from the original observation
+before increasing exposure. Reductions retain their independent path.
+VM2 validates fill drift against its own reserved context.
+
+Mission Control shows the most recent attempt, journal gaps, launch
+coverage and stage medians and p95 by mandate. A launch means the local
+Codex process started. A reservation consumes budget independently.
+A start does not establish provider acceptance, billing or completion.
+Three consecutive infrastructure failures trigger a diagnostic label.
+A market rejection alone does not indicate a service outage. An interrupted
+attempt requires examination of the signed execution journal before any
+manual recovery. Never rerun the original intent or backfill missing
+launch counts from reservations.

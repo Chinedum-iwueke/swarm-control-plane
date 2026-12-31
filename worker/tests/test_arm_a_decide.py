@@ -79,3 +79,21 @@ def test_isolated_codex_and_durable_replay(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_OPENAI_BILLING_LANE", "api")
     with pytest.raises(ValueError, match="subscription"):
         worker.run(None, tmp_path, agent, {}, b"x" * 32)
+
+
+def test_process_start_counts_only_spawned_children(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))
+    import disc010_reason as reason
+
+    starts = []
+    token = reason.process_started.set(lambda: starts.append(1))
+    try:
+        with pytest.raises(FileNotFoundError):
+            reason.invoke(["/missing/codex"], {}, tmp_path, b"", 1)
+        assert starts == []
+        assert reason.invoke(["/bin/cat"], {}, tmp_path, b"fixture", 1) == b"fixture"
+        with pytest.raises(reason.ChildFailure):
+            reason.invoke(["/bin/false"], {}, tmp_path, b"", 1)
+        assert starts == [1, 1]
+    finally:
+        reason.process_started.reset(token)

@@ -131,6 +131,20 @@ def test_evidence_and_actions():
         ),
         "basket",
         "timed",
+        *(
+            [
+                "certification",
+                "certification_drift",
+                "certification_pause",
+                "certification_denied",
+                "certification_timeout",
+                "certification_watchdog",
+                "certification_account",
+                "certification_stale",
+            ]
+            if os.getenv("ARM_A_CERT_REPLAY")
+            else []
+        ),
         "challenge",
         "challenge_missing",
         "challenge_timeout",
@@ -182,6 +196,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         client.app.include_router(arm_a_decisions.router)
         client.app.include_router(arm_a.projection_router)
         client.app.dependency_overrides[require_orchestrator] = lambda: None
+        certify = case.startswith("certification")
         control = case == "self_managed"
         experiment = case in ("experimental", "fleet") or control
         challenged = case.startswith("challenge")
@@ -197,7 +212,9 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         bundle = json.loads(
             Path(
                 os.environ[
-                    "ARM_A_SELF_REPLAY"
+                    "ARM_A_CERT_REPLAY"
+                    if certify
+                    else "ARM_A_SELF_REPLAY"
                     if control
                     else "ARM_A_EXPERIMENT_REPLAY"
                     if experiment
@@ -270,7 +287,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                     QuantitativeReceiptCreate(**bundle["frame"], registered_by="test"),
                 )
                 db.commit()
-        if execution:
+        if execution or certify:
             contract = bundle["contract"]
             with Session(coverage_db) as db:
                 db.add(
@@ -288,7 +305,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             "tools": ["snapshot", "own_journal", "own_account"],
             "model": "codex",
         }
-        timed = case == "timed" or basket
+        timed = case == "timed" or basket or certify
         if timed or challenged:
             terms["max_cost_usd_cents"] = 30
             terms["paper_risk"]["max_orders"] = 1
@@ -383,6 +400,12 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 }
             draft = client.post(other + "/preview", json=other_terms).json()
             assert client.post(other + "/confirm", json=draft).status_code == 409
+        if certify:
+            from tests.arm_a_certification import Certification
+
+            cert = Certification(
+                client, monkeypatch, tmp_path, bundle, proposal, base, START, NOW, KEY
+            )
         watch = {
             "positions": [],
             "mandate": proposal["digest"],
@@ -474,7 +497,9 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 ).status_code
                 == 409
             )
-            if experiment:
+            if certify:
+                account.update(cert.preflight())
+            elif experiment:
                 account.update(bundle["preflight"])
             else:
                 if basket:
@@ -520,8 +545,9 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         assert client.get(base + "/paper-risk/input").status_code == 409
         calls = []
         expected = (
-            ANSWER
-            if case not in ("enter", "timed", "basket", "challenge_basket")
+            ANSWER.copy()
+            if not certify
+            and case not in ("enter", "timed", "basket", "challenge_basket")
             else ANSWER
             | {
                 "action": "enter",
@@ -561,6 +587,12 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             expected.update(
                 listing=selected, horizon_ms=120000, expires_ms=NOW + 110000
             )
+        if certify:
+            expected.update(
+                action="enter",
+                target_signed_cents=-10100,
+                why_now="The short benefits from downward pressure on bids",
+            )
         if experiment or challenged or timed:
             expected = expected | {
                 "allocation_case": "Retain most virtual equity while depth is thin",
@@ -572,6 +604,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
             return case != "circuit"
 
         def fake(context, timeout, schema, prompt):
+            worker.process_started.get()()
             if basket:
                 assert {m["listing"] for m in context["market"]} == {LISTING, selected}
                 assert "finding" in schema["required"] or "Abstain freely" in prompt
@@ -690,6 +723,9 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
         assert record == run()
         if timed:
             assert record["status"] == "journaled" and record["answer"] == expected
+            if certify:
+                cert.exercise(record, coverage_db, case)
+                return
             if challenged:
                 from app.api.routes.arm_a_pilot import calls as reserved_calls
                 from app.schemas.arm_a import Mandate
@@ -699,6 +735,7 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                         reserved_calls(db, Mandate.model_validate(proposal["proposal"]))
                         == 3
                     )
+                assert set(record["starts"]) == {"decision", "critic", "revision"}
                 assert len(calls) == 3 and record["audit"]["citation_valid"]
                 assert record["audit"]["stages"]["review_ms"] == NOW + 35000
 
@@ -951,6 +988,7 @@ def replay_execution(client, engine, monkeypatch, base, bundle):
 
 def test_discovery_pins_review_but_rejects_stale_frames(monkeypatch):
     from types import SimpleNamespace
+
     from fastapi import HTTPException
 
     terms = SimpleNamespace(

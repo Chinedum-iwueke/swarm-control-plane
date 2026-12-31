@@ -19,9 +19,11 @@ from uuid import uuid4
 
 import httpx
 from bt.institutional import arm_a_competency as competency
-from bt.institutional.arm_a_execution import PaperBook, transaction
+from bt.institutional.arm_a_execution import PaperBook, check_drift, transaction
+from bt.institutional.arm_a_qualification import member
 from bt.institutional.arm_a_risk import decision_intent, paper_risk_receipt
 from bt.institutional.receipt import digest
+from disc010_publish import atomic_json
 
 BASE = "/v1/arm-a/pilot/"
 FRAME = Path("frame.json")
@@ -376,6 +378,71 @@ def watch(book):
         time.sleep(0.1)
 
 
+def rejection(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            detail = exc.response.json()["detail"]
+            return {
+                "Market moved outside decision tolerance": "drift",
+                "Fresh post-decision observation required": "stale",
+                "Observation superseded": "superseded",
+                "Pilot is not ready": "not_ready",
+                "Control changed during decision": "control_changed",
+                "Decision already bound": "bound",
+                "Current committed order decision required": "decision_invalid",
+                "VPS1 coverage degraded. Require a fresh complete observation.": "coverage",
+                "Observation rejected": "coverage",
+            }.get(detail, "http_error")
+        except (KeyError, TypeError, ValueError):
+            return "http_error"
+    if isinstance(exc, httpx.TimeoutException):
+        return "transport_timeout"
+    if isinstance(exc, httpx.TransportError):
+        return "transport_error"
+    if isinstance(exc, TimeoutError):
+        return "quote_timeout"
+    if isinstance(exc, OSError):
+        return "storage_error"
+    if isinstance(exc, (ValueError, KeyError, ArithmeticError, TypeError)):
+        code = str(exc)
+        if code in {
+            "control_changed",
+            "account_changed",
+            "stale",
+            "drift",
+            "dislocated_market",
+            "invalid_depth",
+            "invalid_tick",
+            "thin_depth",
+            "unqualified_symbol",
+            "qualification_expired",
+            "qualification_mismatch",
+            "unrepresentable_target",
+            "no_permitted_lot",
+            "deadline",
+            "rules_changed",
+            "risk_changed",
+        }:
+            return code
+        return {
+            "invalid depth": "invalid_depth",
+            "Account changed during decision": "account_changed",
+            "Reflection unavailable before entry": "observer_unavailable",
+            "Grant mismatch": "grant_mismatch",
+            "insufficient fresh coverage": "coverage",
+            "position_mismatch": "account_changed",
+            "unreconciled book": "account_changed",
+            "pending risk": "risk_changed",
+        }.get(code, "invalid_input")
+    return "internal_error"
+
+
+def actionable(record):
+    return record.get("status") == "journaled" and (record.get("answer") or {}).get(
+        "action"
+    ) in ("enter", "resize", "exit")
+
+
 def describe(exc):
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
@@ -464,6 +531,45 @@ class Runner:
             raise ValueError("Unrelated evidence")
         self.acked.add(ref)
 
+    def trace(self, record, stage, reason, times, status=None):
+        from arm_a_decide import envelope
+
+        key = Path(os.environ["ARM_A_DECISION_KEY_FILE"]).read_bytes().strip()
+        body = {
+            "mandate": self.book.mandate,
+            "decision": record["event_id"],
+            "observed_ms": now(),
+            "stage": stage,
+            "reason": reason,
+            "times": times,
+            "http_status": status,
+        }
+        path = self.spool / self.book.agent / (record["parent_event_id"] + ".attempt")
+        atomic_json(path, envelope(self.book.agent, "attempt", body, key))
+
+    def sync_attempts(self):
+        from arm_a_decide import send
+
+        directory = self.spool / self.book.agent
+        for path in directory.glob("*.attempt"):
+            packet = read(path)
+            result = send(self.c, self.book.agent, "attempt", packet)
+            if result["parent_event_id"] != packet["json"]["decision"]:
+                raise ValueError("Unrelated attempt acknowledgement")
+            path.replace(path.with_suffix(".sent"))
+
+    def recover_attempts(self):
+        # Never re-execute a decision on restart or after a lost finish response.
+        for path in (self.spool / self.book.agent).glob("*.ack"):
+            if (
+                path.with_suffix(".attempt").exists()
+                or path.with_suffix(".sent").exists()
+            ):
+                continue
+            record = read(path)
+            if actionable(record) and record["mandate"] == self.book.mandate:
+                self.trace(record, "control", "interrupted", {})
+
     def journal(self):
         from arm_a_decide import flush
         from arm_a_publish import publish_execution
@@ -478,10 +584,20 @@ class Runner:
                             if not path.with_suffix(".ack").exists():
                                 record = flush(self.c, self.book.agent, path)
                                 write(path.with_suffix(".ack"), record)
+                                if actionable(record):
+                                    self.trace(record, "control", "interrupted", {})
                         finally:
                             self.decision_lock.release()
                 packets = list(self.book.pending())
-                self.pending = len(packets)
+                directory = self.spool / self.book.agent
+                self.pending = len(packets) + sum(
+                    1 for _ in directory.glob("*.attempt")
+                )
+                if not self.decision_lock.locked():
+                    self.pending += sum(
+                        not p.with_suffix(".ack").exists()
+                        for p in directory.glob("*.json")
+                    )
                 for packet in packets:
                     e = packet["event"]
                     self.publish(read(ARCHIVE / (e["risk"] + ".json")))
@@ -495,6 +611,8 @@ class Runner:
                     )
                     self.pending -= 1
                     self.journal_at = now()
+                self.sync_attempts()
+                self.pending = 0
                 self.sync_fault = ""
                 self.journal_at = now()
             except Exception as exc:  # noqa: BLE001 - isolate role failures and report only the category
@@ -517,14 +635,20 @@ class Runner:
             and not STOP.exists()
         )
 
-    def refresh(self, record, previous, timing, revision):
+    def refresh(self, record, previous, timing, revision, times=None):
         finished = record["finished_ms"]
         until = min(finished + timing["execution_ms"], record["answer"]["expires_ms"])
         while (
             now() < until and self.permitted() and self.status["revision"] == revision
         ):
             frame = read(FRAME)
-            stamp, _ = self.book._quote(frame, now(), record["answer"]["listing"])
+            try:
+                stamp, _ = self.book._quote(frame, now(), record["answer"]["listing"])
+            except ValueError as exc:
+                if str(exc) != "stale":
+                    raise
+                time.sleep(0.05)
+                continue
             if stamp <= finished:
                 time.sleep(0.05)
                 continue
@@ -540,8 +664,15 @@ class Runner:
                 raise ValueError("Reflection unavailable before entry")
             proof = self.book.preflight(frame, qualification(self.book), now())
             remember(frame)
-            self.publish(frame)
+            if times is None:
+                self.publish(frame)
+            else:
+                times.update(quote=stamp, validated=now())
             return state, frame, proof
+        if times is not None and (
+            not self.permitted() or self.status["revision"] != revision
+        ):
+            raise ValueError("control_changed")
         raise TimeoutError("Post-decision quote unavailable")
 
     def decide(self):
@@ -631,43 +762,157 @@ class Runner:
         )
         self.fault = ""
         print("decision", self.decision, record["event_id"], flush=True)
-        if (record.get("answer") or {}).get("action") not in (
-            "enter",
-            "resize",
-            "exit",
-        ) or not self.permitted():
-            return
-        if timing:
-            self.decision = "revalidating"
-            state, frame, proof = self.refresh(record, state, timing, revision)
-        grant = (
-            self.c.get(BASE + "grant/" + record["event_id"]).raise_for_status().json()
-        )
-        if (
-            grant["frame"] != frame["receipt"]["receipt_digest"]
-            or grant["proposal"] != read("experiment.json")["contract"]
-            or (basket and grant.get("listing") != record["answer"]["listing"])
-        ):
-            raise ValueError("Grant mismatch")
-        ctx = risk_context(b, state, frame, proof, grant)
-        intent = decision_intent(grant, ctx)
-        if (
-            not self.permitted()
-            or self.status["revision"] != revision
-            or now() >= proof["qualified_until"]
-        ):
-            return
-        write(
-            ARCHIVE / (intent.intent_id + ".input"), {"approval": grant, "context": ctx}
-        )
-        risk = paper_risk_receipt(
-            b.path, intent=intent, context=ctx, approval=grant, keys=b.keys, clock=now
-        )
-        remember(risk)
+        if actionable(record):
+            self.execute(record, state, frame, proof, timing, revision)
+
+    def guard(self, revision, deadline):
         if not self.permitted() or self.status["revision"] != revision:
-            raise ValueError("Paper control changed during reservation")
-        b.submit(intent, risk, now())
-        self.decision = "journaled"
+            raise ValueError("control_changed")
+        if now() >= deadline:
+            raise ValueError("deadline")
+
+    def validate_market(self, record, original, current, state, timing):
+        b = self.book
+        listing = record["answer"]["listing"]
+        stamp, view = b._quote(current, now(), listing)
+        if stamp <= record["finished_ms"]:
+            raise ValueError("stale")
+        if head(b)["event_id"] != state["event_id"]:
+            raise ValueError("account_changed")
+        data = original["receipt"]["result"]
+        _, anchor = b._validated_quote(data, data["as_of"], listing)
+        if abs(record["answer"]["target_signed_cents"]) > abs(
+            D(state["quantity"]) * D(anchor["markPrice"]) * 100
+        ):
+            check_drift(anchor, view, timing["max_drift_bps"])
+            env = member(b.env, listing.split(":")[-1])
+            competency.market_check(view, env, b.terms["paper_risk"]["divergence_bps"])
+        if b.exp.get("competency_revision"):
+            exam = qualification(b)
+            b.validation_expiry(exam, now())
+            if listing.split(":")[-1] not in exam["validation"]["body"]["evidence"]:
+                raise ValueError("unqualified_symbol")
+        return stamp
+
+    def execute(self, record, state, original, proof, timing, revision):
+        b = self.book
+        stage, reason, status, times = "control", "interrupted", None, {}
+        frame = original
+        deadline = record["answer"]["expires_ms"]
+        url = BASE + "grant/" + record["event_id"]
+        try:
+            self.guard(revision, deadline)
+            if original["receipt"]["receipt_digest"] != record["evidence"][0]:
+                raise ValueError("Grant mismatch")
+            if timing:
+                deadline = min(deadline, record["finished_ms"] + timing["execution_ms"])
+                self.decision = "revalidating"
+                times["refresh"] = now()
+                for retry in range(2):
+                    stage = "refresh"
+                    state, frame, proof = self.refresh(
+                        record, state, timing, revision, times
+                    )
+                    self.validate_market(record, original, frame, state, timing)
+                    stage = "grant"
+                    payload = gzip.compress(
+                        json.dumps(
+                            frame | {"registered_by": "arm-a-coverage"},
+                            separators=(",", ":"),
+                        ).encode(),
+                        compresslevel=1,
+                    )
+                    self.guard(revision, deadline)
+                    times["requested"] = now()
+                    response = self.c.post(
+                        url,
+                        content=payload,
+                        headers={"Content-Type": "application/octet-stream"},
+                        timeout=max(0.001, (deadline - now()) / 1000),
+                    )
+                    try:
+                        grant = response.raise_for_status().json()
+                        break
+                    except httpx.HTTPStatusError as exc:
+                        if retry or rejection(exc) != "superseded":
+                            raise
+                        times.pop("requested")
+            else:
+                stage = "grant"
+                times["requested"] = now()
+                grant = self.c.get(url).raise_for_status().json()
+            times["granted"] = now()
+            if (
+                grant["frame"] != frame["receipt"]["receipt_digest"]
+                or grant["proposal"] != read("experiment.json")["contract"]
+                or grant["parent"] != record["event_id"]
+                or grant["intent_id"] != record["intent_id"]
+                or (
+                    len(b.symbols) > 1
+                    and grant.get("listing") != record["answer"]["listing"]
+                )
+            ):
+                raise ValueError("Grant mismatch")
+            self.acked.add(grant["frame"])
+            stage = "recheck"
+            deadline = min(deadline, grant["deadline_ms"], proof["qualified_until"])
+            self.guard(revision, deadline)
+            if timing:
+                latest = self.validate_market(
+                    record, original, read(FRAME), state, timing
+                )
+                if latest < times["quote"]:
+                    raise ValueError("stale")
+            ctx = risk_context(b, state, frame, proof, grant)
+            intent = decision_intent(grant, ctx)
+            times["checked"] = now()
+            stage = "risk"
+            write(
+                ARCHIVE / (intent.intent_id + ".input"),
+                {"approval": grant, "context": ctx},
+            )
+            self.guard(revision, deadline)
+            risk = paper_risk_receipt(
+                b.path,
+                intent=intent,
+                context=ctx,
+                approval=grant,
+                keys=b.keys,
+                clock=now,
+            )
+            times["risk"] = now()
+            remember(risk)
+            stage = "submit"
+            try:
+                self.guard(revision, deadline)
+            except ValueError:
+                # Never leave an accepted reservation unjournaled after a pause.
+                # Wait out the signed TTL so submit can only emit expired or veto.
+                expiry = risk["receipt"]["result"]["expires_ms"]
+                while now() < expiry:
+                    time.sleep(0.02)
+                b.submit(intent, risk, now(), observation=original)
+                times["submitted"] = now()
+                raise
+            event = b.submit(intent, risk, now(), observation=original)
+            times["submitted"] = now()
+            reason = event["kind"]
+            self.decision = "journaled"
+        except Exception as exc:
+            reason = rejection(exc)
+            if isinstance(exc, httpx.HTTPStatusError):
+                status = exc.response.status_code
+            if reason in {
+                "internal_error",
+                "storage_error",
+                "invalid_input",
+                "transport_error",
+                "grant_mismatch",
+            }:
+                raise
+            self.decision = "waiting"
+        finally:
+            self.trace(record, stage, reason, times, status)
 
     def loop(self):
         next_at = 0
@@ -709,6 +954,7 @@ class Runner:
                     next_at = started + self.book.terms["review_seconds"] * 1000
 
     def serve(self):
+        self.recover_attempts()
         threads = [
             threading.Thread(target=f, daemon=True) for f in (self.journal, self.loop)
         ]

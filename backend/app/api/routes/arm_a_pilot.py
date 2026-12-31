@@ -441,7 +441,7 @@ class ObservedWake(Contract):
     observation: QuantitativeReceiptCreate
 
 
-def unpack(data):
+def unpack(data, schema=ObservedWake):
     try:
         if len(data) > 4 * 1024**2:
             raise ValueError("Compressed frame too large")
@@ -449,7 +449,7 @@ def unpack(data):
             raw = f.read(16 * 1024**2 + 1)
         if len(raw) > 16 * 1024**2:
             raise ValueError("Frame too large")
-        return ObservedWake.model_validate_json(raw)
+        return schema.model_validate_json(raw)
     except (ValueError, EOFError, OSError, zlib.error) as exc:
         raise HTTPException(422, "Invalid observation") from exc
 
@@ -486,6 +486,33 @@ def wake(
     finally:
         db.info.pop("pilot_observation", None)
     return event | {"digest": ref}
+
+
+@router.post("/grant/{decision}", dependencies=workers)
+def observed_grant(
+    decision: UUID,
+    db: DB,
+    digest: str = Depends(worker),
+    data: bytes = Body(media_type="application/octet-stream"),
+):
+    """Publish and bind one verified latest frame in one round trip."""
+    m = configured(db, digest)
+    running(db, m)
+    obs = unpack(data, QuantitativeReceiptCreate)
+    if obs.receipt.milestone != "ARM-A-002" or obs.registered_by != "arm-a-coverage":
+        raise HTTPException(409, "Observation rejected")
+    try:
+        receipt = shared_receipt(db, obs)
+    except QuantitativeReceiptConflict as exc:
+        raise HTTPException(409, "Observation rejected") from exc
+    ref = receipt.receipt_digest
+    # Persist the signed evidence before the independent SQLite grant can bind it.
+    db.commit()
+    db.info["pilot_observation"] = (ref, Frame.model_validate(obs.receipt.result))
+    try:
+        return arm_a.paper_input(m.agent_id, db, decision)
+    finally:
+        db.info.pop("pilot_observation", None)
 
 
 @router.get("/grant/{decision}", dependencies=workers)

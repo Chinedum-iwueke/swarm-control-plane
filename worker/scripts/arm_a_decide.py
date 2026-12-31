@@ -15,7 +15,7 @@ from uuid import UUID
 
 import httpx
 from disc010_publish import atomic_json
-from disc010_reason import ChildFailure, structured_call
+from disc010_reason import ChildFailure, process_started, structured_call
 
 from swarm_worker.model_lane import model_call_allowed, provider_key
 
@@ -226,6 +226,7 @@ def run(client, root: Path, agent, account, key):
             "observed_ms": now_ms(),
             "answer": None,
             "outcome": "interrupted",
+            "starts": {},
         }
         # Durable spent marker before the provider call. A crash spends the slot.
         atomic_json(path, envelope(agent, "finish", body, key))
@@ -234,6 +235,15 @@ def run(client, root: Path, agent, account, key):
             os.fsync(fd)
         finally:
             os.close(fd)
+        role = "decision"
+
+        def started():
+            stamp = now_ms()
+            body["starts"][role] = stamp
+            body["observed_ms"] = stamp
+            atomic_json(path, envelope(agent, "finish", body, key))
+
+        token = process_started.set(started)
         try:
             if not (
                 os.getenv("SWARM_AGENT_TOKEN")
@@ -275,6 +285,7 @@ def run(client, root: Path, agent, account, key):
                     atomic_json(path, envelope(agent, "finish", body, key))
                     evidence = dict(public, original=answer)
                     stages["review_start_ms"] = now_ms()
+                    role = "critic"
                     review = call(
                         evidence,
                         min(
@@ -288,6 +299,7 @@ def run(client, root: Path, agent, account, key):
                     stages["review_ms"] = now_ms()
                     body["answer"]["review"] = review
                     atomic_json(path, envelope(agent, "finish", body, key))
+                    role = "revision"
                     final = call(
                         dict(evidence, review=review),
                         context["deadline_ms"],
@@ -310,6 +322,8 @@ def run(client, root: Path, agent, account, key):
             body.update(outcome="timeout")
         except (ValueError, OSError, KeyError):
             body.update(outcome="invalid")
+        finally:
+            process_started.reset(token)
         body.update(observed_ms=now_ms())
         atomic_json(path, envelope(agent, "finish", body, key))
         return flush(client, agent, path)

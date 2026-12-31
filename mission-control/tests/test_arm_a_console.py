@@ -29,6 +29,7 @@ const recorded=[];
 const agents=Array.from({length:5},(_,i)=>({
   agent_id:"a"+i,slot:i+1,mandate:"m"+i,identity:"test"+i,configured:true,online:true,active:true,
   revision:i+10,action:"start",state:"active",health:{competency_ok:true,specs_until:900000,quote_ms:1000,watchdog:true,journal:true,capacity:true,revision:i+10,quantity:"0"},
+  activity:{counts:{launches:5,critics:1,unknown_usage:1,missing_traces:2,valid:3},latency_ms:{grant:{n:1,p50:246,p95:246}},outcomes:{journaled:3},rejections:{drift:1},last:{observed_ms:1000,stage:"grant",reason:"drift",http_status:409}},
   now_ms:1234,end_ms:5000,max_age:5000,calls:2,limit:10,episodes:["e"+i],margin:{},veto_reasons:[],universe:["BTC"],coverage:["BTC"],reviews:{pending:1}
 }));
 window.confirm=()=>true;
@@ -74,6 +75,9 @@ window.addEventListener("error",e=>document.title=e.message);
 const wait=()=>new Promise(r=>setTimeout(r,40));
 (async()=>{
   await wait();
+  for(const value of ["5 recorded Codex starts","1 critic starts","HTTP 409","drift","246","2 proposals without a trace","Finishes without launch telemetry · 1"]){
+    if(!document.querySelector("#paper-activity").textContent.includes(value))throw Error("activity "+value);
+  }
   if(!document.querySelector("#paper-health").textContent.includes("Valid until"))throw Error("specification health");
   document.querySelector("#paper-policies").open=true;
   await wait();

@@ -17,6 +17,7 @@
     <p id="paper-state" role="status">Connecting to VM2…</p>
     <div class="metric-row" id="paper-health"></div>
     <p id="paper-account"></p>
+    <section id="paper-activity" aria-label="Decision activity"></section>
   `);
   document.getElementById("paper-message").insertAdjacentHTML("beforebegin", `
     <p class="heading-context">Pause blocks new decisions. Protection stays active. Drain requests a protective exit and retires this mandate. Emergency Stop locks this mandate and requests a protective exit on fresh depth.</p>
@@ -118,9 +119,50 @@
     const h=s.health||{};
     return h.competency_ok==null || (h.competency_ok && h.specs_until>s.now_ms);
   }
+  function activity(s) {
+    const panel=el("activity"), a=s?.activity;
+    panel.replaceChildren();
+    if(!a)return;
+    const c=a.counts;
+    panel.append(node("strong","Decision activity"),
+      node("p",[c.scans+" scans",c.wakes+" review triggers",c.reservations+" reservations",
+      c.finishes+" finishes",c.valid+" valid decisions",c.abstentions+" abstentions",
+      c.entries+" entries proposed",c.proposals+" order proposals"].join(" · ")),
+      node("p",[c.launches+" recorded Codex starts",c.critics+" critic starts",
+        c.revisions+" reconsiderations started",c.challenges+" challenges completed",
+        c.unknown_usage?"Finishes without launch telemetry · "+c.unknown_usage:"",
+        c.unfinished?c.unfinished+" unfinished reservations":""].filter(Boolean).join(" · ")),
+      node("p",[c.attempts+" recorded attempts",c.grant_requests+" decisions sent for grant",c.grants+" grants received",
+        c.grant_denials+" grant denials",c.vetoes+" execution vetoes",
+        c.fills+" fills including partials and exits",c.closes+" closes",
+        c.missing_traces?c.missing_traces+" proposals without a trace":"",
+        c.unconfirmed_submissions?c.unconfirmed_submissions+" submissions awaiting journal":""].filter(Boolean).join(" · ")));
+    for(const [name,entries] of [["Decision outcomes",a.outcomes],["Rejections and stops",a.rejections],["Risk reasons",s.risk_reasons||{}]]){
+      if(Object.keys(entries).length)panel.append(node("p",name+" · "+Object.entries(entries).map(([k,v])=>label(k)+" "+v).join(" · ")));
+    }
+    if(a.last)panel.append(node("p",[s.online?"Latest attempt":"Historical attempt",stamp(a.last.observed_ms),
+      a.last.stage,a.last.reason,a.last.http_status?"HTTP "+a.last.http_status:"",
+      a.consecutive_failures>=3?a.consecutive_failures+" consecutive infrastructure failures":""].filter(Boolean).join(" · ")));
+    if(!Object.keys(a.latency_ms).length)return;
+    const details=node("details"), table=node("table"), header=node("tr");
+    details.append(node("summary","Stage latency and quote age"));
+    table.className="paper-fleet";
+    for(const title of ["Stage","Samples","Median (ms)","P95 (ms)"])header.append(node("th",title));
+    table.append(header);
+    for(const [key,t] of Object.entries(a.latency_ms)){
+      const row=node("tr");
+      for(const value of [key.replaceAll("_"," "),t.n,t.p50,t.p95])row.append(node("td",value));
+      table.append(row);
+    }
+    details.open=Boolean(panel.dataset.open);
+    details.ontoggle=()=>{if(details.open)panel.dataset.open="1";else delete panel.dataset.open;};
+    details.append(table);panel.append(details);
+  }
   function render(data) {
     const a = data.aggregate;
-    el("total").textContent = [data.agents.length+"/5 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" vetoes",a.pending+" reviews"].join(" · ");
+    el("total").textContent = [data.agents.length+"/5 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" risk vetoes",a.pending+" reviews"].join(" · ");
+    if(a.activity?.finishes!=null)el("total").textContent+=" · "+a.activity.valid+" valid decisions · "+a.activity.launches+" recorded Codex starts · "+a.activity.fills+" fills · "+a.activity.closes+" closes";
+    if(a.activity?.unknown_usage)el("total").textContent+=" · incomplete launch telemetry";
     if(a.reported_books) el("total").textContent+=" · "+a.reported_books+" journaled books · "+a.open_books+" open · "+a.realized_net+" net USDT · "+a.fees+" fees";
     if (!selected) selected = (data.agents.find(x=>x.configured) || data.agents[0])?.agent_id;
     current = data.agents.find(x=>x.agent_id===selected);
@@ -140,6 +182,7 @@
       b.onclick=()=>command(action,targets);
     }
     const s=current, h=s?.health||{}, age=s?.now_ms-h.quote_ms;
+    activity(s);
     const ready = !busy && s?.configured && s?.mandate && !["stop","drain"].includes(s.action);
     button("start").disabled=!ready || !qualified(s) || !s.active || !s.online || h.halt || !h.watchdog || !h.journal || s.calls>=s.limit || s.action==="start";
     button("pause").disabled=!ready || s.action!=="start";
@@ -148,7 +191,7 @@
     el("name").textContent=s ? s.identity+" · "+(s.cohort||"standby") : "No selected agent";
     el("state").textContent=!s?.mandate ? "Standby · No approved mandate" :
       [s.state==="expired"?"Mandate expired":s.state,s.configured?"Requested "+s.action:"No configured worker",
-       s.online&&h.revision!==s.revision?"Awaiting VM1 acknowledgement":"",h.halt||h.fault,
+       s.online&&h.revision!==s.revision?"Awaiting VM1 acknowledgement":"",s.online?(h.halt||h.fault):(h.halt||h.fault?"Last heartbeat · "+(h.halt||h.fault):""),
        "Window ends "+new Date(s.end_ms).toISOString()].filter(Boolean).join(" · ");
     el("health").replaceChildren(...(!s?.mandate ? [] : [
       ...(h.competency_ok==null?[]:[
@@ -194,6 +237,7 @@
     } catch {
       if(generation!==version)return;
       el("state").textContent="VM2 disconnected · last snapshot unverified";
+      activity(null);
       el("health").replaceChildren();
       el("roster").replaceChildren();
       el("total").textContent="Roster unavailable";
@@ -280,6 +324,10 @@
           e?[e.listing,"Position "+e.quantity,Number(e.fill_quantity)?e.fill_quantity+" at "+e.fill_price:"","Fee "+e.fee,"Net "+e.net,e.halt]:
           p?[p.assessment,p.follow_up,...p.unresolved]:[r.listings?.join(", "),r.reason,r.reasons?.join(", "),r.verdict,r.failure,r.fill_price,r.wake];
         line.append(node("p",detail.filter(Boolean).join(" · ")));
+        if(r.gate)line.append(node("p",[r.listing,r.gate,r.http_status?"HTTP "+r.http_status:"",
+          ...Object.entries(r.times).map(([k,v])=>k+" "+stamp(v))].filter(Boolean).join(" · ")));
+        if(e?.gate)line.append(node("p","Watchdog veto · "+e.gate));
+        if(r.starts)line.append(node("p",Object.entries(r.starts).map(([k,v])=>k+" started "+stamp(v)).join(" · ")));
         if(a?.allocation_case)line.append(node("p","Target "+a.target_signed_cents+" cents · "+a.allocation_case+" · "+a.risk_plan+" · Estimated downside "+a.downside_usdt_cents+" cents"));
         if(e?.valuation)line.append(node("p","Mark "+e.valuation.mark+" · Maintenance rate "+e.valuation.maintenance_rate));
         if(r.stage==="Risk" && r.metrics)line.append(node("p",[sizing(r.sizing),"Initial margin "+(r.metrics.initial_margin??"unknown"),"Maintenance "+(r.metrics.maintenance??"unknown"),"Headroom "+(r.metrics.headroom??"unknown"),"Frame "+(r.frame||"missing")].filter(Boolean).join(" · ")));
