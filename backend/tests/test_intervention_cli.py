@@ -15,6 +15,24 @@ cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
 
 
+def test_controller_rejected_representation_requires_receipt(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ROOT", tmp_path / "sessions")
+    task = str(uuid4())
+    target = dict(id=task, status="succeeded", binding_scope="discovery",
+                  discovery_stage="representation", cycle_id=str(uuid4()), mandate_id=str(uuid4()),
+                  cycle_digest="a"*64, mandate_digest="b"*64, plan_digest="c"*64)
+    monkeypatch.setattr(cli, "request", lambda path: target)
+    (tmp_path / "example.py").touch()
+    with pytest.raises(ValueError, match="Unexpected task"):
+        cli.begin(task, ["example.py"])
+    target["handoff_rejection"] = "d"*64
+    assert cli.begin(task, ["example.py"])["target"] == target
+    target["discovery_stage"] = "hypothesis"
+    with pytest.raises(ValueError, match="Unexpected task"):
+        cli.begin(task, ["example.py"])
+
+
 def test_ssh_preserves_loopback_and_keeps_report_off_command_line(monkeypatch):
     from types import SimpleNamespace
 

@@ -1096,7 +1096,8 @@ def _bounded_context(db: Session, mandate: AlphaResearchMandate) -> dict:
     from app.contracts.research_availability import availability_snapshot
     # New visibility must never mutate the mandate's admitted execution bindings.
     latest_catalog = lake_inventory_summary(db) if catalog_binding else catalog
-    data_availability = availability_snapshot(_dataset_inventory(mandate), latest_catalog, catalog)
+    data_availability = availability_snapshot(_dataset_inventory(mandate), latest_catalog, catalog,
+                                              source_commit=mandate.specification["bulletproof_source_commit"])
     research_memory = _recent_research_memory(db)
     research_memory["verified_publications"] = recent_lessons(db)
     research_memory["operator_check_reminders"] = correction_reminders(db)
@@ -1145,6 +1146,7 @@ def _bounded_context(db: Session, mandate: AlphaResearchMandate) -> dict:
         "method_design_policy": {
             "version": 1,
             "discovery_reasoning_version": 1,
+            "reminder_assessment_version": 1,
             "discovery_programs": list(discovery_reasoning.PROGRAMS),
             "discovery_choice_paths": list(discovery_reasoning.PATHS),
             "require_choice_classification": True,
@@ -1376,23 +1378,29 @@ def retry_invalid_discovery_stage(
         )
     recovery_context = deepcopy(contract.get("context", {}))
     if stage == "representation" and not failed_recovery:
-        rejection = db.scalar(
-            select(AlphaDiscoveryEvent)
+        # Legacy retries carried only the last error. Recover the whole cycle's
+        # rejection chain from the controller, not from model-supplied text.
+        findings = db.scalars(
+            select(AlphaDiscoveryEvent.payload)
             .where(
+                AlphaDiscoveryEvent.mandate_id == mandate.id,
                 AlphaDiscoveryEvent.cycle_id == cycle.id,
                 AlphaDiscoveryEvent.event_type == "representation_output_rejected",
             )
-            .order_by(AlphaDiscoveryEvent.sequence.desc())
-            .limit(1)
-        )
-        if rejection is None:
+            .order_by(AlphaDiscoveryEvent.sequence)
+        ).all()
+        if not findings or findings[-1].get("task_id") != str(previous.id):
             raise HTTPException(
                 409,
                 "Representation recovery requires its retained validation failure.",
             )
         recovery_context["recovery_feedback"] = {
             "previous_task_id": str(previous.id),
-            "validation_error": rejection.payload.get("detail", "")[:2000],
+            "validation_error": findings[-1]["detail"][:2000],
+            "validation_history": [
+                {"task_id": item["task_id"], "error": item["detail"][:2000]}
+                for item in findings
+            ],
             "correction_requirements": [
                 "preserve the frozen hypothesis and metadata-only selection boundary",
                 "return a complete plan that validates against the supplied schema",
@@ -1460,10 +1468,17 @@ def _automatically_correct_invalid_representation(
         return False
     contract = previous.input_contract or {}
     recovery_context = deepcopy(contract.get("context", {}))
+    prior = recovery_context.get("recovery_feedback") or {}
+    history = prior.get("validation_history", [])
+    # A predecessor created before history tracking has only its last rejection.
+    if not history and prior.get("previous_task_id") and prior.get("validation_error"):
+        history = [{"task_id": prior["previous_task_id"], "error": prior["validation_error"]}]
     recovery_context["recovery_feedback"] = {
         "previous_task_id": str(previous.id),
         "validation_error": detail[:2000],
+        "validation_history": [*history, {"task_id": str(previous.id), "error": detail[:2000]}],
         "correction_requirements": [
+            "recheck every validation_history finding against the complete revised output",
             "preserve the frozen hypothesis and metadata-only selection boundary",
             "return one complete schema-valid plan for every frozen candidate",
             "preserve instruments and basket members in the same declared order",
@@ -1715,6 +1730,7 @@ def recover_data_admission(
     admission.failure = {}
     admission.completed_at = None
     candidate.disposition = "awaiting_data_admission"
+    candidate.reason_codes = [r for r in candidate.reason_codes if r != "selected_panel_admission_failed"]
     cycle.status = "awaiting_data_admission"
     cycle.phase = "data_admission"
     cycle.next_action = "await_selected_panel_admission"
@@ -3033,6 +3049,15 @@ def _recover_resumed_stage(db: Session, mandate, cycle) -> bool:
     return True
 
 
+def _mark_admission_failed(candidate):
+    if candidate.disposition == "awaiting_data_admission":
+        candidate.disposition = "admission_failed"
+        candidate.reason_codes = [
+            *(r for r in candidate.reason_codes if r != "data_admission_required"),
+            "selected_panel_admission_failed",
+        ]
+
+
 def _reconcile_data_admissions(
     db: Session,
     mandate: AlphaResearchMandate,
@@ -3068,7 +3093,10 @@ def _reconcile_data_admissions(
         )
         if admission is None:
             raise HTTPException(409, "Candidate admission ledger is missing.")
-        if admission.status in {"admitted", "failed"}:
+        if admission.status == "failed":
+            _mark_admission_failed(candidate)
+            continue
+        if admission.status == "admitted":
             continue
         task = db.get(Task, admission.task_id)
         if task is None:
@@ -3081,6 +3109,11 @@ def _reconcile_data_admissions(
             admission.status = "failed"
             admission.failure = task.failure or {"category": "admission_task_failed"}
             admission.completed_at = now()
+            _mark_admission_failed(candidate)
+            _event(db, mandate, "candidate_data_admission_failed", {
+                "candidate_id": str(candidate.id), "task_id": str(task.id),
+                "scientific_rejection": False, "execution_authority": False,
+            }, cycle)
             continue
         document = task.result.get("summary", {}).get("alpha_data_admission", {})
         catalog = admission_authority(db, mandate.specification, candidate.document["data"])
@@ -3834,7 +3867,7 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
                     _event(db, mandate, "discovery_candidate_awaiting_data", {
                         "candidate": candidate, "assessment": assessment,
                         "owner": "data_admission",
-                        "recovery_condition": "A new registered inventory and content admission must demonstrate the missing inputs; reconsider in a new cycle without rewriting this snapshot.",
+                        "recovery_condition": "Require native verification support at the approved source and inventory evidence for each field; reconsider in a new cycle without rewriting this snapshot.",
                         "representation_skipped": True,
                     }, cycle)
         raw = available

@@ -49,9 +49,17 @@ class ObservationUse(BaseModel):
     test_implication: str = Field(min_length=20, max_length=500)
 
 
+class ReminderAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    decision: Literal["applied", "not_applicable", "unresolved"]
+    rationale: str = Field(min_length=20, max_length=500)
+    implication: str = Field(min_length=20, max_length=500)
+
+
 class Contrast(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     program: str
+    reminder_use: dict[str, ReminderAssessment] | None = Field(default=None, min_length=1, max_length=7)
     claim_scope: Literal["prediction_only"] | None = None
     rival_index: int = Field(ge=0)
     falsifier_index: int = Field(ge=0)
@@ -81,6 +89,12 @@ def bind_reasoning(candidate, context):
         ) from exc
     if contrast.program not in PROGRAMS:
         raise ValueError("unknown discovery program")
+    reminders = []
+    if context["method_design_policy"].get("reminder_assessment_version") == 1:
+        reminders = context.get("recent_research_memory", {}).get("operator_check_reminders", [])
+    checks = {item["check"] for item in reminders}
+    if len(checks) != len(reminders) or set(contrast.reminder_use or {}) != checks:
+        raise ValueError("assess exactly the delivered operator reminders")
     lessons = {item["pin"]: item for item in context.get("reviewed_observations", [])}
     uses = contrast.observation_use or []
     if len(uses) != len(lessons) or {u.pin for u in uses} != set(lessons):
@@ -200,6 +214,9 @@ def bind_reasoning(candidate, context):
         "execution_authority": False,
         "revision_rule": "Prospective choices may change only with justification and fresh review. Preserve external constraints and frozen history.",
     }
+    if reminders:
+        # Bind report identities from the frozen input, never from the author or a newer pool.
+        record["reminder_lineage"] = reminders
     if uses:
         record["observation_lineage"] = [
             {k: lessons[use.pin][k] for k in ("pin", "trial", "checkpoint",

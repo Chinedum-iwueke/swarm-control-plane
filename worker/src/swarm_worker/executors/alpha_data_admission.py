@@ -19,6 +19,19 @@ class AlphaDataAdmissionError(RuntimeError):
     """Selected-panel admission failed closed."""
 
 
+def _invalid_input(code, stderr):
+    if code == 65:
+        return True
+    if code != 1:
+        return False
+    # Legacy native producers emitted a generic exit code for unsupported fields.
+    with stderr.open("rb") as stream:
+        stream.seek(max(0, stderr.stat().st_size - 512))
+        return stream.read().rstrip().endswith(
+            b"ValueError: coverage needs a field-specific availability verifier for non-OHLCV fields"
+        )
+
+
 class AlphaDataAdmissionExecutor:
     def __init__(
         self,
@@ -111,6 +124,7 @@ class AlphaDataAdmissionExecutor:
                     )
         ended_at = datetime.now(UTC)
         success = process.returncode == 0 and output.is_file()
+        invalid = contract.feasibility_evidence is None and _invalid_input(process.returncode, stderr_path)
         document = json.loads(output.read_text(encoding="utf-8")) if success else {}
         step = StepExecutionResult(
             name="native-requirements-feasibility" if contract.feasibility_evidence is not None else "native-selected-panel-admission",
@@ -134,11 +148,13 @@ class AlphaDataAdmissionExecutor:
             total_duration_seconds=step.duration_seconds,
             steps=[step],
             success=success,
-            termination_reason=None if success else ("native_requirements_feasibility_failed" if contract.feasibility_evidence is not None else "alpha_data_admission_failed"),
+            termination_reason=None if success else (
+                "native_requirements_feasibility_failed" if contract.feasibility_evidence is not None
+                else "admission_validation_rejected" if invalid else "alpha_data_admission_failed"),
             worker_version=__version__,
             artifacts=[output.relative_to(workspace.plan.attempt_directory).as_posix()]
             if output.is_file()
             else [],
-            retryable=not success and contract.feasibility_evidence is None,
+            retryable=not success and not invalid and contract.feasibility_evidence is None,
             summary={"native_requirements_feasibility" if contract.feasibility_evidence is not None else "alpha_data_admission": document} if success else {},
         )

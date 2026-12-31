@@ -9,6 +9,26 @@ from app.services import research_learning as learning
 from fastapi import HTTPException
 
 
+def test_reminder_followup_excludes_siblings_and_unrelated_checks():
+    db = MagicMock()
+    source = dict(source_candidate_id=str(uuid4()), source_candidate_digest="1"*64,
+                  discovery_candidate_id=str(uuid4()), discovery_candidate_digest="2"*64)
+    check = "verify_field_availability"
+    record = dict(record_digest="3"*64, reminder_lineage=[dict(check=check, operator_report_digest="4"*64)],
+                  contrast={"reminder_use": {check: {"decision": "unresolved"}}})
+    db.get.return_value = NS(candidate_digest="2"*64,
+        document={"scientific_design_evidence": {"discovery_reasoning": record}})
+    payload = dict(source, discovery_check=check)
+    events = [NS(event_digest="5"*64, payload=payload),
+              NS(event_digest="6"*64, payload=dict(payload, source_candidate_id=str(uuid4()))),
+              NS(event_digest="7"*64, payload=dict(payload, discovery_check="verify_delivery_capacity"))]
+    result = learning._reminder_followup(db, [source], events)
+    assert result["assessments_with_repeat_reports"] == 1
+    assert result["assessments"][0]["same_check_reports"] == ["5"*64]
+    db.get.return_value.candidate_digest = "8"*64
+    assert not learning._reminder_followup(db, [source], events)["assessments"]
+
+
 def test_recall_does_not_credit_an_undelivered_or_duplicate_result():
     lesson = {"lesson_digest": "a" * 64}
     context = {"recent_research_memory": {"verified_publications": [lesson]}}

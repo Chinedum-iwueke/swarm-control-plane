@@ -898,7 +898,8 @@ def test_failed_data_admission_recovery_reuses_exact_successful_task(monkeypatch
         id=uuid4(),
         cycle_id=cycle.id,
         candidate_digest="d" * 64,
-        disposition="awaiting_data_admission",
+        disposition="admission_failed",
+        reason_codes=["selected_panel_admission_failed"],
         document={"data": {}},
     )
     task = SimpleNamespace(
@@ -944,6 +945,8 @@ def test_failed_data_admission_recovery_reuses_exact_successful_task(monkeypatch
     result = recover_data_admission(db, mandate, payload)
 
     assert result is cycle
+    assert candidate.reason_codes == []
+    assert candidate.disposition == "awaiting_data_admission"
     assert cycle.status == "awaiting_data_admission"
     assert cycle.phase == "data_admission"
     assert admission.status == "queued"
@@ -992,11 +995,14 @@ def test_invalid_representation_retry_supersedes_output_without_rewriting_histor
     replacement = SimpleNamespace(id=uuid4())
     rejection = SimpleNamespace(
         payload={
+            "task_id": str(previous.id),
             "detail": "rolling window is outside the bounded range",
         }
     )
     db = MagicMock()
-    db.scalar.side_effect = [cycle, rejection]
+    db.scalar.return_value = cycle
+    first = {"task_id": str(uuid4()), "detail": "invalid initial classification"}
+    db.scalars.return_value.all.return_value = [first, rejection.payload]
     db.get.return_value = previous
     create_task = MagicMock(return_value=replacement)
     event = MagicMock()
@@ -1020,6 +1026,10 @@ def test_invalid_representation_retry_supersedes_output_without_rewriting_histor
     assert replacement_context["recovery_feedback"] == {
         "previous_task_id": str(previous.id),
         "validation_error": "rolling window is outside the bounded range",
+        "validation_history": [
+            {"task_id": first["task_id"], "error": first["detail"]},
+            {"task_id": str(previous.id), "error": rejection.payload["detail"]},
+        ],
         "correction_requirements": [
             "preserve the frozen hypothesis and metadata-only selection boundary",
             "return a complete plan that validates against the supplied schema",
@@ -1029,6 +1039,14 @@ def test_invalid_representation_retry_supersedes_output_without_rewriting_histor
     }
     assert create_task.call_args.kwargs["task_number"].startswith("A4-example-001-R-R")
     assert event.call_args.args[2] == "invalid_discovery_stage_superseded"
+    cycle.status = "needs_attention"
+    cycle.next_action = "review_invalid_representation_output"
+    cycle.representation_task_id = previous.id
+    db.scalars.return_value.all.return_value = [first]
+    with pytest.raises(Exception) as exc:
+        retry_invalid_discovery_stage(db, mandate, payload)
+    assert exc.value.status_code == 409
+    create_task.assert_called_once()
 
 
 def test_invalid_representation_is_automatically_corrected_with_bounded_feedback(
@@ -1079,6 +1097,21 @@ def test_invalid_representation_is_automatically_corrected_with_bounded_feedback
     )
     assert create_task.call_args.kwargs["task_number"] == "A4-example-003-R-A1"
     assert event.call_args.args[2] == "invalid_representation_automatically_superseded"
+    replacement.input_contract = {"context": context}
+    replacement.result = {"summary": {"invalid": True}}
+    replacement.task_number = create_task.call_args.kwargs["task_number"]
+    db.scalar.return_value = 1
+    assert _automatically_correct_invalid_representation(
+        db, mandate, cycle, replacement, "citation outside context"
+    )
+    feedback = create_task.call_args.args[4]["recovery_feedback"]
+    assert feedback["validation_history"] == [
+        {"task_id": str(previous.id), "error": "basket member order must match instruments"},
+        {"task_id": str(replacement.id), "error": "citation outside context"},
+    ]
+    assert len(context["recovery_feedback"]["validation_history"]) == 1
+    db.scalar.return_value = 2
+    assert not _automatically_correct_invalid_representation(db, mandate, cycle, replacement, "again")
 
 
 def test_non_retryable_discovery_failure_does_not_clone_unchanged_work():
@@ -3071,6 +3104,29 @@ def test_candidate_gate_accepts_predictive_available_question_and_rejects_instru
     )
     reasons, _ = _candidate_reasons(instruction, cycle, mandate, [])
     assert "imperative_or_operational_instruction" in reasons
+
+
+def test_coverage_capabilities_are_source_bound(monkeypatch):
+    from app.contracts.research_availability import availability_snapshot, assess_request
+    panels = [dict(venue="bybit", instruments=["ABC"], timeframe="1m", rows=1000,
+                   dataset_digest="c"*64, output_columns=["close", "index_close", "funding_rate"])]
+    data = dict(instruments=["ABC"], venue="bybit", timeframe="1m", required_fields=["ABC__index_close"])
+    monkeypatch.setenv("ALPHA_INDEX_COVERAGE_COMMITS", "a"*40)
+    def assess(commit, fields=data):
+        snap = availability_snapshot(panels, {}, {}, source_commit=commit)
+        return assess_request(snap, fields)
+    assert assess("b"*40)["status"] == "await_data"
+    assert assess("a"*40)["status"] == "eligible_for_admission"
+    assert assess("a"*40, dict(data, required_fields=["funding_rate"]))["status"] == "await_data"
+
+
+def test_failed_admission_closes_pending_projection():
+    from app.services.alpha_discovery import _mark_admission_failed
+    candidate = SimpleNamespace(disposition="awaiting_data_admission", reason_codes=["data_admission_required"])
+    _mark_admission_failed(candidate)
+    _mark_admission_failed(candidate)
+    assert candidate.disposition == "admission_failed"
+    assert candidate.reason_codes == ["selected_panel_admission_failed"]
 
 
 def test_manifest_visible_basket_waits_for_content_admission():

@@ -94,7 +94,7 @@ def begin(task, files):
     if target.get("binding_scope") == "discovery":
         valid = (target.get("status") == "failed" or (
             target.get("status") == "succeeded"
-            and target.get("discovery_stage") == "intelligence"
+            and target.get("discovery_stage") in {"intelligence", "representation"}
             and target.get("handoff_rejection")
         )) and all(
             target.get(k)
@@ -107,6 +107,8 @@ def begin(task, files):
                 "plan_digest",
             )
         )
+        if target.get("discovery_stage") == "data_admission":
+            valid = valid and target.get("handoff_rejection") and target.get("candidate_digest")
     else:
         valid = target.get("source_candidate_digest")
     if str(task) != target["id"] or not valid:

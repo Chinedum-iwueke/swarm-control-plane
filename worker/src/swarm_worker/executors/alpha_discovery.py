@@ -965,6 +965,18 @@ def _schema(stage: str, *, context: dict | None = None, maximum_candidates: int 
             plan_schema = schema["properties"]["representation_plans"]["items"]
             plan_schema["required"].append("design_decisions")
             decisions = decision_schema()
+            # Match the controller's new-design boundary before spending a correction.
+            choices = decisions["items"]["properties"]
+            allowed = sorted({
+                citation["content_digest"]
+                for citation in context.get("research_intelligence", {}).get("citations", [])
+            })
+            choices["classification"]["enum"] = ["proposed_design_choice"]
+            if allowed:
+                choices["classification"]["enum"].append("empirical_assumption")
+                choices["evidence_digests"]["items"]["enum"] = allowed
+            else:
+                choices["evidence_digests"]["maxItems"] = 0
             decisions["items"]["properties"]["paths"]["items"]["enum"] = [
                 f"{section}.{field}"
                 for section in ("scientific_requirements", "scientific_specification")
@@ -1200,6 +1212,22 @@ def _schema(stage: str, *, context: dict | None = None, maximum_candidates: int 
         }
         if (context.get("research_intelligence", {}).get("investigation") or {}).get("disposition"):
             contrast["claim_scope"] = {"type": "string", "enum": ["prediction_only"]}
+        reminders = context.get("recent_research_memory", {}).get("operator_check_reminders", [])
+        if policy.get("reminder_assessment_version") == 1 and reminders:
+            detail = {"type": "string", "minLength": 20, "maxLength": 500}
+            assessment = {
+                "type": "object", "additionalProperties": False,
+                "required": ["decision", "rationale", "implication"],
+                "properties": {
+                    "decision": {"type": "string", "enum": ["applied", "not_applicable", "unresolved"]},
+                    "rationale": detail, "implication": detail,
+                },
+            }
+            checks = [item["check"] for item in reminders]
+            contrast["reminder_use"] = {
+                "type": "object", "additionalProperties": False, "required": checks,
+                "properties": {check: assessment for check in checks},
+            }
         lessons = context.get("reviewed_observations", [])
         if lessons:
             detail = {"type": "string", "minLength": 20, "maxLength": 500}
@@ -1659,6 +1687,9 @@ brief is advisory: assess its claims against the actual cited passages rather th
 Without typed retained_candidate_recovery, this is discovery of a genuinely distinct design, not authorization
 to amend an old candidate. Identify the substantive scientific difference; paraphrasing is still duplication.
 Use recent_research_memory.operator_check_reminders, if present, as a checklist for applicable design risks.
+When reminder_use is required, assess each check for this proposal. Explain the current evidence
+and the concrete design consequence, reason for exclusion or unresolved verification needed.
+Do not claim a downstream check has passed without a receipt. Abstain if a mandatory gate cannot be met.
 Independently check them against current evidence. A reported correction is NOT proof, a scientific
 requirement, an exclusion, or permission to change a frozen design. Never cite it as a verified result.
 Read recent_research_memory before proposing anything. Its recent candidate questions are novelty exclusions even
@@ -1703,6 +1734,9 @@ must be fit on prior observations only; freeze basket membership before outcomes
 Never substitute a lead for founder intent or change a retained design.
 Read data_availability before choosing a mechanism or required field. It describes the latest registered
 inventory and separately admitted fields, with exact receipt identities. Prefer experiments answerable by
+fields listed in coverage_capabilities.fields when supplied: these are the only permitted native coverage
+inputs, including for instrument-qualified names. A visible but unsupported column needs a new verifier.
+Do not substitute a proxy silently. Independently confirm the design fits
 those demonstrated inputs and coverage. Do not infer funding, open-interest, order-book, trade or alternative
 data from OHLCV or from a mechanism catalog entry. Unknown availability is not scientific impossibility.
 New data types may become visible in a new cycle; visibility is not authority or content admission.
@@ -1798,6 +1832,8 @@ The native planner checks training-population capacity; held-out nominal rates a
 guaranteed counts or power evidence. Never change the declared policy merely to evade a gate.
 These are proposed requirements for independent review, not coverage receipts, observed support, or permission
 to expand the mandate. Never invent receipt digests or weaken support to fit a short smoke run.
+On retries recheck every recovery_feedback.validation_history entry, not just the latest.
+Use only research_intelligence citation content digests as evidence, never receipt or reminder hashes.
 For new candidates when method_design_policy requires choice classification, supply design_decisions covering
 every allowed definition path exactly once across all decisions for each plan. Use only the paths enumerated
 in the output schema, not metadata, nested subfields or array indices. A record may cover related

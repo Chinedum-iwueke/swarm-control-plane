@@ -180,6 +180,16 @@ def test_prior_results_must_be_assessed_but_can_be_inapplicable():
         _normalize_output("intelligence", output, context=context)
 
 
+def test_admission_validation_failure_is_not_retryable(tmp_path):
+    from swarm_worker.executors.alpha_data_admission import _invalid_input
+    path = tmp_path / "stderr"
+    path.write_text("ValueError: coverage needs a field-specific availability verifier for non-OHLCV fields\n")
+    assert _invalid_input(1, path)
+    path.write_text("TimeoutError: temporary outage")
+    assert not _invalid_input(1, path)
+    assert _invalid_input(65, path)
+
+
 def test_new_discovery_handoff_preserves_availability_and_choice_policy():
     document = alpha_discovery_contract()
     document['stage'] = 'representation'
@@ -191,6 +201,14 @@ def test_new_discovery_handoff_preserves_availability_and_choice_policy():
         assert projected[key] == document['context'][key]
     plan = _schema('representation', context=projected)['properties']['representation_plans']['items']
     assert 'design_decisions' in plan['required']
+    choices = plan['properties']['design_decisions']['items']['properties']
+    assert choices['classification']['enum'] == ['proposed_design_choice', 'empirical_assumption']
+    assert choices['evidence_digests']['items']['enum'] == ['b'*64]
+    projected['research_intelligence'] = {'citations': []}
+    empty = _schema('representation', context=projected)['properties']['representation_plans']['items']
+    options = empty['properties']['design_decisions']['items']['properties']
+    assert options['classification']['enum'] == ['proposed_design_choice']
+    assert options['evidence_digests']['maxItems'] == 0
     paths = plan['properties']['design_decisions']['items']['properties']['paths']['items']['enum']
     assert sorted(paths) == sorted(
         f'{section}.{field}'

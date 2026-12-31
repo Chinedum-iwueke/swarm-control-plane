@@ -104,13 +104,47 @@ class DiscoveryIntervention(_Report):
     mandate_id: UUID
     expected_mandate_digest: str = Field(pattern=HEX)
     expected_cycle_digest: str = Field(pattern=HEX)
-    discovery_stage: Literal["intelligence", "hypothesis", "representation"]
+    discovery_stage: Literal["intelligence", "hypothesis", "representation", "data_admission"]
     stage: Literal["discovery", "representation"]
     task_id: UUID
     expected_attempt: int = Field(ge=0, strict=True)
     expected_plan_digest: str = Field(pattern=HEX)
     regression_test: str = Field(min_length=3, max_length=300)
     test_receipt_digest: str = Field(pattern=HEX)
+
+
+def _failed_admission(db, task_id, lock):
+    from app.models import Task
+    from app.models.alpha_discovery import AlphaCandidateDataAdmission as Admission, AlphaDiscoveryCandidate as Candidate
+
+    contract = Task.input_contract
+    query = (
+        select(Task.id, Task.task_number, Task.task_type, Task.status, Task.attempt_count,
+               Task.plan_digest, Cycle.id.label("cycle_id"), Cycle.cycle_digest,
+               Cycle.mandate_id, Mandate.mandate_digest, Mandate.mandate_key,
+               Mandate.objective.label("mandate_objective"), Candidate.question,
+               Candidate.candidate_digest, Admission.record_digest.label("admission_digest"))
+        .select_from(Task)
+        .join(Admission, Admission.task_id == Task.id)
+        .join(Candidate, Candidate.id == Admission.candidate_id)
+        .join(Cycle, Cycle.id == Candidate.cycle_id)
+        .join(Mandate, Mandate.id == Cycle.mandate_id)
+        .where(Task.id == task_id, Task.status == "failed", Admission.status == "failed",
+               Task.task_type == "alpha_data_admission", Task.project == "bulletproof_bt",
+               Task.created_by == "alpha-continuous-director", Task.plan_digest.is_not(None),
+               Task.approval_policy["kind"].astext == "canonical_research_mandate",
+               Task.approval_policy["mandate_digest"].astext == Mandate.mandate_digest,
+               contract["candidate_id"].astext == cast(Candidate.id, String),
+               contract["candidate_digest"].astext == Candidate.candidate_digest,
+               contract["catalog_receipt_digest"].astext == Admission.catalog_receipt_digest,
+               Cycle.status == "rejected", Cycle.phase == "complete", Cycle.campaign_id.is_(None))
+    )
+    if lock:
+        query = query.with_for_update(of=(Task, Admission, Candidate, Cycle), skip_locked=True)
+    row = db.execute(query).mappings().one_or_none()
+    if row:
+        return dict(row, binding_scope="discovery", discovery_stage="data_admission",
+                    handoff_rejection=row["admission_digest"])
 
 
 def _discovery_binding(db, task_id, *, lock=False):
@@ -156,6 +190,11 @@ def _discovery_binding(db, task_id, *, lock=False):
                 Task.status == "failed",
                 and_(
                     Task.status == "succeeded",
+                    stage == "representation",
+                    Cycle.next_action == "review_invalid_representation_output",
+                ),
+                and_(
+                    Task.status == "succeeded",
                     stage == "intelligence",
                     or_(Cycle.next_action == "repair_discovery_evidence_access",
                         Cycle.status == "rejected"),
@@ -188,6 +227,10 @@ def _discovery_binding(db, task_id, *, lock=False):
     if lock:
         query = query.with_for_update(of=(Task, Cycle), skip_locked=True)
     row = db.execute(query).mappings().one_or_none()
+    if not row:
+        admission = _failed_admission(db, task_id, lock)
+        if admission:
+            return admission
     if not row or not row["plan_digest"]:
         raise HTTPException(
             409, "No current failed discovery binding. Re-inspect the task."
@@ -197,7 +240,9 @@ def _discovery_binding(db, task_id, *, lock=False):
     assessment_digest = binding.pop("assessment_digest")
     if row["status"] == "succeeded":
         conditions = [DiscoveryEvent.event_type == "discovery_evidence_access_blocked"]
-        if closed:
+        if row["discovery_stage"] == "representation":
+            conditions = [DiscoveryEvent.event_type == "representation_output_rejected"]
+        elif closed:
             if not assessment_digest:
                 raise HTTPException(409, "Missing assessment receipt.")
             conditions = [
@@ -238,7 +283,7 @@ def record_discovery_intervention(db, cycle_id, report: DiscoveryIntervention):
         report.model_dump(mode="json", exclude_none=True),
         binding_scope="discovery",
         cycle_id=str(cycle_id),
-        task_type="alpha_discovery",
+        task_type="alpha_data_admission" if report.discovery_stage == "data_admission" else "alpha_discovery",
     )
     existing = db.scalar(
         select(DiscoveryEvent).where(
@@ -474,6 +519,40 @@ def discovery_reports(campaign_id):
     )
 
 
+def _reminder_followup(db, queue, reports):
+    from app.models.alpha_discovery import AlphaDiscoveryCandidate
+
+    rows = []
+    for source in queue:
+        if not source.get("discovery_candidate_id"):
+            continue
+        candidate = db.get(AlphaDiscoveryCandidate, UUID(source["discovery_candidate_id"]))
+        if not candidate or candidate.candidate_digest != source.get("discovery_candidate_digest"):
+            continue
+        record = candidate.document.get("scientific_design_evidence", {}).get("discovery_reasoning", {})
+        for reminder in record.get("reminder_lineage", []):
+            check = reminder["check"]
+            matches = [
+                event.event_digest for event in reports
+                if event.payload.get("source_candidate_id") == source["source_candidate_id"]
+                and event.payload.get("source_candidate_digest") == source["source_candidate_digest"]
+                and event.payload.get("discovery_check") == check
+                and event.event_digest != reminder["operator_report_digest"]
+            ]
+            rows.append({
+                **reminder,
+                "source_candidate_id": source["source_candidate_id"],
+                "record_digest": record["record_digest"],
+                "assessment": record["contrast"]["reminder_use"][check],
+                "same_check_reports": matches,
+            })
+    return {
+        "assessments": rows,
+        "assessments_with_repeat_reports": sum(bool(row["same_check_reports"]) for row in rows),
+        "boundary": "Author self-assessments. Same-check reports are not confirmed repeat defects. Missing reports do not prove prevention.",
+    }
+
+
 def campaign_ledger(db, campaign):
     events = db.scalars(
         select(AlphaCampaignEvent)
@@ -501,6 +580,7 @@ def campaign_ledger(db, campaign):
         "campaign_id": str(campaign.id),
         "campaign_digest": campaign.campaign_digest,
         "assistance": "reported" if reports else "unverified",
+        "reminder_followup": _reminder_followup(db, campaign.specification["research_queue"], reports),
         "operator_seconds_reported": sum(
             e.payload["operator_seconds"] for e in reports
         ),

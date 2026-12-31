@@ -1,5 +1,7 @@
 """Outcome-blind, receipt-bound planning visibility; never execution admission."""
 from copy import deepcopy
+import os
+import re
 from .scientific_definitions import digest
 
 # Only typed field families are classified. Unknown columns require admission.
@@ -7,10 +9,11 @@ FIELD_FAMILIES = {
     "open": "ohlcv", "high": "ohlcv", "low": "ohlcv", "close": "ohlcv",
     "volume": "ohlcv", "quote_volume": "ohlcv", "funding_rate": "funding",
     "open_interest": "open_interest", "mark_price": "mark", "index_price": "index",
+    "index_close": "index",
 }
 
 
-def availability_snapshot(datasets, latest, bound):
+def availability_snapshot(datasets, latest, bound, *, source_commit=None):
     panels = []
     for item in datasets:
         for instrument in item.get("instruments", []):
@@ -37,6 +40,13 @@ def availability_snapshot(datasets, latest, bound):
         execution_authority=False, coverage_is_continuity_proof=False,
         unknown_policy="Unknown is not available or impossible; obtain admission evidence.",
         refresh_policy="Rebuild for each new discovery cycle; never mutate frozen cycle context.")
+    if source_commit is not None:
+        fields = ["ts", "symbol", "open", "high", "low", "close", "volume", "quote_volume"]
+        # Only full source revisions commissioned with the native index verifier.
+        approved = os.getenv("ALPHA_INDEX_COVERAGE_COMMITS", "").split(",")
+        if re.fullmatch("[a-f0-9]{40}", source_commit) and source_commit in approved:
+            fields.append("index_close")
+        result["coverage_capabilities"] = dict(source_commit=source_commit, fields=fields)
     return {**result, "snapshot_digest": digest(result)}
 
 
@@ -52,11 +62,24 @@ def assess_request(snapshot, data):
         # A partially completed fetch can still contain a usable historical slice.
         # Positive manifest counts justify investigation, never content admission.
         usable = [p for p in rows if type(p.get("rows")) is int and p["rows"] > 0]
+        capabilities = snapshot.get("coverage_capabilities")
         for field in data.get("required_fields", []):
+            if capabilities:
+                if "__" in field:
+                    owner, field = field.split("__", 1)
+                    if owner in instruments and owner != symbol:
+                        continue
+                    if owner != symbol:
+                        missing.append(dict(instrument=owner, field=field, reason="unknown_field_owner"))
+                        continue
+                if field not in capabilities["fields"]:
+                    missing.append(dict(instrument=symbol, field=field, reason="no_native_coverage_verifier"))
+                    continue
             if any(field in p["columns"] for p in usable):
                 continue
             family = FIELD_FAMILIES.get(field)
-            if family and not any(family in str(p.get("dataset_type") or "").lower() for p in usable):
+            if (family and (capabilities or field != "index_close")
+                    and not any(family in str(p.get("dataset_type") or "").lower() for p in usable)):
                 missing.append(dict(instrument=symbol, field=field, reason="not_demonstrated_in_current_inventory"))
             else:
                 unverified.append(dict(instrument=symbol, field=field, reason="content_admission_required"))
