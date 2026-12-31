@@ -1918,8 +1918,28 @@ function renderAutonomy() {
   ].join("");
 
   const stageModels = autonomyStageDefinitions.map((definition) => autonomyStageModel(definition, workflows, cycles, campaigns));
-  document.getElementById("autonomy-canvas").innerHTML = `<div class="autonomy-flow">${stageModels.map((stage, index) => `${autonomyStageNode(stage)}${index < stageModels.length - 1 ? autonomyConnector(stage) : ""}`).join("")}</div><div class="autonomy-feedback" aria-label="Retained outcomes inform the next discovery cycle"><span aria-hidden="true">↶</span><strong>Learning loop</strong><small>Every terminal result updates novelty, failure memory, and the next question.</small></div>`;
-  bindAutonomyStageControls();
+  const canvas = document.getElementById("autonomy-canvas");
+  const focusedStage = document.activeElement.dataset.autonomyStage;
+  const offset = canvas.scrollLeft;
+  canvas.innerHTML = `<div class="autonomy-flow">${stageModels.map((stage, index) => `${autonomyStageNode(stage)}${index < stageModels.length - 1 ? autonomyConnector(stage) : ""}`).join("")}</div>`;
+  canvas.scrollLeft = offset;
+  const buttons = [...canvas.querySelectorAll("[data-autonomy-stage]")];
+  for (const button of buttons) {
+    if (button.dataset.autonomyStage === focusedStage) button.focus({preventScroll: true});
+    button.onclick = () => {
+      state.selectedAutonomyStage = button.dataset.autonomyStage;
+      for (const stage of buttons) {
+        stage.classList.toggle("selected", stage === button);
+        stage.setAttribute("aria-pressed", String(stage === button));
+      }
+      button.scrollIntoView({block: "nearest", inline: "nearest"});
+      renderAutonomyInspector(stageModels);
+    };
+  }
+  if (!canvas.parentElement.querySelector(".autonomy-feedback")) {
+    canvas.insertAdjacentHTML("afterend", `<div class="autonomy-feedback" aria-label="Retained outcomes inform the next discovery cycle"><span aria-hidden="true">↶</span><strong>Learning loop</strong><small>Every terminal result updates novelty, failure memory, and the next question.</small></div>`);
+    bindStageScrolling(canvas);
+  }
   renderAutonomyInspector(stageModels);
   renderAutonomyAgents();
 }
@@ -1966,14 +1986,24 @@ function autonomyConnector(stage) {
   return `<span class="autonomy-connector ${active ? "is-live" : ""}" aria-hidden="true"><i></i></span>`;
 }
 
-function bindAutonomyStageControls() {
-  document.querySelectorAll("[data-autonomy-stage]").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.selectedAutonomyStage = button.dataset.autonomyStage;
-      renderAutonomy();
-      document.getElementById("autonomy-inspector")?.focus({ preventScroll: true });
-    });
-  });
+function bindStageScrolling(canvas) {
+  const controls = document.getElementById("stage-scroll");
+  const [left, right] = controls.querySelectorAll("button");
+  function update() {
+    const end = canvas.scrollWidth - canvas.clientWidth;
+    controls.hidden = end <= 1;
+    left.disabled = canvas.scrollLeft <= 1;
+    right.disabled = canvas.scrollLeft >= end - 1;
+  }
+  for (const button of [left, right]) {
+    button.onclick = () => {
+      const distance = Math.max(120, canvas.clientWidth - 140);
+      canvas.scrollBy({left: button === left ? -distance : distance});
+    };
+  }
+  canvas.addEventListener("scroll", update);
+  new ResizeObserver(update).observe(canvas);
+  update();
 }
 
 function renderAutonomyInspector(stageModels) {
@@ -1984,7 +2014,7 @@ function renderAutonomyInspector(stageModels) {
   container.tabIndex = -1;
   container.innerHTML = `<div class="autonomy-inspector-heading"><span>${escapeHtml(stage.step)}</span><div><p class="section-kicker">Selected stage</p><h2>${escapeHtml(stage.label)}</h2></div>${statusBadge(stage.state)}</div>
     <p class="autonomy-inspector-detail">${escapeHtml(stage.detail)}</p>
-    <section><h3>Observed work</h3>${records.length ? records.map((item) => `<button class="autonomy-record" type="button" data-workflow-id="${escapeHtml(item.instance_id)}"><span>${escapeHtml(item.title)}</span><small>${escapeHtml(item.current_leaf?.phase || nextWorkflowAction(item))}</small>${statusBadge(item.state)}</button>`).join("") : '<p class="muted">No canonical workflow record is currently bound to this stage.</p>'}</section>
+    <section><h3>Observed work</h3>${records.length ? records.map((item) => `<button class="autonomy-record" type="button" data-workflow-id="${escapeHtml(item.instance_id)}"><span>${escapeHtml(item.title)}</span><small>${escapeHtml(humanize(item.current_leaf?.phase) || nextWorkflowAction(item))}</small>${statusBadge(item.state)}</button>`).join("") : '<p class="muted">No canonical workflow record is currently bound to this stage.</p>'}</section>
     <section><h3>Agents in range</h3>${agents.length ? agents.slice(0, 4).map((agent) => `<button class="autonomy-agent-row" type="button" data-agent-id="${escapeHtml(agent.id)}">${agentBot(agent, "small")}<span><strong>${escapeHtml(agent.display_name || agent.slug)}</strong><small>${escapeHtml(agent.role || agent.hermes_profile || "Governed specialist")}</small></span>${statusBadge(agentStatus(agent))}</button>`).join("") : '<p class="muted">No registered agent role currently matches this stage.</p>'}</section>`;
   container.querySelectorAll("[data-workflow-id]").forEach((button) => { button.onclick = () => openWorkflow(button.dataset.workflowId); });
   container.querySelectorAll("[data-agent-id]").forEach((button) => { button.onclick = () => openAgent(button.dataset.agentId); });

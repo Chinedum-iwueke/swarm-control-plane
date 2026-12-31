@@ -22,6 +22,34 @@ const root = path.resolve(__dirname, "../src/hermes_mission_control/static");
       assert.equal(await page.locator("#close-inspector").count(),1);
       assert.equal(await page.locator("#graph, #library-reader").count(),0);
       await page.locator('.nav-item[data-view="command"]').click();
+      // Desktop used to clip the last stages behind the inspector.
+      await page.locator(".autonomy-hero-main").click();
+      const canvas = page.locator("#autonomy-canvas");
+      const last = canvas.locator('[data-autonomy-stage="admit"]');
+      const inspector = page.locator("#autonomy-inspector");
+      const right = page.getByRole("button", {name:"Scroll stages right"});
+      const left = page.getByRole("button", {name:"Scroll stages left"});
+      for (const width of [1440, 1280, 390, 320]) {
+        await page.setViewportSize({width,height:850});
+        await canvas.evaluate(el => el.scrollLeft = 0);
+        await right.press("Enter");
+        await page.waitForFunction(() => document.querySelector("#autonomy-canvas").scrollLeft > 0);
+        await canvas.evaluate(el => el.scrollLeft = el.scrollWidth);
+        assert(await last.evaluate(el => el.getBoundingClientRect().right <= el.closest("#autonomy-canvas").getBoundingClientRect().right - 4));
+        await last.click();
+        await page.evaluate(() => renderAutonomy());
+        assert.equal(await inspector.locator("h2").innerText(), "Promote");
+        assert(await canvas.evaluate(el => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1));
+        assert(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth));
+        assert(await inspector.locator(".status").first().evaluate(el => getComputedStyle(el).display === "inline-flex" || getComputedStyle(el).display === "flex"));
+        await left.click();
+        await page.waitForFunction(() => {
+          const el = document.querySelector("#autonomy-canvas");
+          return el.scrollLeft + el.clientWidth < el.scrollWidth;
+        });
+      }
+      await page.setViewportSize({width:1280,height:850});
+      await page.locator('.nav-item[data-view="command"]').click();
       await page.evaluate(() => {
         const long = "x".repeat(220);
         state.dashboard.proposals = Array.from({length:9}, (_, id) => ({

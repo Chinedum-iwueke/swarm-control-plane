@@ -218,7 +218,11 @@
         <section class="autonomy-workspace">
           <div class="autonomy-canvas-shell">
             <div class="band-heading"><div><p class="section-kicker">Live research loop</p><h2>Evidence moves forward; every outcome feeds learning</h2></div><span class="live-key"><i></i> Active evidence path</span></div>
-            <div class="autonomy-canvas" id="autonomy-canvas" aria-label="Autonomous research workflow stages"></div>
+            <div id="stage-scroll" hidden>
+              <button class="secondary" aria-label="Scroll stages left">←</button>
+              <button class="secondary" aria-label="Scroll stages right">→</button>
+            </div>
+            <div class="autonomy-canvas" id="autonomy-canvas" tabindex="0" role="region" aria-label="Autonomous research workflow stages"></div>
           </div>
           <aside class="autonomy-inspector" id="autonomy-inspector" aria-live="polite"></aside>
         </section>
