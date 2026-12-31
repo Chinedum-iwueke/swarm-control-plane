@@ -455,3 +455,81 @@ reported separately using empirical coverage, descriptive Wilson bounds,
 mean absolute error and 90th percentile quantile loss. Serial dependence
 limits interpretation. Report sample size and missing windows alongside
 every comparison. Six minutes test instrumentation, not long-run skill.
+
+## Q06 independent validation and requalification
+
+VM2 requires a current signed validation for new Architect authority.
+The Q01 blind score and Q06 judgement are separate gates. Neither permits
+an order. The gate is evaluated at each new authority preview, authorization,
+proposal, reconsideration, review acceptance, policy approval and managed
+mandate admission. It never disables protection on an existing book.
+Q05 shadow research can continue without a positive Q06 verdict.
+
+### Trust and release configuration
+
+Install the validator under a separate service account on VM1. Initialize
+once using arm_risk_validator.py init in its private durable state directory.
+Keep private.key local to that account. Register identity.json as the public
+validator key. Do not give the validator the Architect or policy reviewer
+key, trading data credentials, grading keys or founder access.
+
+On VM2 bind a read-only JSON file as ARM_RISK_VALIDATION_FILE. The Release
+contract in app/api/routes/arm_risk_validation.py requires the deployed
+candidate manifest, validator public hex, validator identity, runner digest
+and engine commit. Compute runner with arm_risk_trial.digest over the exact
+validator Python source text. Historical context is optional. Reproduce it
+from independently verified source reports and include their digests and
+limitations. The registry binds the supplied summary. It does not verify
+the origin of that summary. Q01 and Q05 evidence come from the VM2 ledger.
+Use a new pinned manifest for material changes. A hidden provider revision
+behind an unchanged model alias cannot be identified by this mechanism.
+A separate session of Astra shares model-family limitations. This is not
+an external audit or independent institutional certification.
+
+### Issuing and recording an opinion
+
+Use the authenticated founder channel under /v1/arm-a/risk/validation.
+
+1. GET the current state. Confirm the grade, signer and evidence. POST
+   /issue with grade and previous from that state. A new challenge requires
+   changed evidence, a new grade or an expired unanswered assignment.
+   Keep the full returned event. The deadline is the earlier of 20 minutes
+   and the original Q01 expiry.
+2. After explicit call approval, give only this job to the isolated validator
+   with its own durable private directory and one temporary subscription home.
+   Use the established provider permit and capacity check. Run
+   arm_risk_validator.py JOB.json. The reservation is exclusive. Preserve
+   failures. Never rerun a spent assignment.
+3. POST the signed .review JSON to /submit. VM2 independently rebuilds
+   evidence, checks all three role keys and authenticates the judgement.
+   An identical delivery is safe to replay. A changed verdict is rejected.
+4. Only eligible allows consideration of a paper policy. Bind the returned
+   previous digest as validation and the Q01 grade as qualification. The
+   existing /risk/reconcile endpoint prepares a new draft with both pins.
+   research_only allows new evidence collection. reject requires another
+   blind exam. Neither can be overturned by resubmitting the same evidence.
+   A new matched Q05 result invalidates the earlier evidence snapshot.
+
+### Periodic checks
+
+Install the system timer and service in ops/arm-a on VM2. Set User to the
+local deployment account. The timer checks hourly, and after missed runs,
+recording signed status transitions only. Check the latest digest in the
+service journal. Mission Control also evaluates status when refreshed.
+Expiry is enforced on admission even if the timer is offline.
+
+For this initial protocol a grade expires 30 days after grading and renewal
+is due seven days earlier. A managed window must start before expiry.
+On up to 30 recent Q05 cohorts for the grade, report missing observations,
+limited support below 30 scored forecasts, coverage and guided breaches.
+A guided budget breach or coverage below 80% after at least 30 forecasts
+requires a fresh exam. These are engineering defaults, not validated
+statistical thresholds. Small and dependent samples require caution.
+
+When renewal is due, POST /requalify with the pinned candidate and the
+current Q01 predecessor. This deliberately issues a new blind challenge
+and supersedes the earlier grade for future admissions. Follow the Q01
+procedure for the approved model call and submission, then seek a new Q06
+review. Key changes, stale evidence, revision drift and missing configuration
+must be resolved before relying on the result. No timer issues an exam,
+spends model budget or grants authority automatically.
