@@ -557,7 +557,7 @@ def risk_policies(db: DB):
             select(event)
             .where(event.stream == a.stream, event.sequence >= a.sequence)
             .order_by(event.sequence)
-            .limit(4)
+            .limit(10)
         ):
             if e.kind == "authority" and e.digest != a.digest:
                 break
@@ -590,6 +590,8 @@ def risk_policies(db: DB):
                         "rules_until",
                         "excluded",
                         "executable_at_snapshot",
+                        "reconciliation",
+                        "feasibility",
                         "history",
                         "alternatives",
                         "paths",
@@ -621,6 +623,8 @@ def risk_policies(db: DB):
                     pick(
                         e.record,
                         "verdict",
+                        "objection",
+                        "clearances",
                         "challenge",
                         "findings",
                         "model",
@@ -650,13 +654,19 @@ def risk_policies(db: DB):
             state = "awaiting architect"
         if state.startswith("awaiting"):
             if at >= a.record["start_ms"] or (
-                len(trail) > 1 and at >= trail[1]["report"]["rules_until"]
+                any(e["kind"] == "proposal" for e in trail)
+                and at
+                >= next(
+                    e["report"]["rules_until"]
+                    for e in reversed(trail)
+                    if e["kind"] == "proposal"
+                )
             ):
                 state = "expired evidence"
         output.append(
             {
-                "portfolio": arm_risk_pool.projection(db, trail[2]["digest"])
-                if verified and a.record.get("pool") and len(trail) >= 3
+                "portfolio": arm_risk_pool.projection(db, trail[-2]["digest"])
+                if verified and a.record.get("pool") and state == "approved"
                 else None,
                 "cash_outcome": {
                     "agents": a.record["agents"],

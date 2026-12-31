@@ -18,6 +18,11 @@
     add(card,"p",a.products.join(" · ")+" · "+date(a.start_ms)+" to "+date(a.end_ms));
     add(card,"p","Virtual USDT "+a.budget_cents/100+" per agent · loss "+a.loss_cents/100+" · daily "+a.daily_cents/100+" · total "+a.total_cents/100+" · venue "+a.venue_leverage+"× "+a.margin+" · gross ceiling "+a.ceiling_bps/10000+"×");
     add(card,"p",(item.verified?"Signatures verified":"Signature or history unavailable")+" · "+a.agents.join(" · "));
+    if(a.controls){
+      const k=a.controls;
+      add(card,"p","Frozen loss budget "+k.loss_bps+" bp · additional gap "+k.extra_gap_bps+" bp · "+k.budget_reason);
+      add(card,"p",k.acknowledgment+" · up to "+k.retries+" revisions · "+k.cooldown_seconds+"s cooldown");
+    }
     if(a.pool){
       const p=item.portfolio;
       add(card,"strong","Shared paper budget · "+a.pool.gross_cents/100+" USDT gross · "+a.pool.loss_cents/100+" USDT stressed loss");
@@ -37,12 +42,17 @@
       if(row.kind==="authority")add(detail,"p","Source "+a.source+" · history "+a.history+" · rule "+a.rule_version+" · environment "+a.environment);
       if(row.kind==="review"){
         add(detail,"strong",row.model+" · "+row.verdict);
+        for(const [ref,ok] of Object.entries(row.clearances||{}))add(detail,"p",ref.slice(0,12)+(ok?" · resolved":" · unresolved"));
+        if(row.objection) add(detail,"p","Objection · "+row.objection);
         add(detail,"p",row.challenge+" "+row.findings);
         add(detail,"p","Reproduction "+row.reproduction);
       }
       if(row.kind!=="proposal")continue;
       const r=row.report,c=row.choice,h=r.history,p=r.paths;
       add(detail,"p",row.model+" · "+r.status+" · "+c.method+" · allocation "+c.allocation_bps/100+"% · stressed loss "+c.stressed_loss_bps/100+"%");
+      if(r.feasibility) add(detail,"p","Extreme stress ceiling "+r.feasibility.max_bps+" bp · "+r.feasibility.two_sided_at_max.length+" two-sided contracts at ceiling");
+      if(r.reconciliation) add(detail,"p","Q01 "+r.reconciliation.model_exam+" · venue rules "+r.reconciliation.public_rules);
+      for(const field of ["budget_basis","exit_plan","uncertainty","resolution"])if(c[field])add(detail,"p",field.replace("_"," ")+" · "+c[field]);
       if(r.investigation){
         const log=r.investigation;
         const lab=add(detail,"details");

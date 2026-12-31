@@ -93,12 +93,15 @@ class SharedLimits(Sleeve):
 
 
 class ReviewedPolicy(Contract):
+    tail_floor: Literal["extreme-v1"] | None = None
     pool: SharedLimits | None = None
     registry: Digest | None = None
 
     @model_serializer(mode="wrap")
     def preserve_old_signatures(self, handler):
         data = handler(self)
+        if self.tail_floor is None:
+            data.pop("tail_floor", None)
         if self.pool is None:
             data.pop("pool", None)
         if self.registry is None:

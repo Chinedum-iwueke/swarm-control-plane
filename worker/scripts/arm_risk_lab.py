@@ -9,7 +9,24 @@ from bt.institutional.arm_risk_experiments import compare, history
 from bt.institutional.receipt import digest
 
 VERSION = "arm-risk-q02/v1"
-PROMPT = """Assess safe paper exposure capacity. Trading conviction belongs to the trader.
+PROMPT = """Use these established methods. Work in basis points (10000 = 1).
+Fixed fractional exposure = loss budget / max(historical tail loss, gap plus slippage).
+Volatility targeting additionally caps weight at target volatility / sample volatility.
+Use fixed fractional under unstable volatility, test volatility scaling under changing dispersion.
+Compare historical expected shortfall (mean worst 5%) with the extreme stress floor.
+Do not extrapolate a proxy mean into Kelly sizing. For shared books use the minimum sleeve
+and pooled caps, no diversification credit in a correlated selloff. Use portfolio_comparison as a diagnostic only.
+For two long series, inverse volatility gives equal volatility contributions,
+w1=sigma2/(sigma1+sigma2). Minimum variance clips (var2-cov12)/(var1+var2-2cov12)
+to [0,1]. Compare to 50/50 and perfect correlation. Reject unstable covariance,
+poor sample support and costs absent from the supplied net proxy. These series are
+not agent returns. Never change approved sleeves or infer permission to trade them.
+For controlled paper proposals use exactly controls.loss_bps on EVERY comparison.
+Use exactly controls.extra_gap_bps across tests. Stay within feasibility.max_bps and both alternatives.
+Long wipeout, +130% adverse short, stressed exit costs and haircut apply even with a stop.
+The model exam, signed public rules and composite venue qualification are separate digests.
+Any prior objection in cycle is binding until answered and independently cleared.
+Assess safe paper exposure capacity. Trading conviction belongs to the trader.
 Treat proxy returns as loss, tail, volatility and dependence scenarios only. A negative
 proxy mean or absence of demonstrated alpha alone cannot justify zero capacity.
 Compare a small feasible ceiling with cash. Abstain on material risk or evidence
@@ -78,7 +95,17 @@ def abstain(reason):
         "allocation_bps": 0,
         "stressed_loss_bps": 0,
         **dict.fromkeys(
-            ("assumptions", "alternatives", "reward_risk", "hedging", "rationale"),
+            (
+                "assumptions",
+                "alternatives",
+                "reward_risk",
+                "hedging",
+                "rationale",
+                "budget_basis",
+                "uncertainty",
+                "exit_plan",
+                "resolution",
+            ),
             reason,
         ),
     }
@@ -116,6 +143,8 @@ def experiment(request, a, data, at, key, facts):
 
 def bounded_report(report):
     """Project large universes for inference only. Replay uses the full report."""
+    if "venue_proof" in report:
+        report = {k: v for k, v in report.items() if k != "venue_proof"}
     if len(json.dumps(report).encode()) < 60000:
         return report
     from decimal import Decimal
@@ -195,6 +224,7 @@ def run(
     clock,
     workspace=None,
     replay=None,
+    cycle=None,
 ):
     budget = a["investigation"]
     require(
@@ -219,6 +249,7 @@ def run(
         "reserved_cents": 0,
         "order_rights": False,
     }
+    log["cycle"] = cycle
     steps = log["steps"]
     require(at < deadline, "investigation_expired")
     previous = at
@@ -229,6 +260,7 @@ def run(
         require(n <= calls, "budget_exhausted")
         ctx = {
             "authority": a,
+            "cycle": cycle,
             "facts": bounded_report(facts),
             "experiments": list(steps),
             "calls_after_this": calls - n,
@@ -256,6 +288,12 @@ def run(
             usage = getattr(response, "usage", None)
             answer = dict(response)
         require(set(answer) == set(shape["properties"]), "incomplete_response")
+        if a.get("controls") and answer.get("tool") == "compare":
+            require(
+                answer["loss_bps"] == a["controls"]["loss_bps"]
+                and answer["extra_gap_bps"] == a["controls"]["extra_gap_bps"],
+                "changed_risk_assumptions",
+            )
         result = (
             {"choice": digest(answer)}
             if finish

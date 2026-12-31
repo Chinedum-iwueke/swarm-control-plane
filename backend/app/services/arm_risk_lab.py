@@ -23,6 +23,7 @@ def validate(a, p, now):
         set(log)
         == {
             "version",
+            "cycle",
             "authority",
             "input",
             "deadline",
@@ -125,6 +126,11 @@ def validate(a, p, now):
                 and 1 <= q["extra_gap_bps"] <= 2000
                 and q["fixed_bps"] != q["volatility_bps"]
             )
+            if a.get("controls"):
+                ensure(
+                    q["loss_bps"] == a["controls"]["loss_bps"]
+                    and q["extra_gap_bps"] == a["controls"]["extra_gap_bps"]
+                )
             for method, field in zip(METHODS, ("fixed_bps", "volatility_bps")):
                 v = out[method]
                 ensure(

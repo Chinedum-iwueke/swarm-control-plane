@@ -33,7 +33,19 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     from tests.arm_q01 import qualify
 
     grade = qualify(client, monkeypatch, engine, signers)
+    # Synthetic 50 USDT book with a 10 USDT minimum lot. Allow the
+    # 130% stress only in this fixture, never in an existing authority.
+    t.update(daily_drawdown_usdt_cents=1500, total_drawdown_usdt_cents=1600)
+    t["paper_risk"]["loss_cents"] = 1500
     authority = {
+        "controls": dict(
+            loss_bps=3000,
+            extra_gap_bps=5,
+            budget_reason="Synthetic fixture including minimum lot squeeze.",
+            acknowledgment="virtual only, uncertain edge and unbounded gaps, no promotion",
+            retries=1,
+            cooldown_seconds=60,
+        ),
         "investigation": dict(
             seconds=300, max_calls=5, call_cents=25, budget_cents=100
         ),
@@ -42,10 +54,10 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
         "agents": [agents[1], agents[2]],
         "pool": {
             "sleeves": {
-                agents[i]: {"gross_cents": 1500, "loss_cents": 80} for i in (1, 2)
+                agents[i]: {"gross_cents": 1500, "loss_cents": 1500} for i in (1, 2)
             },
             "gross_cents": 2500,
-            "loss_cents": 150,
+            "loss_cents": 2000,
             "tighten_cents": 50,
             "suspend_cents": 100,
             "tightened_bps": 5000,
@@ -55,9 +67,9 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
         "objective": t["objective"],
         "budget_cents": 5000,
         "gross_cents": 5000,
-        "loss_cents": 100,
-        "daily_cents": 100,
-        "total_cents": 300,
+        "loss_cents": 1500,
+        "daily_cents": 1500,
+        "total_cents": 2000,
         "buffer_cents": 100,
         "start_ms": int(start.timestamp() * 1000),
         "end_ms": int((start + timedelta(days=30)).timestamp() * 1000),
@@ -89,7 +101,7 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     for change in (
         {"venue_leverage": 3},
         {"ceiling_bps": 30000},
-        {"loss_cents": 400},
+        {"loss_cents": 1600},
         {"reviewer": "author"},
     ):
         post("authority-preview", authority | change, 422)
@@ -98,13 +110,21 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     post("authority-preview", authority | {"qualification": "0" * 64}, 409)
     post("authority-preview", authority | {"architect_revision": "a" * 64}, 409)
     post("authority-preview", authority | {"architect": "other"}, 409)
+    post("authority-preview", authority | {"controls": None}, 422)
+    repaired = post("reconcile", authority | {"qualification": "0" * 64})
     ref = post("authority-preview", authority)["digest"]
+    assert (
+        repaired["changed"]
+        and repaired["digest"] == ref
+        and not repaired["order_rights"]
+    )
     post("authority/" + ref, authority | {"buffer_cents": 120}, 409)
     auth = post("authority/" + ref, authority)
     post("authority/" + ref, authority, 409)
     # Separate study authority can never change the paper contract.
     study = authority | {
         "contract": "study",
+        "controls": None,
         "pool": None,
         "venue_leverage": 3,
         "ceiling_bps": 20000,
@@ -140,15 +160,21 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
                 start=0,
                 stop=0,
                 expression="",
-                fixed_bps=3000,
+                fixed_bps=3000 if len(steps) == 1 else 2100,
                 volatility_bps=2000,
-                loss_bps=1 if len(steps) == 1 else 200,
+                loss_bps=3000,
                 extra_gap_bps=5,
             )
         assert ctx["calls_after_this"] == 0
         return {
-            "allocation_bps": 3000,
-            "stressed_loss_bps": 200,
+            "allocation_bps": 2100,
+            "stressed_loss_bps": 3000,
+            "budget_basis": "1500 cents covers the squeeze at 2100bp with slack.",
+            "exit_plan": "Reduce on fresh quotes, protect through outages.",
+            "uncertainty": "Proxy outcomes cannot show a tradable edge.",
+            "resolution": "At 2100bp the adverse loss stays below 1500 cents."
+            if ctx["cycle"]
+            else "Initial assessment of both proposed methods.",
             "method": "fixed_fractional_bps",
             "assumptions": "Adverse funding and full exposure at a gap.",
             "alternatives": "Volatility targeting adds no capacity here.",
@@ -157,9 +183,11 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
             "rationale": "Keep most capital unallocated during a shock.",
         }
 
-    def challenge(*args):
+    def challenge(context, shape, prompt):
         return {
+            **{k: True for k in shape["required"] if k.startswith("clear_")},
             "verdict": "accept",
+            "objection": "none",
             "challenge": "Small sample and correlated losses could bias the tail.",
             "findings": "Reproduced the conservative outage bound and lot constraints.",
         }
@@ -245,7 +273,99 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
         worker.packet("review", valid["parent"], bad, signers["reviewer"].sign),
         409,
     )
-    reviewed = post("submit", valid)
+    # Exercise independent rejection, cooldown, fresh signed inputs and resubmission.
+    rejected = valid["body"] | dict(
+        verdict="reject",
+        objection="tail",
+        findings="Explain remaining short squeeze headroom quantitatively.",
+    )
+    event = post(
+        "submit",
+        worker.packet("review", valid["parent"], rejected, signers["reviewer"].sign),
+    )
+    post("decision/" + event["digest"] + "/approved", None, 409)
+    route = BASE + "reconsider/" + ref
+    pending = client.get(route).json()
+    assert not pending["ready"] and not pending["order_rights"]
+    cycle = pending["cycle"]
+    assert cycle["objections"][0]["category"] == "tail"
+    replay = deepcopy(proposal["body"])
+    replay["report"]["investigation"]["cycle"] = cycle
+
+    def stale():
+        post(
+            "submit",
+            worker.packet(
+                "proposal", event["digest"], replay, signers["architect"].sign
+            ),
+            409,
+        )
+
+    stale()
+    monkeypatch.setattr(arm_a, "now_utc", lambda: START + timedelta(milliseconds=60100))
+    at = arm_risk.now()
+    assert client.get(route).json()["ready"]
+    from app.services.arm_risk_reconsider import tick
+    from sqlalchemy.orm import Session
+
+    spool = tmp_path / "jobs"
+    with Session(engine) as db:
+        assert tick(db, ref, spool) == "proposal"
+        assert tick(db, ref, spool) == "proposal"
+    assert json.loads(next((spool / ref).glob("proposal-*.job")).read_text()) == cycle
+    replay["at"] = at
+    stale()
+    from bt.institutional.arm_a_competency import signature
+    from bt.institutional.arm_a_risk import mac
+
+    def refresh(v):
+        if isinstance(v, dict):
+            return {k: refresh(value) for k, value in v.items()}
+        if isinstance(v, list):
+            return [refresh(x) for x in v]
+        return v + 60000 if type(v) == int and abs(v - at) < 100000 else v
+
+    for field in ("frame", "capture", "account"):
+        data[field] = refresh(data[field])
+    cap = data["capture"]
+    cap["signature"] = signature(key, "arm-a-public-capture/v1", cap["body"])
+    doc = data["frame"]["receipt"]
+    doc["result_digest"] = _digest(doc["result"])
+    del doc["receipt_digest"]
+    doc["receipt_digest"] = _digest(doc)
+    data["frame"]["signature"] = mac(key, doc["receipt_digest"])
+    proposal = worker.propose(
+        auth,
+        data,
+        at,
+        key,
+        "test",
+        propose,
+        signers["architect"].sign,
+        clock=lambda: at,
+        workspace=worker.lab.Workspace(tmp_path / "lab", event["digest"]),
+        cycle=cycle,
+    )
+    job = next((spool / ref).glob("proposal-*.job"))
+    job.with_suffix(".signed").write_text(json.dumps(proposal))
+    with Session(engine) as db:
+        assert len(tick(db, ref, spool)) == 64
+        assert tick(db, ref, spool) == "review"
+    post("submit", valid, 409)
+    job = next((spool / ref).glob("review-*.job"))
+    reply = review(data, "reviewer")
+    assert reply["body"]["clearances"] == {event["digest"]: True}
+    wrong = reply["body"] | {"clearances": {}}
+    post(
+        "submit",
+        worker.packet("review", reply["parent"], wrong, signers["reviewer"].sign),
+        409,
+    )
+    job.with_suffix(".signed").write_text(json.dumps(reply))
+    with Session(engine) as db:
+        reviewed = {"digest": tick(db, ref, spool)}
+        assert tick(db, ref, spool) == "awaiting founder"
+    assert client.get(route).status_code == 409
 
     def queue():
         response = client.get("/v1/arm-a/pilot/risk-policies")
@@ -261,7 +381,7 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     row = next(p for p in queue() if p["state"] == "approved")
     assert (
         row["verified"]
-        and len(row["events"]) == 4
+        and len(row["events"]) == 6
         and len(row["events"][1]["cases"]) == 4
     )
     with monkeypatch.context() as patch:
@@ -322,7 +442,7 @@ def race(engine, plans, client, monkeypatch, start):
     ref = winner.terms.experiment.policy.registry
     with Session(engine) as db:
         state = pool.projection(db, ref)
-        assert state["gross_cents"] == 1500 and state["loss_cents"] == 80
+        assert state["gross_cents"] == 1500 and state["loss_cents"] == 1500
         assert len(state["members"]) == 2
         for denied, m, event in results:
             new = event | dict(

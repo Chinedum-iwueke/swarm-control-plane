@@ -43,7 +43,19 @@ class Investigation(Contract):
         return self
 
 
+class Controls(Contract):
+    loss_bps: Bps
+    extra_gap_bps: int = Field(strict=True, ge=1, le=2000)
+    budget_reason: Note
+    acknowledgment: Literal[
+        "virtual only, uncertain edge and unbounded gaps, no promotion"
+    ]
+    retries: int = Field(strict=True, ge=0, le=3)
+    cooldown_seconds: int = Field(strict=True, ge=60, le=86400)
+
+
 class Authority(Contract):
+    controls: Controls | None = None
     investigation: Investigation
     qualification: Digest
     architect_revision: Digest
@@ -80,6 +92,20 @@ class Authority(Contract):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.contract == "paper":
+            if not (
+                self.controls
+                and self.controls.loss_bps * self.budget_cents
+                <= 10000 * self.loss_cents
+                and (self.gap_bps + self.controls.extra_gap_bps) * 2
+                + self.slippage_bps * 4
+                < 10000
+            ):
+                raise ValueError(
+                    "Explicit paper uncertainty acknowledgment and bounded stress budget required"
+                )
+        elif self.controls:
+            raise ValueError("Paper controls cannot authorize a study")
         if self.pool and not (
             self.contract == "paper"
             and set(self.pool.sleeves) == set(self.agents)
@@ -116,6 +142,10 @@ class Authority(Contract):
 
 
 class Choice(Contract):
+    budget_basis: Note
+    uncertainty: Note
+    exit_plan: Note
+    resolution: Note
     method: Literal["abstain", "fixed_fractional_bps", "volatility_target_bps"]
     allocation_bps: int = Field(strict=True, ge=0, le=100000)
     stressed_loss_bps: int = Field(strict=True, ge=0, le=10000)
@@ -134,6 +164,17 @@ class Proposal(Contract):
 
 
 class Review(Contract):
+    clearances: dict[Digest, Annotated[bool, Field(strict=True)]] = Field(max_length=3)
+    objection: Literal[
+        "none",
+        "evidence",
+        "budget",
+        "tail",
+        "execution",
+        "method",
+        "uncertainty",
+        "unresolved",
+    ]
     model: Label
     verdict: Literal["accept", "reject"]
     challenge: Note
@@ -275,6 +316,21 @@ def validate_authority(db, a):
     return stream, prev
 
 
+@router.post("/reconcile")
+def reconcile(body: Authority, db: DB):
+    """Repair a draft only. Signed authorities are immutable and never auto-renewed."""
+    from app.api.routes import arm_risk_exam as exam
+
+    current = head(db, exam.stream())
+    check(current and current.kind == "q01_grade", "Current completed exam required")
+    draft = body.model_copy(update={"qualification": current.digest})
+    result = preview(draft, db)
+    return result | {
+        "previous_qualification": body.qualification,
+        "changed": body.qualification != current.digest,
+    }
+
+
 @router.post("/authority-preview")
 def preview(body: Authority, db: DB):
     validate_authority(db, body)
@@ -360,6 +416,35 @@ def validate_report(a, p):
         and p["at"] < r["rules_until"] <= p["at"] + 900000,
         "Incomplete or expired public evidence",
     )
+    if a.get("controls"):
+        proof = r["venue_proof"]
+        body = proof["body"]
+        check(
+            r["reconciliation"]
+            == dict(
+                model_exam=a["qualification"],
+                public_rules=_digest(proof),
+                environment=a["environment"],
+                authority=_digest(a),
+            )
+            and r["rules"] == _digest(proof)
+            and body["mandate"] == _digest(a)
+            and body["environment"] == a["environment"]
+            and body["observed_ms"] <= p["at"]
+            and body["expires_ms"] == r["rules_until"]
+            and set(r["prices"]) <= set(body["evidence"])
+            and r["qualification"]
+            == _digest(
+                [
+                    a["contract"],
+                    a["margin"],
+                    a["venue_leverage"],
+                    a["environment"],
+                    proof,
+                ]
+            ),
+            "Exam, venue rules or qualification binding mismatch",
+        )
     if r["status"] != "proposed":
         return
     h = r["history"]
@@ -379,6 +464,24 @@ def validate_report(a, p):
         == {s + ":" + side for s in a["products"] for side in ("buy", "sell")},
         "Failed authority, evidence or stress gate",
     )
+    if a.get("controls"):
+        f = r["feasibility"]
+        check(
+            c["stressed_loss_bps"] == a["controls"]["loss_bps"]
+            and cap <= f["max_bps"]
+            and f["loss_cents"]
+            <= a["controls"]["loss_bps"] * a["budget_cents"] // 10000
+            and f["gross_cents"] <= a["gross_cents"]
+            and len(f["two_sided_at_max"]) >= min(10, len(a["products"]))
+            and len(
+                {
+                    c[k].casefold()
+                    for k in ("budget_basis", "uncertainty", "exit_plan", "resolution")
+                }
+            )
+            == 4,
+            "Unjustified or infeasible budget",
+        )
     book = r["account"]
     equity = book["equity_cents"]
     check(
@@ -419,6 +522,36 @@ def validate_report(a, p):
                 check(expanded, "No permitted lot")
                 executable.discard(symbol)
         s = case["stress"]
+        if a.get("controls"):
+            from fractions import Fraction
+            from math import ceil
+
+            spec = r["specifications"][symbol]
+            periods = (
+                ceil(
+                    Fraction(a["hold_seconds"], 3600)
+                    / Fraction(spec["funding_interval_hours"])
+                )
+                + 1
+            )
+            cost = 2 * Fraction(spec["fee_rate"]) + 3 * periods * Fraction(
+                spec["funding_cap"]
+            )
+            gross = Fraction(equity * cap, 10000)
+            for scenario, jump in (("long_wipeout", 10000), ("short_squeeze", 13000)):
+                shock = Fraction(jump + 4 * a["slippage_bps"], 10000)
+                loss = ceil(
+                    gross * (shock + (1 + shock) * cost) + Fraction(equity, 200)
+                )
+                check(
+                    loss == s["matrix"][scenario]["loss_cents"] <= f["loss_cents"]
+                    and gross <= f["gross_cents"]
+                    and all(
+                        loss <= sleeve["loss_cents"] and gross <= sleeve["gross_cents"]
+                        for sleeve in (a.get("pool") or {}).get("sleeves", {}).values()
+                    ),
+                    "Extreme stress or sleeve disagreement",
+                )
         check(
             Decimal(case["requested_cents"]) * 10000 == equity * cap
             and 0 < s["gross_cents"]
@@ -437,9 +570,12 @@ def validate_report(a, p):
                 "depth_loss",
                 "partial_fill",
                 "outage",
+                *(("long_wipeout", "short_squeeze") if a.get("controls") else ()),
             }
             and all(
-                not m["liquidated"] and m["headroom_cents"] > a["buffer_cents"]
+                not m["liquidated"]
+                and m["headroom_cents"] > a["buffer_cents"]
+                and 0 <= m["loss_cents"] <= s["worst_loss_cents"]
                 for m in s["matrix"].values()
             ),
             "Unsafe margin or missing scenario",
@@ -456,11 +592,17 @@ def validate_report(a, p):
 def validate_review(a, p, r):
     check(
         r["verdict"] == "accept"
+        and r.get("objection") == "none"
         and p["report"]["status"] == "proposed"
         and r["reproduction"] == _digest(p["report"]),
         "Independent reproduction required",
     )
     m = p["report"]
+    objections = (m["investigation"]["cycle"] or {}).get("objections", [])
+    check(
+        r["clearances"] == {item["review"]: True for item in objections},
+        "Unresolved review objections",
+    )
     checks = r["independent"]
     check(
         checks
@@ -482,6 +624,80 @@ def validate_review(a, p, r):
     validate_report(a, p)
 
 
+def ancestry(db, event):
+    trail = []
+    while event.kind != "authority":
+        check(
+            event.kind in ("proposal", "review") and len(trail) < 8,
+            "Invalid revision chain",
+        )
+        trail.append(event)
+        event = load(db, event.parent)
+        check(
+            event.stream == trail[-1].stream
+            and event.sequence + 1 == trail[-1].sequence,
+            "Broken revision chain",
+        )
+    return event, list(reversed(trail))
+
+
+def reconsider(auth, trail):
+    if not trail:
+        return None
+    previous = trail[-1]
+    controls = auth.record.get("controls")
+    proposals = [e for e in trail if e.kind == "proposal"]
+    check(
+        controls
+        and 0 < len(proposals) <= controls["retries"]
+        and (
+            (previous.kind == "review" and previous.record["verdict"] == "reject")
+            or (
+                previous.kind == "proposal"
+                and previous.record["report"]["status"] == "abstain"
+            )
+        ),
+        "No remaining cash reconsideration",
+    )
+    return dict(
+        authority=auth.digest,
+        parent=previous.digest,
+        attempt=len(proposals),
+        previous_frame=proposals[-1].record["report"]["frame"],
+        previous_capture_ms=proposals[-1].record["report"]["venue_proof"]["body"][
+            "observed_ms"
+        ],
+        due_ms=previous.observed_ms + controls["cooldown_seconds"] * 1000,
+        prior_choice=proposals[-1].record["choice"],
+        objections=[
+            dict(
+                review=e.digest,
+                category=e.record["objection"],
+                remedy=e.record["findings"],
+                challenge=e.record["challenge"],
+            )
+            for e in trail
+            if e.kind == "review"
+        ],
+    )
+
+
+@router.get("/reconsider/{authority}")
+def next_cycle(authority: Digest, db: DB):
+    auth = load(db, authority, "authority")
+    current, trail = ancestry(db, load(db, head(db, auth.stream).digest))
+    check(
+        auth.digest == current.digest and trail and now() < auth.record["start_ms"],
+        "Closed investigation",
+    )
+    from app.api.routes.arm_risk_exam import require as require_exam
+
+    require_exam(db, auth.record)
+    cycle = reconsider(auth, trail)
+    check(cycle["due_ms"] < auth.record["start_ms"], "Cooldown exceeds authority")
+    return dict(cycle=cycle, ready=now() >= cycle["due_ms"], order_rights=False)
+
+
 @router.post("/submit")
 def submit(body: Receipt, db: DB):
     locked(db)
@@ -491,26 +707,55 @@ def submit(body: Receipt, db: DB):
     kind = "proposal" if isinstance(body.body, Proposal) else "review"
     verify(kind, identity(kind, prior.digest, record), body.signature)
     try:
+        auth, trail = ancestry(db, prior)
+        check(
+            auth.record["contract"] != "paper" or auth.record.get("controls"),
+            "New paper authority required",
+        )
         if kind == "proposal":
+            cycle = reconsider(auth, trail)
             check(
-                prior.kind == "authority"
-                and prior.observed_ms
-                <= record["at"]
-                <= now()
-                < prior.record["start_ms"],
+                record["report"]["investigation"]["cycle"] == cycle,
+                "Missing objection history",
+            )
+            if cycle:
+                if record["report"]["status"] == "proposed":
+                    check(
+                        record["choice"]["resolution"]
+                        != cycle["prior_choice"]["resolution"],
+                        "Address the prior decision",
+                    )
+                past = [e.record["report"] for e in trail if e.kind == "proposal"]
+                check(
+                    record["at"] >= cycle["due_ms"]
+                    and all(
+                        record["report"]["frame"] != old["frame"]
+                        and record["report"]["venue_proof"]["body"]["observed_ms"]
+                        > old["venue_proof"]["body"]["observed_ms"]
+                        for old in past
+                    ),
+                    "Cooldown or fresh evidence required",
+                )
+            check(
+                prior.observed_ms <= record["at"] <= now() < auth.record["start_ms"],
                 "Proposal outside authority",
             )
             from app.api.routes.arm_risk_exam import require as require_exam
 
-            require_exam(db, prior.record, record)
-            validate_report(prior.record, record)
+            require_exam(db, auth.record, record)
+            validate_report(auth.record, record)
         else:
             check(
                 prior.kind == "proposal"
                 and prior.record["report"]["status"] == "proposed",
                 "No reviewable proposal",
             )
-            a = load(db, prior.parent, "authority").record
+            a = auth.record
+            check(now() < a["start_ms"], "Investigation closed")
+            check(
+                (record["verdict"] == "accept") == (record["objection"] == "none"),
+                "Review needs a blocking objection or clearance",
+            )
             if record["verdict"] == "accept":
                 validate_review(a, prior.record, record)
     except (TypeError, KeyError, ArithmeticError, ValueError, AttributeError) as exc:
@@ -522,6 +767,7 @@ def policy(a, p, r):
     c = p.record["choice"]
     return {
         "registry": r.digest,
+        **({"tail_floor": "extreme-v1"} if a.get("controls") else {}),
         **({"pool": a["pool"]} if a.get("pool") else {}),
         "architect": a["architect"],
         "reviewer": a["reviewer"],
@@ -539,9 +785,13 @@ def decision(review: Digest, action: Literal["approved", "declined"], db: DB):
     locked(db)
     r = load(db, review, "review")
     p = load(db, r.parent, "proposal")
-    a = load(db, p.parent, "authority")
+    a, _ = ancestry(db, p)
     check(head(db, r.stream) == r, "Stale review")
     if action == "approved":
+        check(
+            a.record["contract"] != "paper" or a.record.get("controls"),
+            "New paper authority required",
+        )
         check(now() < a.record["start_ms"], "Policy window already open")
         from app.api.routes.arm_risk_exam import require as require_exam
 
@@ -565,7 +815,7 @@ def require_policy(db, agent, t):
     check(pol.registry, "Missing independently reviewed policy")
     r = load(db, pol.registry, "review")
     p = load(db, r.parent, "proposal")
-    auth = load(db, p.parent, "authority")
+    auth, _ = ancestry(db, p)
     a = auth.record
     from app.api.routes.arm_risk_exam import require as require_exam
 

@@ -147,14 +147,14 @@ the full original evidence and returned JSON in protected storage.
    and identical inputs for the second command as reviewer. POST its output
    to /submit. Use a new output path per invocation. Each architect call has
    at most 120 seconds within the investigation budget. The separate reviewer
-   gets one call of up to 120 seconds before the window opens. No automatic
+   gets one call of up to 120 seconds before the window opens. Only explicitly authorized revisions allow automatic
    resubmission.
 
        python worker/scripts/arm_risk_policy.py authority.json inputs.json proposal.json
        python worker/scripts/arm_risk_policy.py authority.json inputs.json review.json --proposal proposal.json
 
 4. Inspect findings and proposal in Mission Control. Rejection, stale rules,
-   missing signatures or a failed reproduction block approval. Use a fresh
+   missing signatures or a failed reproduction block approval. For changed assumptions use a fresh
    authority revision to retry. POST /decision/{review_digest}/approved or
    /decision/{review_digest}/declined before start. Approval requires the
    original specification proof to remain current. For paper only, copy
@@ -304,3 +304,89 @@ pass the gate. The control may abstain. Mission Control displays the evidence
 and blockers. Even paper_reconciled provides no broker, funding, demo or live
 rights. VPS1 qualification, demo authorization and LIVE-001 are separate.
 The self-managed control is permanently excluded from promotion.
+
+## Controlled paper revisions (011–016)
+
+New paper authorities require a controls object. Studies omit it. Deploy the
+matching Bulletproof engine, worker, VM2 API and console together. The changed
+Q01 revision needs a new blind pass. The following shape illustrates the fields
+for a hypothetical draft. It confers no permission.
+
+    {"loss_bps":100,"extra_gap_bps":200,"budget_reason":"Limit one loss to one quarter of a 4% drawdown budget.","acknowledgment":"virtual only, uncertain edge and unbounded gaps, no promotion","retries":1,"cooldown_seconds":300}
+
+POST /reconcile with the draft to resolve the current passing Q01 for its
+exact architect and model revision. Check the returned change, full record and
+new digest before authorization. VM2 validates the signed Q01 chain. The two
+VM1 roles independently verify the VPS1 evidence, and VM2 recomputes its
+binding to the authority, environment and public rules. The model grade,
+rule capture digest and composite qualification have different meanings.
+A mismatch or expiry blocks approval. No process rewrites an issued authority.
+
+The loss fraction and gap sensitivity are frozen across comparisons and
+revisions. Use a new authority for any change. Each proposal records the
+method rationale, exit plan, limitations and objection response. Each
+review names a blocking category or accepts, and clears each prior objection
+individually. No unresolved item can pass. Missing reproduction stays vetoed.
+The investigation allowance applies per attempt. Budget the initial attempt
+plus up to three approved retries and one independent review per positive
+proposal. At five author calls and one reviewer call per attempt, a single
+retry allows at most twelve calls. Displayed internal costs cover author
+reservations. Review calls are separate. Do not reuse a spent directory.
+
+The common two-sided ceiling must survive a 100% down move and a 130% up
+move, each with four times slippage, stressed turnover and funding charges,
+and a 50 bp collateral haircut. These are finite scenarios. Greater losses
+are possible. The tighter sleeve limits apply before computing the ceiling
+and executable lots. The tail floor remains active at dispatch and while
+monitoring. Uncertainty about expected returns can be acknowledged for
+virtual experiments. Insufficient observations, missing prices, failed
+stress or a veto cannot be waived. No effect on independent generalist,
+self-managed or RISK-004 admission.
+
+### Bounded timer operation
+
+Use only after founder authorization with a nonzero retry count. Submit the
+initial signed proposal once. Use one private durable directory per role,
+and a separate directory on VM2. Schedule these single-pass commands with
+non-overlapping timers until the start time. No credentials are shared.
+
+    # VM2, in the API environment
+    python -m app.services.arm_risk_reconsider AUTHORITY_DIGEST VM2_SPOOL
+    # VM1, separately under the architect and reviewer service identities
+    python worker/scripts/arm_risk_cycle.py authority.json ROLE_SPOOL
+
+The operator's authenticated transfer process must preserve the relative
+AUTHORITY_DIGEST subdirectory and atomically deliver proposal-*.job only
+to the architect and review-*.job only to the reviewer. For the first,
+place newly assembled VPS1 and account inputs in the corresponding .inputs
+file. For the second, deliver the exact original proposal inputs under that
+job's .inputs name. Return only .signed replies to VM2. Never import keys
+or author workspaces into the other role. The timers do not configure
+network transport or acquire quotes. Keep output files and reservations
+for idempotence. An interrupted reservation requires investigation.
+GET /reconsider/{authority} returns the next cycle and readiness. The
+manual equivalent passes the cycle object via --cycle to arm_risk_policy.py.
+An abstention or rejection remains cash throughout cooldown. Stale data,
+supersession, authority expiry or exhausted attempts prevent authorization.
+A cleared review always waits for the founder and separate mandates.
+
+## Q04 reproduction
+
+Set PYTHONPATH to worker/scripts and backend/app/services. Use the private
+daily archive and the public signed Q03 evidence to replay the stress sample.
+
+    python backend/app/services/arm_risk_competition.py ARM-RISK-Q02D-Q03.json archive.json
+
+For a separately approved 24-slot trial, use new private directories and run
+arm_risk_contest.py init on VM2 and arm_risk_benchmark.py init on VM1.
+Exchange identity.json as peer.json. Keep private.key local. Put archive.json
+only on VM2. Run arm_risk_contest.py freeze and record the printed pin before
+inference. Send only batch.json and that pin to the isolated worker using
+the Q02D subscription sandbox. Run arm_risk_benchmark.py run PIN. For an
+interruption inspect the ledger and check capacity first. The separate
+arm_risk_benchmark_resume.py PIN command verifies prior signed results and
+runs unspent slots once. Never delete a reservation. Send only ledger to
+VM2 and run arm_risk_contest.py grade PIN. Preserve the signed result,
+identities and exact source revisions. Each failed or invalid response
+remains cash. No scores grant authority. The 12 quarterly dates used in
+this pilot are public after grading and cannot serve as new blind evidence.
