@@ -100,6 +100,7 @@ class Intervention(_Report):
 
 
 class DiscoveryIntervention(_Report):
+    expected_handoff_rejection: str | None = Field(default=None, pattern=HEX)
     mandate_id: UUID
     expected_mandate_digest: str = Field(pattern=HEX)
     expected_cycle_digest: str = Field(pattern=HEX)
@@ -117,6 +118,7 @@ def _discovery_binding(db, task_id, *, lock=False):
 
     contract = Task.input_contract
     stage = contract["stage"].astext
+    receipt = Cycle.research_brief["investigation_handoff"]
     stages = {
         "intelligence": ("intelligence_synthesis", Cycle.intelligence_task_id),
         "hypothesis": ("hypothesis_generation", Cycle.hypothesis_task_id),
@@ -134,6 +136,8 @@ def _discovery_binding(db, task_id, *, lock=False):
             stage.label("discovery_stage"),
             Cycle.id.label("cycle_id"),
             Cycle.cycle_digest,
+            (Cycle.status == "rejected").label("closed_assessment"),
+            receipt["receipt_digest"].astext.label("assessment_digest"),
             Cycle.mandate_id,
             Mandate.mandate_digest,
             Mandate.mandate_key,
@@ -148,7 +152,15 @@ def _discovery_binding(db, task_id, *, lock=False):
         .join(Mandate, Mandate.id == Cycle.mandate_id)
         .where(
             Task.id == task_id,
-            Task.status == "failed",
+            or_(
+                Task.status == "failed",
+                and_(
+                    Task.status == "succeeded",
+                    stage == "intelligence",
+                    or_(Cycle.next_action == "repair_discovery_evidence_access",
+                        Cycle.status == "rejected"),
+                ),
+            ),
             Task.task_type == "alpha_discovery",
             Task.project == "systematic-research",
             Task.created_by == "alpha-continuous-director",
@@ -157,12 +169,19 @@ def _discovery_binding(db, task_id, *, lock=False):
             contract["mandate_id"].astext == cast(Mandate.id, String),
             contract["mandate_digest"].astext == Mandate.mandate_digest,
             Cycle.campaign_id.is_(None),
-            Cycle.status == "needs_attention",
             or_(
-                *(
+                and_(Cycle.status == "needs_attention", or_(*(
                     and_(stage == name, Cycle.phase == phase, pointer == Task.id)
                     for name, (phase, pointer) in stages.items()
-                )
+                ))),
+                and_(
+                    Cycle.status == "rejected", Cycle.phase == "complete",
+                    Task.status == "succeeded", stage == "intelligence",
+                    Cycle.intelligence_task_id == Task.id,
+                    Cycle.hypothesis_task_id.is_(None), Cycle.representation_task_id.is_(None),
+                    receipt["assessment_task"].astext == str(task_id),
+                    receipt["summary"]["status"].astext == "insufficient",
+                ),
             ),
         )
     )
@@ -173,7 +192,31 @@ def _discovery_binding(db, task_id, *, lock=False):
         raise HTTPException(
             409, "No current failed discovery binding. Re-inspect the task."
         )
-    return {"binding_scope": "discovery", **row}
+    binding = {"binding_scope": "discovery", **row}
+    closed = binding.pop("closed_assessment")
+    assessment_digest = binding.pop("assessment_digest")
+    if row["status"] == "succeeded":
+        conditions = [DiscoveryEvent.event_type == "discovery_evidence_access_blocked"]
+        if closed:
+            if not assessment_digest:
+                raise HTTPException(409, "Missing assessment receipt.")
+            conditions = [
+                DiscoveryEvent.event_type == "discovery_investigation_assessed",
+                DiscoveryEvent.payload["status"].astext == "insufficient",
+                DiscoveryEvent.payload["receipt_digest"].astext == assessment_digest,
+            ]
+        rejection = db.scalar(
+            select(DiscoveryEvent.event_digest).where(
+                DiscoveryEvent.mandate_id == row["mandate_id"],
+                DiscoveryEvent.cycle_id == row["cycle_id"],
+                *conditions,
+                DiscoveryEvent.payload["task_id"].astext == str(task_id),
+            ).order_by(DiscoveryEvent.sequence.desc()).limit(1)
+        )
+        if not rejection:
+            raise HTTPException(409, "Missing controller rejection for this task.")
+        binding["handoff_rejection"] = rejection
+    return binding
 
 
 def record_discovery_intervention(db, cycle_id, report: DiscoveryIntervention):
@@ -214,6 +257,7 @@ def record_discovery_intervention(db, cycle_id, report: DiscoveryIntervention):
     task = _discovery_binding(db, report.task_id, lock=True)
     if (
         task["cycle_id"] != cycle_id
+        or task.get("handoff_rejection") != report.expected_handoff_rejection
         or task["mandate_id"] != mandate.id
         or task["cycle_digest"] != report.expected_cycle_digest
         or task["discovery_stage"] != report.discovery_stage

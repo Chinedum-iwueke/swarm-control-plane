@@ -62,6 +62,23 @@ def method_evidence_context(context, brief):
     investigation = (brief or {}).get("investigation_handoff")
     if investigation:
         signed = {k: v for k, v in investigation.items() if k != "receipt_digest"}
+        if context.get("investigation_round", {}).get("disposition_version") == 1:
+            decision = investigation["summary"].get("disposition", {})
+            if (decision.get("version") != 1 or decision.get("claim_scope") != "prediction_only"
+                    or decision.get("action") not in {"specify", "explore"}
+                    or decision.get("independent_review_required") is not True):
+                raise ValueError("invalid investigation disposition")
+            policy = context["investigation_round"].get("missing_input_policy")
+            if decision.get("missing_input_policy") != policy:
+                raise ValueError("invalid investigation dependency policy")
+            if policy:
+                from app.contracts.discovery_investigation import apply_disposition, DispositionProposal
+
+                replay = {**investigation["summary"], "status": decision["evidence_status"]}
+                apply_disposition(replay, {k: decision[k] for k in DispositionProposal.model_fields},
+                                  missing_input_policy=policy)
+                if replay != investigation["summary"]:
+                    raise ValueError("invalid investigation dependency disposition")
         if (not context.get("investigation_round")
                 or investigation.get("receipt_digest") != digest_document(signed)
                 or investigation["source_context_digest"] != digest_document(context)

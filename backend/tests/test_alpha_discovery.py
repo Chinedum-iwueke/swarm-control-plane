@@ -1095,6 +1095,42 @@ def test_non_retryable_discovery_failure_does_not_clone_unchanged_work():
     db.add.assert_not_called()
 
 
+@pytest.mark.parametrize("category", ["invalid_reading_quotation", "invalid_search_concepts"])
+@pytest.mark.parametrize("count,condition,eligible", [
+    (0, "valid", True), (1, "valid", True), (2, "valid", False),
+    (0, "expired", False), (0, "wrong_cycle", False), (0, "wrong_source", False),
+])
+def test_reading_correction_is_directed_not_blind_retry(monkeypatch, count, condition, eligible, category):
+    db = MagicMock()
+    db.scalar.return_value = count
+    mandate = SimpleNamespace(mandate_digest="a"*64, valid_from=datetime.now(UTC) - timedelta(hours=1),
+                              valid_until=datetime.now(UTC) + timedelta(hours=1), status="active")
+    cycle = SimpleNamespace(id=uuid4(), intelligence_task_id=uuid4())
+    context = {"investigation_round": {"windows": {"W1": ["id"]}, "step": "gap",
+                                       "query_policy": "concepts-v1"}}
+    previous = SimpleNamespace(id=cycle.intelligence_task_id, status="failed", task_number="A4-I2",
+        failure={"retryable": False, "error_category": category},
+        input_contract={"context": context, "cycle_id": str(cycle.id), "stage": "intelligence",
+                        "mandate_digest": mandate.mandate_digest})
+    if condition == "expired":
+        mandate.valid_until = datetime.now(UTC) - timedelta(seconds=1)
+    if condition == "wrong_cycle":
+        previous.input_contract["cycle_id"] = str(uuid4())
+    if condition == "wrong_source":
+        previous.failure["error_category"] = "window_binding_mismatch"
+    create = MagicMock(return_value=SimpleNamespace(id=uuid4()))
+    monkeypatch.setattr("app.services.alpha_discovery._task", create)
+    monkeypatch.setattr("app.services.alpha_discovery._event", MagicMock())
+    assert _automatically_retry_failed_discovery_stage(db, mandate, cycle, previous, "intelligence") is eligible
+    assert create.called == eligible
+    if eligible:
+        recovered = create.call_args.args[4]
+        assert recovered["investigation_round"] == context["investigation_round"]
+        expected = "3-6" if category == "invalid_reading_quotation" else "Reformulate"
+        assert expected in str(recovered["recovery_feedback"])
+        assert "recovery_feedback" not in context
+
+
 def test_failed_representation_stage_gets_bounded_automatic_successor(monkeypatch):
     moment = datetime.now(UTC)
     mandate = SimpleNamespace(id=uuid4(), budget={"maximum_candidates_per_cycle": 5})

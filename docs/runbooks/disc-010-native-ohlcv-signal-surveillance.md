@@ -422,6 +422,81 @@ of two supported pairs is necessary; partial support never becomes zero.
 Different descriptive tests answer different questions. Disjoint windows
 do not establish statistical independence or replace a sealed holdout.
 
+#### ASD-006: reviewed observation transfer
+
+In worker/scripts/disc010_memory.py, reviewed_observation takes the original
+checkpoint, assessment and review bytes. The independent review must pin the
+exact checkpoint, trial and registered sample, prerequisites, limitation and
+expiry. The caller must supply trusted reviewer receipt digests, authenticated
+investigator identity, current catalog grants and UTC epoch seconds. Do not
+accept these from the model. Replay uses the pinned science and planner versions.
+Only a completed stop with measured evidence qualifies. A rival verdict is
+evidence for a specific competing prediction, not proof of an unprofitable
+strategy. An operational failure is never an inconclusive measurement.
+
+recall requires a separately trusted memory digest, current catalog access,
+matching frame, verified prerequisites and a registered sample digest. Use
+the parent's complete prior look ledger. A changed sample is not proof of
+independence. Only timing changes are supported as variants; changes to
+support minima, symbols or other fields are not transferable here. Keep
+the returned look ID even if a later test fails.
+
+For durable offline use, open disc010_memory_store.ledger with a dedicated
+SQLite path in a private directory. Never point this at a production database.
+publish replays the original bytes and verifies that the review pins Sample.key.
+The registry must supply population and snapshot digests and full UTC second
+intervals [start,end), including feature warmup and forward outcomes. Keep the
+population stable across archive refreshes. discover checks current grants and
+all applicable parents and previous looks within the same population, frame
+and invariant contract. A sample overlapping another eligible parent is not
+a clean replication even if disjoint from the preferred parent. Timing variants
+retain explicit overlap flags. Reading does not spend a look. record_look
+rechecks and inserts under a single writer transaction; use it only for an
+intended attempt. Failed attempts still count. Neither API authorizes work.
+
+Release migration a506dc010001 before deploying the matched API, director
+and discovery workers. Do not roll out between stages of a bound investigation.
+Provision the dedicated disc010-observation-reviewer package and
+disc010-observation-review capability only after governance approval. Do
+not reuse the revoked M13 account. A fresh heartbeat is required at submission.
+The statistical observation table is separate from backtest publications.
+
+1. A trusted publisher calls disc010_memory_store.institutional_packet with
+   the replay inputs, reviewed sample, venue, required columns and a clearance
+   deadline no later than review expiry. The reviewer name must be the actual
+   statistical reviewer agent slug. Record the exact identity(packet) separately.
+   Only the publisher may attest replay, catalog rights and sample provenance;
+   never auto-import arbitrary files from an investigator workspace.
+2. With the existing publisher arguments, disc010_publish.py --observation
+   PATH --expected-pin DIGEST sends only this packet. Repeating the identical
+   submission returns the same pin and cannot change a decision. The server
+   checks the registered DISC-010 parent and candidate trial. This is a pending
+   review, not a reviewed finding.
+3. The assigned authenticated statistical reviewer polls GET
+   /v1/agent/research/statistical-observations and reads /{pin}. Independently
+   verify the original measurement against the frozen rule, scope, alternative
+   and limitations. Do not accept if source material cannot be verified. POST
+   /{pin}/review with verdict accept or reject and a reason. No inferred approval.
+   Revoke lost clearance via the orchestrator POST
+   /v1/research/statistical-observations/{pin}/revoke with a reason.
+4. New eligible discovery cycles select at most one current observation per
+   outcome bucket through mandate expiry. The venue, admitted instruments and
+   columns must match. "returns" requires close. Unknown prerequisites are
+   unavailable. Hypotheses bind every delivered observation to a rationale and
+   test implication. Review pins are checked again at lease and reconciliation.
+   Revocation cannot recall a previously delivered prompt.
+
+This does not schedule new reviewer model calls, issue sample or clearance
+attestations, or prove sample independence. The offline look ledger is not a
+global admission ledger. Live unseen-question commissioning remains outstanding.
+Bridge regression: include backend, worker/src, backend/tests and worker/tests
+on PYTHONPATH and run tests/test_statistical_memory_bridge.py. An optional
+ASD006_TEST_SOCKET must point only to a disposable PostgreSQL instance.
+
+Run worker/.venv/bin/python -m pytest -q worker/tests/test_disc010_memory.py
+with PYTHONPATH=worker/src. Fixtures exercise actual session code with synthetic
+measurements and simulated trust pins, not actual reviewer approval.
+
 2026-12-24 retrospective integration replay of the four ASD-003 parents,
 not live inference: 39712d89 missing_analogue, 7c946dc9 and 91475cf9 rival
 (both prior and post-trigger windows met the original effect floor),

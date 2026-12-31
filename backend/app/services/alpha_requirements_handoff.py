@@ -4,7 +4,6 @@ Coverage is a predictor-availability claim, not universe membership, event
 support, or scientific qualification. The campaign lock owns publication.
 """
 
-import json
 import re
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -300,6 +299,7 @@ def ensure_reviewed_requirements(db, campaign, evidence):
     from app.services.alpha_campaign import (
         _append_event,
         _materialize_strategy_review_tasks,
+        preflight_requirements_review,
     )
 
     def defer(action, detail=None, *, blocked=True):
@@ -455,8 +455,6 @@ def ensure_reviewed_requirements(db, campaign, evidence):
             "history_interpretation": "Warm-up is prior completed research bars across the composed transformation graph. Reject contradictory prose; event minima are post-execution gates, not inferred observations. Scientific duration is a minimum, with explicit split gaps and target tails in the plan. If a native coverage successor is present, review the changed window, unchanged scientific requirements, historical envelope and exposure exclusions together. The original plan remains deferred; only the successor plans may be ready.",
         },
     }
-    if len(json.dumps(qualification).encode()) > 80_000:
-        defer("requirements_review_context_exceeds_bound")
     subject = {
         "review_scope": "scientific_requirements",
         "candidate_id": handoff["candidate_id"],
@@ -466,6 +464,10 @@ def ensure_reviewed_requirements(db, campaign, evidence):
         "producer_agent_ids": sorted({str(identity["agent_id"]), str(feasibility_identity["agent_id"])}),
         "producer_task_id": str(producer.id),
     }
+    try:
+        preflight_requirements_review(subject, qualification, digest(subject))
+    except ValueError:
+        defer("requirements_review_context_exceeds_bound")
     publications = db.scalars(
         select(AlphaCampaignEvent).where(
             AlphaCampaignEvent.campaign_id == campaign.id,

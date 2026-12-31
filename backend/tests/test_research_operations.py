@@ -144,6 +144,40 @@ def test_pre_campaign_intervention(temporary_db, stage, phase):
             },
         )
     )
+    if stage == "intelligence":
+        from sqlalchemy import update
+        db.execute(update(Task).where(Task.id == tid).values(status="succeeded"))
+        cycle = db.get(AlphaDiscoveryCycle, cycle_id)
+        cycle.next_action = "repair_discovery_evidence_access"
+        rejected = AlphaDiscoveryEvent(
+            mandate_id=mid, cycle_id=cycle_id, sequence=1,
+            event_type="discovery_evidence_access_blocked",
+            payload={"task_id": str(uuid4())}, event_digest="9"*64,
+        )
+        db.add(rejected)
+        with pytest.raises(HTTPException):
+            learning.task_binding(db, tid)
+        rejected.payload = {"task_id": str(tid)}
+        assert learning.task_binding(db, tid)["handoff_rejection"] == "9"*64
+        cycle.next_action = "other"
+        with pytest.raises(HTTPException):
+            learning.task_binding(db, tid)
+        cycle.status, cycle.phase = "rejected", "complete"
+        cycle.research_brief = {"investigation_handoff": {
+            "assessment_task": str(tid), "receipt_digest": "f"*64,
+            "summary": {"status": "insufficient"}}}
+        with pytest.raises(HTTPException):
+            learning.task_binding(db, tid)
+        rejected.event_type = "discovery_investigation_assessed"
+        rejected.payload = {"task_id": str(tid), "status": "insufficient", "receipt_digest": "f"*64}
+        assert learning.task_binding(db, tid)["handoff_rejection"] == "9"*64
+        cycle.hypothesis_task_id = uuid4()
+        with pytest.raises(HTTPException):
+            learning.task_binding(db, tid)
+        cycle.hypothesis_task_id = None
+        cycle.status, cycle.phase = "needs_attention", phase
+        db.delete(rejected)
+        db.execute(update(Task).where(Task.id == tid).values(status="failed"))
     binding = learning.task_binding(db, tid)
     assert binding["cycle_id"] == cycle_id and binding["discovery_stage"] == stage
     assert binding["question"] == "Frozen question?"

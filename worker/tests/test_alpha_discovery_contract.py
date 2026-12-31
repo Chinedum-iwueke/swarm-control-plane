@@ -19,6 +19,77 @@ from swarm_worker.policy import AlphaDiscoveryContract, validate_task_policy
 from swarm_worker.workflows import WorkflowLoader
 
 
+def test_generation_bounds_window_receipts():
+    import re
+    context = {"investigation_round": {"step": "rival", "windows": {"W1": ["id"]}},
+               "method_design_policy": {"discovery_programs": ["external"]}}
+    brief = _schema("intelligence", context=context)["properties"]["research_brief"]
+    pattern = brief["properties"]["reading_samples"]["properties"]["W1"]["pattern"]
+    assert re.fullmatch(pattern, "investors underreact slowly")
+    assert re.fullmatch(pattern, "")
+    assert not re.fullmatch(pattern, "investors underreact")
+    assert not re.fullmatch(pattern, "one two three four five six seven")
+
+
+def test_concept_query_schema_matches_worker_preflight():
+    from swarm_worker.executors.alpha_discovery import SearchConceptError
+    context = {"investigation_round": {"step": "gap", "windows": {"W1": ["id"]},
+                                       "queries": [], "reading_policy": "gap-claims-v2",
+                                       "query_policy": "concepts-v1"},
+               "research_intelligence": {"citations": [{"object_id": "id", "text": "Read these words",
+                                                          "content_digest": "e"*64}]},
+               "method_design_policy": {"discovery_programs": ["external"]}}
+    brief = _schema("intelligence", context=context)["properties"]["research_brief"]
+    assert "search_concepts" in brief["required"] and "investigation_query" not in brief["properties"]
+    output = {"research_brief": {"evidence_access": "read", "reading_samples": {"W1": "Read these words"},
+                                 "search_concepts": ["volume", "impact\u200b"]}}
+    with pytest.raises(SearchConceptError):
+        _normalize_output("intelligence", output, context=context)
+
+
+def test_only_verified_reading_samples_are_submitted():
+    context = {"investigation_round": {"windows": {"W1": ["e"]}},
+               "research_intelligence": {"citations": [
+                   {"object_id": "e", "content_digest": "e"*64, "text": "meas-\nurement of costs"}]}}
+    brief = {"evidence_access": "read", "reading_samples": {"W1": "measurement of costs"}}
+    output = {"research_brief": brief}
+    assert _normalize_output("intelligence", output, context=context) == output
+    for bad in ("wrong window text", "", "of costs", "measurement of prices"):
+        brief["reading_samples"]["W1"] = bad
+        with pytest.raises(AlphaDiscoveryError, match="reading_sample"):
+            _normalize_output("intelligence", output, context=context)
+
+
+def test_gap_policy_requires_counter_search_and_claim_map():
+    state = {"step": "gap", "windows": {"W1": ["id"]}, "reading_policy": "gap-claims-v2",
+             "queries": [{"plan": {"target": "mechanism"}}]*2}
+    context = {"investigation_round": state,
+               "method_design_policy": {"discovery_programs": ["literature"]}}
+    brief = _schema("intelligence", context=context)["properties"]["research_brief"]
+    assert "gap_plan" in brief["required"]
+    assert brief["properties"]["gap_plan"]["properties"]["target"]["enum"] == [
+        "rival", "counterevidence"]
+    state["step"] = "assessment"
+    final = _schema("intelligence", context=context)["properties"]["research_brief"]
+    assert {"claims", "passage_analysis", "assessment"} <= set(final["required"])
+    assert "gap_plan" not in final["required"]
+    state["disposition_version"] = 1
+    final = _schema("intelligence", context=context)["properties"]["research_brief"]
+    assert "disposition" in final["required"]
+    assert (final["properties"]["disposition"]["properties"]["observable"]["maxLength"]
+            == final["properties"]["claims"]["properties"]["discriminator"]["properties"]["proposition"]["maxLength"])
+    objection = final["properties"]["claims"]["properties"]["mechanism"]["properties"]["contrary"]["items"]
+    assert "kind" in objection["required"]
+    assert "fatal_contradiction" in objection["properties"]["kind"]["enum"]
+    assert "dependency" not in objection["properties"]
+    state["missing_input_policy"] = "purpose-v1"
+    final = _schema("intelligence", context=context)["properties"]["research_brief"]
+    branches = final["properties"]["claims"]["properties"]["mechanism"]["properties"]["contrary"]["items"]["anyOf"]
+    assert branches[0]["properties"]["kind"]["enum"] == ["missing_data"]
+    assert "dependency" in branches[0]["required"]
+    assert "missing_data" not in branches[1]["properties"]["kind"]["enum"]
+
+
 @pytest.mark.parametrize("step", ["rival", "falsification", "assessment"])
 def test_investigation_schema_tracks_controller(step):
     state = {"step": step, "windows": {"W1": ["id"]}}
@@ -81,6 +152,10 @@ def test_new_hypothesis_requires_prospective_contrast_only_for_new_designs():
     choices = contrast["properties"]["decisions"]["items"]["properties"]
     assert choices["paths"]["items"]["enum"] == ["horizon"]
     assert "retained_requirement" not in choices["classification"]["enum"]
+    context["research_intelligence"] = {"investigation": {"disposition": {"action": "explore"}}}
+    scoped = candidate(context)["properties"]["discovery_reasoning"]
+    assert "claim_scope" in scoped["required"]
+    assert scoped["properties"]["claim_scope"]["enum"] == ["prediction_only"]
     context["founder_research_idea"] = {"constraints": {
         "retained_candidate_recovery": {"recovery_kind": "scientific_method_correction"}
     }}
@@ -468,7 +543,7 @@ def test_alpha_discovery_contract_and_fixed_workflow():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('schema_error', [False, True])
+@pytest.mark.parametrize('schema_error', [False, True, "quotation"])
 async def test_alpha_discovery_usage_limit_defers_through_provider_circuit(
     tmp_path, monkeypatch, schema_error
 ):
@@ -491,7 +566,21 @@ async def test_alpha_discovery_usage_limit_defers_through_provider_circuit(
         async def wait(self):
             return self.returncode
 
+    doc = alpha_discovery_contract()
+    artifact = workspace.artifacts / "alpha-discovery-output.json"
+    if schema_error == "quotation":
+        doc["context"] = {
+            "research_intelligence": {"citations": [{"object_id": "id", "content_digest": "a"*64,
+                                                     "text": "investors underreact slowly"}]},
+            "investigation_round": {"windows": {"W1": ["id"]}, "step": "rival"},
+            "method_design_policy": {"discovery_programs": ["external"]},
+        }
+
     async def create_process(*_args, **kwargs):
+        if schema_error == "quotation":
+            Process.returncode = 0
+            artifact.write_text('{"research_brief":{"evidence_access":"read","reading_samples":{"W1":"investors underreact"}}}')
+            return Process()
         kwargs["stderr"].write(
             b'ERROR: {"type":"error","error":{"code":"invalid_json_schema"},"status":400}\n'
             if schema_error else b"ERROR: You have hit your usage limit. Retry in 30 minutes.\n"
@@ -512,7 +601,7 @@ async def test_alpha_discovery_usage_limit_defers_through_provider_circuit(
     )
     result = await executor.execute(
         task=SimpleNamespace(
-            input_contract=alpha_discovery_contract(), attempt_count=1
+            input_contract=doc, attempt_count=1
         ),
         workflow=SimpleNamespace(
             name="alpha-discovery", steps=[], timeout_seconds=60
@@ -523,6 +612,11 @@ async def test_alpha_discovery_usage_limit_defers_through_provider_circuit(
 
     assert not result.success
     assert result.retryable is False
+    if schema_error == "quotation":
+        assert result.termination_reason == "invalid_reading_quotation"
+        assert "artifacts/alpha-discovery-output.json" in result.artifacts
+        assert "investors underreact" in artifact.read_text()
+        return
     if schema_error:
         assert result.termination_reason == 'provider_request_schema_invalid'
         assert result.summary['recovery_disposition'] == 'infrastructure_repair'

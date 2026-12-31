@@ -426,6 +426,10 @@ def lease_next_task(
             continue
         authority_snapshots = resolve_task_authority(db, candidate, agent, now)
         if authority_snapshots and all(item["allowed"] for item in authority_snapshots):
+            if candidate.task_type == "alpha_discovery":
+                from app.services.statistical_memory import current
+                if not current(db, candidate.input_contract.get("context", {}), now):
+                    continue
             if ((candidate.task_type == 'alpha_research_execution'
                     and candidate.input_contract.get('stage') == 'prepare_execution')
                     or (candidate.task_type == 'engineering_mission'

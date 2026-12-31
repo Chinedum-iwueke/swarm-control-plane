@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for independently assigned DISC-010 reviews
+
+[Timer]
+OnActiveSec=2s
+OnUnitInactiveSec=35s
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target

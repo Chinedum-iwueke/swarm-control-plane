@@ -376,7 +376,7 @@ def test_durable_publication_is_reused_and_only_verified_approval_releases(
     monkeypatch.setattr(feasibility, "planning_task", lambda *args: SimpleNamespace(id="native-plan", status=native_state if native_state in {"queued", "failed"} else "succeeded"))
     monkeypatch.setattr(feasibility, "verified_report", lambda *args: {
         "status": "deferred" if native_state == "successor" else native_state, "report_digest": "d" * 64, "reasons": [],
-        "feature_history": {"minimum_prior_bars": 12}, "validation_plans": {},
+        "feature_history": {"minimum_prior_bars": 12}, "validation_plans": {"proof": "p" * 81000},
         "coverage_successor_proposal": {"successor_digest": "c" * 64},
     })
     original_window = dict(evidence["window"])
@@ -387,6 +387,7 @@ def test_durable_publication_is_reused_and_only_verified_approval_releases(
     create = MagicMock(return_value=route)
     monkeypatch.setattr(service, "create_route", create)
     def verify_routed_subject(db, route, subject, qualification):
+        assert qualification["artifact_bundle"]["native_feasibility"]["validation_plans"]["proof"] == "p" * 81000
         assert subject["card_digest"] == digest(qualification["card"])
         assert subject["artifact_bundle_digest"] == digest(qualification["artifact_bundle"])
         assert qualification["card"] != evidence["discovery_candidate"]

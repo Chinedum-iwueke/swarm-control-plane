@@ -5,7 +5,10 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
-from app.contracts.discovery_investigation import Investigation, ground_assessment, qualify
+from app.contracts.discovery_investigation import (
+    GapPlan, Investigation, apply_disposition, ground_assessment, map_claims, qualify,
+)
+from app.contracts.discovery_reasoning import required
 from app.services.evidence import EvidenceAccessContext, get_evidence_object
 from app.services.retrieval import projection_status
 from app.schemas.retrieval import HybridRetrievalRequest
@@ -15,9 +18,20 @@ DISCOVERY_ACCESS = EvidenceAccessContext(
     "alpha-discovery", frozenset({"systematic-research"}), "internal"
 )
 STEPS = ("rival", "falsification", "assessment")
+GAP_STEPS = ("gap", "gap", "gap", "assessment")
 
 
 def _reference_list(text):
+    # OCR also emits unheaded running references with comma-delimited years.
+    records = re.findall(
+        r"\b[A-Z][\w'-]+,\s+(?:[A-Z]\.\s*){1,4},?(?:\s+[^.;\n]{1,50},)?"
+        r"\s*(?:19|20)\d{2}[a-z]?[.,]", text)
+    if len(records) >= 3 and len(re.findall(
+        r"\b(?:journal of|working paper|press\b|vol\.|pp\.|doi:)", text, re.I
+    )) >= 3 and len(text) <= 240 * len(records):
+        return True
+    if len(re.findall(r"\b[\w-]+,\s*\d{1,4}(?:[-–]\d+)?(?=[,;\s]|$)", text)) >= 6:
+        return True
     # Extracted pages often lose the heading. Require repeated entries AND
     # publication locators, not merely many author/year citations in prose.
     # A clipped page can start in a publisher footer or end mid-reference.
@@ -46,31 +60,45 @@ def _reference_list(text):
 def select_passages(hits, citations, navigation):
     """Spend adaptive reading slots on distinct text, retaining exclusion evidence."""
     def normalized(text):
-        return " ".join(text.split())
+        return " ".join(text.split()).casefold()
 
     seen = {normalized(c["text"]): c["object_id"] for c in citations}
     support, excluded, duplicates = [], [], []
     for hit in hits:
         key = str(hit["object_id"])
         text = hit["text"]
-        if navigation(text) or _reference_list(text):
+        if not text.strip() or navigation(text) or _reference_list(text):
             excluded.append(key)
         elif seen.setdefault(normalized(text), key) != key:
             duplicates.append(key)
         else:
             support.append(hit)
     return support, {
-        "passage_selection_policy": "adaptive-distinct-passages-v2",
+        "passage_selection_policy": "adaptive-distinct-passages-v3",
+        "eligible_passages": len(support),
         "navigation_only_object_ids": excluded,
         "duplicate_passage_object_ids": duplicates,
     }
 
 
-def start_investigation(context):
+def start_investigation(context, *, gap_driven=False):
     citations = context["research_intelligence"]["citations"]
+    nominations = {}
+    if gap_driven and "statistical" in context["method_design_policy"]["discovery_programs"]:
+        for screen in context.get("native_signal_surveillance", {}).get("screens", []):
+            if screen.get("final_oos_opened") is not False:
+                continue
+            for trial in screen["trials"]:
+                if trial.get("question_candidate") is True and trial.get("trial_digest"):
+                    binding = {"receipt_digest": screen["receipt_digest"],
+                               "trial_digest": trial["trial_digest"]}
+                    nominations[digest_document(binding)] = binding
     return {
-        "step": STEPS[0],
-        "reading_policy": "grounded-roles-v1",
+        **({"nominations": nominations} if gap_driven else {}),
+        **({"disposition_version": 1, "query_policy": "concepts-v1", "missing_input_policy": "purpose-v1"}
+           if gap_driven and required(context) else {}),
+        "step": GAP_STEPS[0] if gap_driven else STEPS[0],
+        "reading_policy": "gap-claims-v2" if gap_driven else "grounded-roles-v1",
         "queries": [],
         "windows": {f"W{i}": [c["object_id"]] for i, c in enumerate(citations, 1)},
     }
@@ -81,31 +109,16 @@ class EvidenceUnavailable(ValueError):
 
 
 def verify_reading(state, ri, brief):
-    samples = brief.get("reading_samples")
-    if brief.get("evidence_access") != "read" or not isinstance(samples, dict):
-        raise EvidenceUnavailable("access_not_confirmed")
-    windows = state["windows"]
-    if not windows or set(samples) != set(windows):
-        raise EvidenceUnavailable("missing_reading_samples")
-    texts = {
-        c["object_id"]: " ".join(c.get("text", "").split()) for c in ri["citations"]
-    }
-    if len(texts) != len(ri["citations"]) or sorted(windows.values()) != sorted(
-        [[k] for k in texts]
-    ):
-        raise EvidenceUnavailable("window_binding_mismatch")
-    for label, (oid,) in windows.items():
-        sample = samples[label]
-        if not isinstance(sample, str) or len(sample) > 120:
-            raise EvidenceUnavailable("invalid_reading_sample")
-        sample = " ".join(sample.split())
-        if (
-            not sample
-            or sample not in texts[oid]
-            or len(sample.split()) < min(3, len(texts[oid].split()))
-        ):
-            raise EvidenceUnavailable("unverified_reading_sample")
-    return digest_document({"windows": windows, "samples": samples})
+    from app.contracts.discovery_delivery import reading_repairs
+
+    try:
+        repairs = reading_repairs(state, ri, brief)
+    except ValueError as exc:
+        raise EvidenceUnavailable(str(exc)) from exc
+    proof = {"windows": state["windows"], "samples": brief["reading_samples"]}
+    if repairs:
+        proof["repairs"] = repairs
+    return digest_document(proof)
 
 
 def advance(context, current, brief, search, navigation, task_id):
@@ -114,26 +127,41 @@ def advance(context, current, brief, search, navigation, task_id):
 
     state = current["investigation_round"]
     policy = context.get("investigation_round", {}).get("reading_policy")
-    if state.get("reading_policy") != policy or policy not in (None, "grounded-roles-v1"):
+    gap = policy == "gap-claims-v2"
+    version = context.get("investigation_round", {}).get("disposition_version")
+    if state.get("query_policy") != context["investigation_round"].get("query_policy"):
+        raise ValueError("changed investigation query policy")
+    inputs = context["investigation_round"].get("missing_input_policy")
+    if state.get("missing_input_policy") != inputs or (inputs is not None and (
+            inputs != "purpose-v1" or version != 1)):
+        raise ValueError("invalid disposition policy for missing inputs")
+    if state.get("disposition_version") != version or (
+        version is not None and (version != 1 or not gap or not required(context))
+    ):
+        raise ValueError("invalid disposition policy")
+    steps = GAP_STEPS if gap else STEPS
+    if state.get("reading_policy") != policy or not (gap or policy in (None, "grounded-roles-v1")):
         raise ValueError("invalid reading policy")
     if context.get("external_session") != current.get("external_session"):
         raise ValueError("changed external session")
     queries = state["queries"]
-    if len(queries) >= len(STEPS) or state["step"] != STEPS[len(queries)]:
+    if len(queries) >= len(steps) or state["step"] != steps[len(queries)]:
         raise ValueError("invalid investigation sequence")
     ri = current["research_intelligence"]
     original = context["research_intelligence"]
     seeds = original["citations"]
-    if context.get("external_session"):
+    if gap or context.get("external_session"):
         expected = [c["object_id"] for c in seeds] + [
             oid for query in queries for oid in query["new_objects"]
         ]
         if (
             [c["object_id"] for c in ri["citations"]] != expected
             or state["windows"] != {f"W{i}": [oid] for i, oid in enumerate(expected, 1)}
-            or [q["purpose"] for q in queries] != list(STEPS[: len(queries)])
+            or [q["purpose"] for q in queries] != list(steps[: len(queries)])
         ):
             raise ValueError("external checkpoint evidence mismatch")
+        if gap and queries and queries[-1]["evidence_digest"] != digest_document(ri["citations"]):
+            raise ValueError("changed checkpoint passages")
     if ri["digest"] != original["digest"] or ri["citations"][: len(seeds)] != seeds:
         raise ValueError("changed seed evidence")
     reading_digest = verify_reading(state, ri, brief)
@@ -153,6 +181,20 @@ def advance(context, current, brief, search, navigation, task_id):
                 assessment, brief.get("passage_analysis"),
                 {label: texts[oid] for label, (oid,) in state["windows"].items()},
             )
+            if gap:
+                map_claims(summary, brief.get("claims"), {
+                    label: texts[oid] for label, (oid,) in state["windows"].items()
+                }, classified=version == 1)
+                nominations = context["investigation_round"]["nominations"]
+                nomination = brief.get("nomination", "none")
+                if nomination != "none":
+                    if program != "statistical" or nomination not in nominations:
+                        raise ValueError("unbound empirical nomination")
+                    summary["empirical_origin"] = nominations[nomination]
+                    if summary["research_track"] in {"exploratory_lead", "partial_support"}:
+                        summary["research_track"] = "empirical_exploratory"
+                if version == 1:
+                    apply_disposition(summary, brief.get("disposition"), missing_input_policy=inputs)
         receipt = {
             "source_context_digest": digest_document(context),
             "queries": queries,
@@ -165,7 +207,8 @@ def advance(context, current, brief, search, navigation, task_id):
         }
         return None, {**receipt, "receipt_digest": digest_document(receipt)}
 
-    query = brief.get("investigation_query")
+    from app.contracts.discovery_delivery import investigation_query
+    query = investigation_query(state, brief)
     if not isinstance(query, str) or not query.strip():
         raise EvidenceUnavailable("no_research_query")
     if not 3 <= len(query.strip()) <= 200:
@@ -181,7 +224,20 @@ def advance(context, current, brief, search, navigation, task_id):
         raise EvidenceUnavailable("non_scientific_query")
     if any(item["query"].casefold() == query.casefold() for item in queries):
         raise ValueError("repeated investigation query")
-    result = search(HybridRetrievalRequest(query=query, limit=6))
+    plan = {}
+    if gap:
+        plan = GapPlan.model_validate(brief.get("gap_plan")).model_dump()
+        if queries and not queries[-1]["new_objects"] and all(
+            plan[k] == queries[-1]["plan"][k] for k in ("target", "strategy")
+        ):
+            raise ValueError("failed search requires a different strategy or target")
+        if len(queries) == 2 and not any(
+            p["target"] in {"counterevidence", "rival"} for p in
+            [q["plan"] for q in queries] + [plan]
+        ):
+            raise ValueError("missing counter-search")
+    limit = 18 if gap else 6
+    result = search(HybridRetrievalRequest(query=query, limit=limit))
     if result["corpus_digest"] != ri["digest"] or result.get("stale"):
         raise ValueError("investigation corpus changed")
     following = deepcopy(current)
@@ -190,6 +246,8 @@ def advance(context, current, brief, search, navigation, task_id):
     selected = []
     known = {c["object_id"]: c["content_digest"] for c in citations}
     hits = [] if result["abstained"] else result["hits"]
+    if gap and len(hits) > limit:
+        raise ValueError("search response exceeded budget")
     for hit in hits:
         key = str(hit["object_id"])
         if key in known and known[key] != hit["citation"]["content_digest"]:
@@ -212,20 +270,30 @@ def advance(context, current, brief, search, navigation, task_id):
         )
         state["windows"][f"W{len(citations)}"] = [key]
         selected.append(key)
-        break
+        known[key] = ref["content_digest"]
+        if not gap or len(selected) == 2:
+            break
     state["queries"].append(
         {
             "query": query,
             "purpose": state["step"],
             "task_id": str(task_id),
             "new_objects": selected,
+            **({"search_concepts": brief["search_concepts"],
+                "query_policy": state["query_policy"],
+                "search_outcome": "new_passages" if selected else
+                    "retriever_abstained" if result["abstained"] else
+                    "no_eligible_passages" if hits else "no_hits"}
+               if state.get("query_policy") == "concepts-v1" else {}),
+            **({"plan": plan, "returned": len(hits),
+                "evidence_digest": digest_document(citations)} if gap else {}),
             **selection,
             "brief_digest": digest_document(brief),
             "reading_digest": reading_digest,
         }
     )
-    state.update(step=STEPS[len(queries) + 1], program=program)
-    if "external_session" in context:
+    state.update(step=steps[len(queries) + 1], program=program)
+    if gap or "external_session" in context:
         state["previous_findings"] = {
             key: brief.get(key, [])
             for key in ("mechanisms", "contradictions", "evidence_pairs")

@@ -1,0 +1,20 @@
+schema_version: 1
+name: disc010-observation-reviewer
+version: 1.0.0
+role: Independent descriptive observation verifier
+task_types: [research_intelligence]
+required_capabilities: [disc010-observation-review]
+allowed_machines: [vm1-developer]
+risk_ceiling: 0
+compatibility:
+  worker_version_min: 0.3.0
+  worker_version_max_exclusive: 0.4.0
+permission_profile:
+  name: disc010-observation-review
+  network_access: control-plane
+  privileged_operations: false
+  writable_roots: []
+repository_profile:
+  repositories: []
+  primary_checkout_write: false
+  remote_write: false

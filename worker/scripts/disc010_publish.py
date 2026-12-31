@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -144,6 +145,16 @@ def publish(
     return summary
 
 
+def submit_observation(client, packet):
+    pin = hashlib.sha256(json.dumps(packet, sort_keys=True, separators=(",", ":"),
+                                   allow_nan=False).encode()).hexdigest()
+    response = client.post("/v1/research/statistical-observations", json=packet)
+    response.raise_for_status()
+    if response.json().get("pin") != pin:
+        raise ValueError("Observation acknowledgement mismatch")
+    return pin
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", required=True, type=Path)
@@ -153,6 +164,8 @@ def main() -> int:
     )
     parser.add_argument("--api-url-file", required=True, type=Path)
     parser.add_argument("--token-file", required=True, type=Path)
+    parser.add_argument("--observation", type=Path)
+    parser.add_argument("--expected-pin")
     args = parser.parse_args()
     api_url = read_secret(args.api_url_file).rstrip("/").removesuffix("/v1")
     with httpx.Client(
@@ -160,12 +173,21 @@ def main() -> int:
         headers={"Authorization": f"Bearer {read_secret(args.token_file)}"},
         timeout=60,
     ) as client:
-        result = publish(
-            client=client,
-            output_root=args.output_root,
-            state_path=args.state,
-            discovery_queue=args.discovery_queue,
-        )
+        if args.observation or args.expected_pin:
+            if not args.observation or not args.expected_pin or args.observation.is_symlink():
+                parser.error("Observation requires a trusted packet and exact expected pin")
+            packet = json.loads(args.observation.read_bytes())
+            if hashlib.sha256(json.dumps(packet, sort_keys=True, separators=(",", ":"),
+                                         allow_nan=False).encode()).hexdigest() != args.expected_pin:
+                parser.error("Observation pin mismatch")
+            result = {"submitted": submit_observation(client, packet)}
+        else:
+            result = publish(
+                client=client,
+                output_root=args.output_root,
+                state_path=args.state,
+                discovery_queue=args.discovery_queue,
+            )
     print(json.dumps(result, sort_keys=True))
     return 0
 

@@ -40,6 +40,7 @@ from app.schemas.research import (
     ResearchReviewResponse,
 )
 from app.services.corpus_sync import reconcile_corpus
+from app.services import statistical_memory
 from app.services.research import (
     add_review,
     create_brief,
@@ -310,6 +311,28 @@ def create_agent_experiment(
         ResearchExperimentCreate(**payload.model_dump(), registered_by=agent.slug),
     )
     return ResearchExperimentResponse.model_validate(record)
+
+
+@router.get("/statistical-observations")
+def pending_observations(agent: Annotated[Agent, Depends(get_current_agent)],
+                         db: Annotated[Session, Depends(get_db)]):
+    _require_role(db, agent, capability=statistical_memory.CAPABILITY, package_name=statistical_memory.ROLE)
+    return {"pending": statistical_memory.pending(db, agent.slug)}
+
+
+@router.get("/statistical-observations/{pin}")
+def observation_for_review(pin: str, agent: Annotated[Agent, Depends(get_current_agent)],
+                           db: Annotated[Session, Depends(get_db)]):
+    _require_role(db, agent, capability=statistical_memory.CAPABILITY, package_name=statistical_memory.ROLE)
+    return statistical_memory.read(db, pin, agent.slug)["packet"]
+
+
+@router.post("/statistical-observations/{pin}/review")
+def review_observation(pin: str, payload: statistical_memory.Decision,
+                       agent: Annotated[Agent, Depends(get_current_agent)],
+                       db: Annotated[Session, Depends(get_db)]):
+    _require_role(db, agent, capability=statistical_memory.CAPABILITY, package_name=statistical_memory.ROLE)
+    return statistical_memory.decide(db, pin, agent.slug, payload)
 
 
 @router.post(
