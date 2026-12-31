@@ -409,6 +409,10 @@ def test_burst_quiet_rotation_latency_and_budget():
     shifted["as_of"] = later
     for row in shifted["rows"]:
         row["quote"].update(exchange_time=later, source_time=later, receive_time=later)
+    if shifted.get("discovery"):
+        with pytest.raises(ValueError, match="Invalid discovery snapshot"):
+            Frame.model_validate(shifted)
+        shifted["discovery"]["stamp"] = later
     next_frame = Frame.model_validate(shifted)
     state, next_review = advance(mandate, next_frame, "c" * 64, req, state, later)
     assert next_review["seen"][1]["listing"] == ids[9]
