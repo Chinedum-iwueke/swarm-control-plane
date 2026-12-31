@@ -21,7 +21,7 @@ from app.db.session import Base
 class Standby(Base):
     __tablename__ = "arm_a_standby"
     __table_args__ = (
-        CheckConstraint("slot BETWEEN 1 AND 5"),
+        CheckConstraint("slot BETWEEN 1 AND 6"),
         CheckConstraint("virtual_usdt_cents > 0"),
     )
 

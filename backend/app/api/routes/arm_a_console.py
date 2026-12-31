@@ -87,6 +87,10 @@ def card(db, row, pins):
         "mandate": None,
         "state": "standby",
     }
+    if row.slot == 6:
+        from app.services.arm_a_daily import daily
+
+        basic.update(cohort="hyro_one_step", one_step=daily(row.virtual_usdt_cents))
     if not approval:
         return basic
     m = Mandate.model_validate(approval.contract)
@@ -125,7 +129,22 @@ def card(db, row, pins):
             )
         )
     )
-    reviews = Counter(item["state"] for item in queue(db, approval, s["now_ms"]))
+    jobs = queue(db, approval, s["now_ms"])
+    reviews = Counter(item["state"] for item in jobs)
+    if row.slot == 6:
+        records = db.scalars(
+            decisions(row.id, digest)
+            .where(DecisionEvent.kind.in_(("finish", "execution")))
+            .order_by(DecisionEvent.sequence)
+        )
+        basic["one_step"] = daily(
+            row.virtual_usdt_cents,
+            approval.contract["terms"],
+            s["now_ms"],
+            records,
+            risk,
+            jobs,
+        )
     data = (
         basic
         | s
@@ -246,7 +265,7 @@ def fleet(db: DB):
 class GroupCommand(Contract):
     action: Literal["start", "pause", "drain"]
     revisions: dict[Digest, Annotated[int, Field(strict=True, ge=0)]] = Field(
-        min_length=1, max_length=5
+        min_length=1, max_length=6
     )
 
 

@@ -29,7 +29,7 @@ Symbol = Annotated[str, Field(pattern=r"^[A-Z0-9]{2,20}USDT$")]
 
 
 class Registration(Contract):
-    slot: int = Field(strict=True, ge=1, le=5)
+    slot: int = Field(strict=True, ge=1, le=6)
     identity: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
     virtual_usdt_cents: Amount
 
@@ -127,7 +127,18 @@ class DecisionTiming(Contract):
     max_drift_bps: int = Field(strict=True, gt=0, le=100)
 
 
+class Classification(Contract):
+    evidence: Digest
+    observed_ms: Amount
+    market_cap_usd: Amount
+    turnover_usd: Amount
+    innovation_zone: bool = Field(strict=True)
+
+
 class Experiment(Contract):
+    classifications: dict[Symbol, Classification] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     competency_revision: Digest | None = None
     timing: DecisionTiming | None = None
     flat_scan_seconds: int | None = Field(default=None, strict=True, ge=15, le=3600)
@@ -144,7 +155,7 @@ class Experiment(Contract):
         return data
 
     version: Literal["arm-a-experiment/v1"]
-    cohort: Literal["generalist", "architect", "self_managed"]
+    cohort: Literal["generalist", "architect", "self_managed", "hyro_one_step"]
     source_commit: str = Field(pattern=r"^[a-f0-9]{40}$")
     latency_ms: Amount
     impact_bps: int = Field(strict=True, ge=0, lt=10000)
@@ -240,6 +251,11 @@ class Objective(Contract):
         exp = self.experiment
         if exp:
             t = exp.timing
+            if exp.classifications is not None and (
+                exp.cohort != "hyro_one_step"
+                or not set(exp.classifications) <= set(self.bybit_linear_perpetual)
+            ):
+                raise ValueError("Classifications require a listed One-Step instrument")
             if len(self.bybit_linear_perpetual) > 1:
                 if not (
                     t
@@ -342,6 +358,10 @@ class Mandate(Contract):
             )
         if terms.experiment and terms.experiment.competency_revision:
             timing += " Model competency required. VM1 validates public rules through VPS1 continuously and checks each paper order."
+        if terms.experiment and terms.experiment.cohort == "hyro_one_step":
+            from app.services.arm_a_onestep import RULES
+
+            timing += " " + " ".join(RULES)
         if t and terms.experiment.cohort == "self_managed":
             timing += " Slot five chooses its own allocation and risk management. Fixed virtual endowment, 1x, no top-ups, Architect or critic. Insolvency ends this account."
         if terms.experiment and terms.experiment.challenge:
@@ -369,6 +389,35 @@ class Mandate(Contract):
         ):
             raise ValueError("Exposure and drawdown must fit the virtual balance")
         exp = self.terms.experiment
+        if (self.registration.slot == 6) != bool(exp and exp.cohort == "hyro_one_step"):
+            raise ValueError("Slot six requires the One-Step evaluation")
+        if self.registration.slot == 6:
+            from app.services.arm_a_onestep import OBJECTIVE
+
+            t = self.terms
+            risk = t.paper_risk
+            cash = self.registration.virtual_usdt_cents
+            if not (
+                cash <= 40000000
+                and t.objective == OBJECTIVE
+                and t.reporting_timezone == "UTC"
+                and not exp.challenge
+                and exp.timing
+                and exp.competency_revision
+                and t.end - t.start == timedelta(seconds=t.max_hold_seconds)
+                and t.daily_drawdown_usdt_cents * 25 == cash
+                and t.total_drawdown_usdt_cents * 25 == 2 * cash
+                and {
+                    risk.gross_cents,
+                    risk.net_cents,
+                    risk.cluster_cents,
+                    t.max_exposure_usdt_cents,
+                }
+                == {cash}
+            ):
+                raise ValueError(
+                    "Invalid One-Step limits, objective or account isolation"
+                )
         if self.registration.slot == 5 and not exp:
             raise ValueError(
                 "Slot five is reserved for isolated self-managed paper only"

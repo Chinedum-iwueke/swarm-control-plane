@@ -13,6 +13,7 @@
     const a=item.authority;
     const card=add(result,"article");
     add(card,"h3",a.architect+" / "+a.reviewer+" · "+item.state+" · "+(a.contract==="study"?"Simulation only":"Paper"));
+    if(a.evidence_only)add(card,"strong","Experimental evidence only · virtual capital · no promotion");
     add(card,"p",a.objective);
     if(item.cash_outcome)add(card,"strong","Cash comparator · 0% authorized · 0 USDT benchmark return · no active trading mandate from this decision");
     add(card,"p",a.products.join(" · ")+" · "+date(a.start_ms)+" to "+date(a.end_ms));
@@ -113,7 +114,8 @@
       if(v){
         const detail=add(result,"details");
         add(detail,"summary","Q06 · "+v.status+(v.renewal_due?" · renewal due":""));
-        add(detail,"strong",v.eligible?"Eligible for independent paper policy review":"New Architect authority blocked");
+        add(detail,"strong",v.eligible?"Eligible for independent paper policy review":v.experimental_paper_review?"Experimental paper applications only · separate approvals required · no real capital":"New Architect authority blocked");
+        for(const trial of v.experimental_paper_books||[])add(detail,"p",["Experimental book",trial.mandate,trial.result,trial.decisions+" decisions",trial.fills+" fills",trial.closed+" closes",trial.net_usdt==null?"No settled return":trial.net_usdt+" net USDT"].join(" · "));
         if(v.expires)add(detail,"p","Renew from "+date(v.renew_from)+" · expires "+date(v.expires));
         if(v.identity)add(detail,"p",v.identity+" · "+v.model+" · separate key and session");
         if(v.drift)add(detail,"p",v.drift.scored+" forecasts · "+v.drift.flags.join(" · "));

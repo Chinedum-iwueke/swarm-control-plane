@@ -290,7 +290,7 @@ def current(db: Session, agent_id: UUID) -> Approval | None:
 
 def on_frame(db: Session, frame: Frame, digest: str):
     """Follow an explicitly requested watch in the receipt transaction, without dispatch."""
-    # At most five identities. Lock in slot order and ignore historical backfills.
+    # Lock in slot order and ignore historical backfills.
     agents = db.scalars(select(Standby).order_by(Standby.slot).with_for_update()).all()
     latest = db.scalar(
         select(MarketFrame.digest).order_by(MarketFrame.as_of.desc()).limit(1)

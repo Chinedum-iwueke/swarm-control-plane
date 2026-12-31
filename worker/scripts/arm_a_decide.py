@@ -144,6 +144,7 @@ def self_managed_context(context):
     ):
         raise ValueError("Unexpected policy on the self-managed control")
     fields = (
+        "evaluation",
         "own_ledger",
         "simulation",
         "snapshot",
@@ -256,7 +257,7 @@ def run(client, root: Path, agent, account, key):
                 public["account"] = {
                     k: v for k, v in account.items() if k != "qualification"
                 }
-                if context.get("cohort") == "self_managed":
+                if context.get("cohort") in ("self_managed", "hyro_one_step"):
                     public = self_managed_context(context)
                 public = bound_attention(public, context)
                 challenge = public.pop("challenge_ms", 0)
@@ -265,6 +266,8 @@ def run(client, root: Path, agent, account, key):
                     public.pop("remaining_cost_cents")
                     public.pop("remaining_calls")
                 prompt = PROMPT
+                if context.get("cohort") == "hyro_one_step":
+                    prompt += " Use your own strategy. Follow evaluation.rules and progress. Until a classification is verified, count the full position as low-cap. Leave room for price moves. Explain why now, costs, exit and compliance in your public decision. Do not chase losses or force a qualifying day. "
                 if context.get("cohort") == "self_managed":
                     prompt += " You alone choose the allocation and risk management for your objective. No outside funds or resets. Assess your prior plan against current evidence and explain any revision. Venue and expiry rules remain binding. "
                 if len(context["terms"].get("bybit_linear_perpetual", [])) > 1:

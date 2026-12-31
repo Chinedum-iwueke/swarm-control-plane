@@ -154,7 +154,7 @@ def preview(agent_id: UUID, body: Objective, db: Database) -> Confirmation:
 
 @router.post("/{agent_id}/confirm", status_code=201)
 def confirm(agent_id: UUID, body: Confirmation, db: Database):
-    # Lock all five slots in a fixed order. Two different agents cannot
+    # Lock all slots in a fixed order. Two different agents cannot
     # race a portfolio binding or the default single pilot window.
     list(db.scalars(select(Standby).order_by(Standby.slot).with_for_update()))
     expected = preview(agent_id, body.proposal.terms, db)
@@ -189,10 +189,12 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
             raise HTTPException(409, "Virtual book already bound")
         if (
             prior.experiment
-            and prior.experiment.cohort == "self_managed"
+            and prior.experiment.cohort in ("self_managed", "hyro_one_step")
             and old.agent_id == agent_id
         ):
-            raise HTTPException(409, "Self-managed endowment cannot be reset")
+            raise HTTPException(
+                409, "Self-managed endowment cannot be reset, including One-Step"
+            )
         if (
             prior.experiment
             and prior.end > approved_at

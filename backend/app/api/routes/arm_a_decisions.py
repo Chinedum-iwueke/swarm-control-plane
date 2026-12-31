@@ -349,7 +349,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             context["policy"] = experiment.policy.model_dump(
                 include={"allocation_bps", "stressed_loss_bps"}
             )
-        if experiment.cohort == "self_managed":
+        if experiment.cohort in ("self_managed", "hyro_one_step"):
             last = db.scalar(
                 history.where(DecisionEvent.kind == "execution")
                 .order_by(DecisionEvent.sequence.desc())
@@ -370,6 +370,17 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
                         "opened_ms",
                         "observed_ms",
                     )
+                }
+            if experiment.cohort == "hyro_one_step":
+                from app.services.arm_a_onestep import RULES, classification
+
+                context["evaluation"] = {
+                    "rules": RULES,
+                    "classification": {
+                        k: classification(head.contract["terms"], k, now)
+                        for k in terms.bybit_linear_perpetual
+                    },
+                    "progress": last.record["execution"]["one_step"] if last else {},
                 }
             context["simulation"] = {
                 "impact_bps": experiment.impact_bps,
@@ -440,7 +451,7 @@ def grounded(answer, c, now):
     if abs(target) > abs(before) and (
         abs(target) - abs(before) > acct["remaining_exposure_cents"]
         or abs(target) > c["terms"]["max_exposure_usdt_cents"]
-        or c.get("cohort") != "self_managed"
+        or c.get("cohort") not in ("self_managed", "hyro_one_step")
         and not min(
             acct["remaining_daily_loss_cents"], acct["remaining_total_loss_cents"]
         )

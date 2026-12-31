@@ -133,3 +133,63 @@ order prevents switching symbols. The independent watchdog follows the
 actual held contract even after restart. A skipped scan or an abstention
 never requires a replacement order. Retain compressed market evidence
 and the uncompressed risk and execution records for replay.
+
+## Experimental Architect evidence and slot six
+
+On VM2 a current signed Q06 research_only result permits a separate
+`evidence_only: true` paper authority application for slots 3 and 4. Bind
+the current Q01 and Q06 receipts and end within qualification validity.
+The uncertainty acknowledgment, review of policy, exact founder decisions,
+pool reservations where configured, mandates, supervision and watchdog
+remain mandatory. No general eligibility, real funds or order authority
+follows. Natural abstention is allowed. Expired trial books enter the next
+independent review with their authority, policy review, decision counts,
+fills, fees, funding, stops and settled net. An empty or unsettled book has
+no settled return. Compare matched performance separately under ARM-A-008.
+A changed evidence set requires another signed review.
+
+### One-Step evaluation replay on public prices
+
+Rules checked 2026-12-31 against [checkout](https://www.hyrotrader.com/checkout/),
+[One-Step](https://www.hyrotrader.com/one-step-evaluation-prop-firm/),
+[programme rules](https://www.hyrotrader.com/trading-rules/),
+[terms §10](https://www.hyrotrader.com/terms-and-conditions/),
+[Bybit restrictions](https://www.hyrotrader.com/faq/bybit-platform/bybit-demo-compliance-rules-/),
+[minimum days](https://www.hyrotrader.com/faq/evaluation-process/minimum-trading-days/),
+[profit distribution](https://www.hyrotrader.com/faq/trading-restrictions/i-have-one-trading-day-that-exceeds-the-profit-distribution-rule-what-happens-now/)
+and [inactivity](https://www.hyrotrader.com/faq/rules/do-you-have-an-inactivity-rule/).
+Use current new evaluation rules only. No provider login, funded phase,
+deposit, payout, official result or automatic transition is supported.
+
+Register slot 6 as arm-a-hyro-one-step with 500000 virtual USDT cents.
+Use cohort hyro_one_step, UTC, the exact objective from arm_a_onestep,
+and the whole approved window as the holding horizon. Set gross, net,
+cluster and exposure to 500000, daily loss to 20000 and total to 40000.
+Use a fresh private book and credentials. Recheck the product before
+approval. The simulator uses one unleveraged position, conservative funding
+and modeled fees. There is no reset or renewal of a spent book. A bounded
+mandate ends data collection even though the evaluation has no deadline.
+
+Require VM1 Bulletproof ba04c612a585eff1b73f42055191c8c1929e9ab5 and matching
+VM2 ARM_A_ONE_STEP_COMMIT and ARM_A_BULLETPROOF_COMMIT before confirmation.
+Changing the shared release invalidates the previous Q06 engine binding.
+Requalify that release independently. Check identical VM1 and VM2
+arm_a_onestep.py bytes, fresh competency, VPS1 coverage, isolated reflection
+service, watchdog and VM2 acknowledgments before Start.
+
+The optional experiment.classifications maps a symbol to a founder-pinned
+evidence digest, observed_ms, market_cap_usd, turnover_usd and innovation_zone.
+Review the evidence off-platform. Below $100M cap, at most $5M turnover,
+or an Innovation Zone listing triggers the combined $250 limit. Unknown or
+day-old data uses the same ceiling. This can prevent a qualifying $250
+minimum trade after lot rounding. Use verified classifications. A size
+increase after loss is held for review even when intent is unclear.
+External ownership, linked accounts, venue conduct and eligibility require
+operator verification. Isolation alone cannot prove these facts.
+
+The midnight reference uses the first fresh boundary mark. Missing boundary
+data freezes risk and requests review. Monitoring sees sampled marks only.
+Daily participation and capped credit use whole positions on final close,
+including partial fills. Activity shows decision objections, allocation,
+fills, post-trade assessment status and recorded breaches separately from
+blocked proposals. Missing reviews cannot count as learning.

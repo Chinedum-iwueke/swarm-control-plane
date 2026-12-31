@@ -119,9 +119,55 @@
     const h=s.health||{};
     return h.competency_ok==null || (h.competency_ok && h.specs_until>s.now_ms);
   }
+  function evaluation(panel,s) {
+    const book=s.one_step, p=book.progress, cash=s.endowment/100;
+    const title=node("h3","HyroTrader One-Step · paper evaluation");
+    panel.append(title,node("p",book.objective),node("p",
+      cash+" USDT initial · "+cash*.04+" daily allowance · "+cash*.92+" absolute floor · "+cash*.1+" target"),
+      node("p","Simulator · 1× · one position · VPS1 market data · external compliance unverified"));
+    const rules=node("details");
+    rules.open=true;
+    rules.append(node("summary","Evaluation rules and review requirements"));
+    const list=node("ul");
+    for(const rule of book.rules)list.append(node("li",rule));
+    rules.append(list);panel.append(rules);
+    if(!s.mandate){panel.append(node("p","Standby · no approved window or trades"));return;}
+    panel.append(node("p","Credited "+(p.credit||0)+" USDT · "+(p.days||0)+"/3 qualifying days · last marked equity "+(p.equity??"unavailable")+" · last observed daily floor "+(p.floor??"unavailable")),
+      node("p","Inactivity deadline "+new Date(book.inactivity_ms).toISOString()),
+      node("strong",book.breaches.length+" recorded breaches · "+book.reviews.length+" items requiring verification"));
+    for(const [items,name] of [[book.breaches,"Breach"],[book.reviews,"Review required"]]){
+      for(const b of items){
+        const alert=node("p",name+" · "+new Date(b.time).toISOString()+" · "+b.rule.replaceAll("_"," ")+" · "+(b.event||"clock"));
+        alert.style.overflowWrap="anywhere";
+        if(name==="Breach")alert.setAttribute("role","alert");
+        panel.append(alert);
+      }
+    }
+    for(const [i,d] of book.days.entries()){
+      const group=node("details");
+      group.open=i===0;
+      group.append(node("summary",new Date(d.date_ms).toISOString().slice(0,10)+" UTC · "+d.trades.length+" fills · "+d.net+" USDT closed net · "+d.credited+" credited · "+(d.qualified?"qualifying":"unqualified")+" · "+d.blocked.length+" blocked"));
+      for(const t of d.trades){
+        group.append(node("p",[stamp(t.time),t.listing,t.kind,t.quantity+" @ "+t.price,"fee "+t.fee,"decision "+t.decision].join(" · ")));
+        if(t.review)group.append(node("p",["Post-trade",t.gross+" gross",t.net+" net",t.qualifies?"qualifies":"does not qualify",t.review.state,t.review.assessment,t.review.follow_up,"opening decision "+t.opening].filter(Boolean).join(" · ")));
+      }
+      for(const b of d.blocked)group.append(node("p",stamp(b.time)+" · blocked · "+b.listing+" · "+b.reason));
+      const journal=node("details");
+      journal.append(node("summary",d.decisions.length+" decision records"));
+      for(const a of d.decisions)journal.append(node("p",[stamp(a.time),a.action,a.listing,a.id,"Reason · "+a.why_now,"Objection · "+a.strongest_objection,"Sizing · "+a.allocation_case,"Risk · "+a.risk_plan,"Exit · "+a.exit_trigger].join(" · ")));
+      group.append(journal);panel.append(group);
+    }
+  }
   function activity(s) {
     const panel=el("activity"), a=s?.activity;
+    const open=[...panel.querySelectorAll("details")].map(d=>d.open);
+    const same=panel.dataset.agent===s?.agent_id;
+    panel.dataset.agent=s?.agent_id||"";
     panel.replaceChildren();
+    if(s?.one_step){
+      evaluation(panel,s);
+      if(same)panel.querySelectorAll("details").forEach((d,i)=>{if(i<open.length)d.open=open[i];});
+    }
     if(!a)return;
     const c=a.counts;
     panel.append(node("strong","Decision activity"),
@@ -160,7 +206,7 @@
   }
   function render(data) {
     const a = data.aggregate;
-    el("total").textContent = [data.agents.length+"/5 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" risk vetoes",a.pending+" reviews"].join(" · ");
+    el("total").textContent = [data.agents.length+"/6 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" risk vetoes",a.pending+" reviews"].join(" · ");
     if(a.activity?.finishes!=null)el("total").textContent+=" · "+a.activity.valid+" valid decisions · "+a.activity.launches+" recorded Codex starts · "+a.activity.fills+" fills · "+a.activity.closes+" closes";
     if(a.activity?.unknown_usage)el("total").textContent+=" · incomplete launch telemetry";
     if(a.reported_books) el("total").textContent+=" · "+a.reported_books+" journaled books · "+a.open_books+" open · "+a.realized_net+" net USDT · "+a.fees+" fees";

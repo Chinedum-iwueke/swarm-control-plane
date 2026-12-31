@@ -241,7 +241,7 @@ def execution(db, m, e, r):
     check(
         exp.cohort == "architect"
         and str(m.agent_id) in pool["sleeves"]
-        and m.registration.slot != 5,
+        and m.registration.slot < 5,
         "Control excluded",
     )
     x = update(state, pool, a, e, r, now())

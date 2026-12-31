@@ -32,6 +32,10 @@ const agents=Array.from({length:5},(_,i)=>({
   activity:{counts:{launches:5,critics:1,unknown_usage:1,missing_traces:2,valid:3},latency_ms:{grant:{n:1,p50:246,p95:246}},outcomes:{journaled:3},rejections:{drift:1},last:{observed_ms:1000,stage:"grant",reason:"drift",http_status:409}},
   now_ms:1234,end_ms:5000,max_age:5000,calls:2,limit:10,episodes:["e"+i],margin:{},veto_reasons:[],universe:["BTC"],coverage:["BTC"],reviews:{pending:1}
 }));
+agents[0].endowment=500000;
+agents[0].one_step={objective:"Daily profit",progress:{days:1},rules:["Static floor"],breaches:[{time:1000,rule:"daily_loss"}],reviews:[],inactivity_ms:123456,
+  days:[{date_ms:0,net:100,credited:100,qualified:true,blocked:[{time:500,listing:"BTC",reason:"low_cap"}],
+  trades:[{time:200,decision:"b",review:{state:"late",assessment:"Recheck costs"}}],decisions:[{time:100,why_now:"Entry reason <img src=x>"}]}]};
 window.confirm=()=>true;
 window.fetch=async(url,options)=>{
   if(url.endsWith("risk-policies"))return {ok:true,json:async()=>({order_rights:false,as_of:1500,model_validation:{status:"research_only",eligible:false,renewal_due:true},forward_reports:[{digest:"prospective",settled:1200,locked_answers:5,expected:6,calibration:{n:5,coverage:.8,mae_bp:1.6},arms:{guided:{n:6,mean_net_bp:-2,score:-2,max_drawdown_bp:12,cash:1}}}],architect_exams:[{candidate:{architect:"chief",model:"offline",release:"v1"},status:"failed",current:true,score:{points:90,maximum:104,critical:["x"],hits:{value:12},cases:13,misses:[{domain:"margin",fields:["value"]}]}}],certifications:[{status:"blocked",control:"trial",at:1000,digest:"cert",books:{},blockers:["missing seal"],outstanding:["LIVE-001 approval"]}],policies:[{
@@ -75,7 +79,7 @@ window.addEventListener("error",e=>document.title=e.message);
 const wait=()=>new Promise(r=>setTimeout(r,40));
 (async()=>{
   await wait();
-  for(const value of ["5 recorded Codex starts","1 critic starts","HTTP 409","drift","246","2 proposals without a trace","Finishes without launch telemetry · 1"]){
+  for(const value of ["Static floor","5000 USDT initial","daily loss","blocked · BTC","Recheck costs","Entry reason","5 recorded Codex starts","1 critic starts","HTTP 409","drift","246","2 proposals without a trace","Finishes without launch telemetry · 1"]){
     if(!document.querySelector("#paper-activity").textContent.includes(value))throw Error("activity "+value);
   }
   if(!document.querySelector("#paper-health").textContent.includes("Valid until"))throw Error("specification health");

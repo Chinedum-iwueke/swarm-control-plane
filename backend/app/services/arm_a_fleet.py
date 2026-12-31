@@ -25,7 +25,7 @@ def lanes(setting="ARM_A_FLEET_FILE"):
         data = json.loads(Path(path).read_text())
         if (
             not isinstance(data, dict)
-            or not 1 <= len(data) <= 5
+            or not 1 <= len(data) <= 6
             or not all(
                 re.fullmatch("[0-9a-f]{64}", k)
                 and isinstance(v, str)

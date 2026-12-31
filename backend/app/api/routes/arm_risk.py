@@ -55,6 +55,9 @@ class Controls(Contract):
 
 
 class Authority(Contract):
+    evidence_only: Literal[True] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     controls: Controls | None = None
     investigation: Investigation
     qualification: Digest
@@ -93,6 +96,8 @@ class Authority(Contract):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.evidence_only and self.contract != "paper":
+            raise ValueError("Evidence collection requires a bounded paper book")
         if self.contract == "paper":
             if not (
                 self.controls
@@ -299,7 +304,7 @@ def validate_authority(db, a):
     check(
         len(rows) == len(a.agents)
         and all(
-            s.slot != 5
+            s.slot in ((3, 4) if a.evidence_only else (1, 2, 3, 4))
             and s.virtual_usdt_cents == a.budget_cents
             and s.identity.casefold()
             not in (a.architect.casefold(), a.reviewer.casefold())
@@ -333,7 +338,10 @@ def reconcile(body: Authority, db: DB):
     from app.api.routes import arm_risk_validation
 
     status = arm_risk_validation.status(db)
-    check(status["eligible"], "Independent validation required")
+    check(
+        arm_risk_validation.permitted(status, body.model_dump()),
+        "Independent validation required",
+    )
     draft = body.model_copy(
         update={"qualification": current.digest, "validation": status["previous"]}
     )

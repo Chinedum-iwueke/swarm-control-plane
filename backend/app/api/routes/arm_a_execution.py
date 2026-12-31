@@ -31,8 +31,16 @@ class Valuation(Contract):
 
 
 class Execution(Contract):
+    one_step: dict | None = None
     gate: (
         Literal[
+            "one_step_review",
+            "one_step_inactive",
+            "one_step_loss",
+            "one_step_target_review",
+            "one_step_low_cap",
+            "one_step_unverified_cap",
+            "one_step_martingale_review",
             "missing_anchor",
             "drift",
             "invalid_tick",
@@ -73,6 +81,7 @@ class Execution(Contract):
     ]
     halt: (
         Literal[
+            "one_step",
             "manual_stop",
             "expiry",
             "holding_limit",
@@ -237,6 +246,21 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
                 or e.listing == before["listing"]
             )
         )
+        if agent.slot == 6:
+            from app.services.arm_a_onestep import advance
+
+            check(
+                _digest(e.one_step)
+                == _digest(advance(approval.contract["terms"], before, payload))
+            )
+            if Decimal(e.fill_quantity):
+                check(e.valuation)
+        else:
+            check(
+                e.one_step is None
+                and e.halt != "one_step"
+                and not (e.gate or "").startswith("one_step")
+            )
         new = not before or before["intent_id"] != str(e.intent_id)
         if e.gate:
             check(

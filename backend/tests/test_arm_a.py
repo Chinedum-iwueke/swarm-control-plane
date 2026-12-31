@@ -106,13 +106,21 @@ def register(client, slot=1):
     )
 
 
-def test_capacity_and_isolation(client):
-    rows = [register(client, i).json() for i in range(1, 6)]
-    assert register(client, 6).status_code == 422
+def test_capacity_and_isolation(client, engine):
+    spec = importlib.util.spec_from_file_location(
+        "slot_migration",
+        Path(__file__).parents[1] / "alembic/versions/ae006ace0006_one_step.py",
+    )
+    extension = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(extension)
+    with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        extension.upgrade()
+    rows = [register(client, i).json() for i in range(1, 7)]
+    assert register(client, 7).status_code == 422
     assert register(client).status_code == 409
-    assert len(client.get(ROSTER).json()) == 5
+    assert len(client.get(ROSTER).json()) == 6
     for key in ("session_id", "context_id", "journal_id", "agent_id"):
-        assert len({r[key] for r in rows}) == 5
+        assert len({r[key] for r in rows}) == 6
     assert all(
         not r["model_enabled"] and not r["order_rights"] and r["status"] == "standby"
         for r in rows

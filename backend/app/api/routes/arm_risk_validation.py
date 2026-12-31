@@ -153,6 +153,104 @@ def diagnostics(samples):
     )
 
 
+def portfolio_evidence(db, revision, now):
+    """Include expired trials only. An open trial must not revoke its own protection."""
+    from decimal import Decimal
+    from app.models.arm_a import Approval, DecisionEvent
+    from app.schemas.arm_a import Mandate
+
+    trials = []
+    for row in db.scalars(select(Approval).order_by(Approval.digest)):
+        exp = row.contract["terms"].get("experiment") or {}
+        if exp.get("cohort") != "architect":
+            continue
+        m = Mandate.model_validate(row.contract)
+        if int(m.terms.end.timestamp() * 1000) > now:
+            continue
+        check(
+            m.digest() == row.digest and m.agent_id == row.agent_id,
+            "Changed portfolio mandate",
+        )
+        policy = m.terms.experiment.policy
+        if not policy.registry:
+            continue
+        review = reg.load(db, policy.registry, "review")
+        proposal = reg.load(db, review.parent, "proposal")
+        authority, _ = reg.ancestry(db, proposal)
+        if (
+            not authority.record.get("evidence_only")
+            or authority.record["architect_revision"] != revision
+        ):
+            continue
+        check(
+            str(row.agent_id) in authority.record["agents"]
+            and authority.record["contract"] == "paper"
+            and row.contract["mode"] == "paper_only",
+            "Invalid experimental book",
+        )
+        records = db.scalars(
+            select(DecisionEvent.record)
+            .where(
+                DecisionEvent.agent_id == row.agent_id,
+                DecisionEvent.record["mandate"].as_string() == row.digest,
+                DecisionEvent.kind.in_(("finish", "execution")),
+            )
+            .order_by(DecisionEvent.sequence)
+        )
+        last = None
+        fills = closes = decisions = abstained = 0
+        stops = set()
+        for record in records:
+            if record["kind"] == "finish":
+                answer = record.get("answer") or {}
+                decisions += bool(answer)
+                abstained += answer.get("action") == "abstain"
+                continue
+            event = record["execution"]
+            check(
+                event["previous"] == (last["event_id"] if last else "0" * 64)
+                and event["mandate"] == row.digest
+                and event["mode"] == "paper"
+                and event["order_rights"] is False,
+                "Invalid paper journal",
+            )
+            fills += bool(Decimal(event["fill_quantity"]))
+            closes += event["kind"] == "closed"
+            if event["halt"]:
+                stops.add(event["halt"])
+            last = event
+        flat = last and not Decimal(last["quantity"]) and not Decimal(last["remaining"])
+        trials.append(
+            dict(
+                mandate=row.digest,
+                authority=authority.digest,
+                review=review.digest,
+                qualification=authority.record["qualification"],
+                allocation_bps=policy.allocation_bps,
+                start=authority.record["start_ms"],
+                end=authority.record["end_ms"],
+                virtual_cents=m.registration.virtual_usdt_cents,
+                decisions=decisions,
+                abstained=abstained,
+                fills=fills,
+                closed=closes,
+                stops=sorted(stops),
+                last=last and last["event_id"],
+                result="unobserved"
+                if not decisions and not last
+                else "no exposure"
+                if not fills
+                else "flat"
+                if flat
+                else "unsettled",
+                net_usdt=last["net"] if flat and closes else None,
+                fees=last and last["fees"],
+                funding=last and last["funding"],
+            )
+        )
+    return trials
+
+
 def snapshot(db):
     current = reg.head(db, exam.stream())
     check(current and current.kind == "q01_grade", "Fresh blind exam required")
@@ -166,6 +264,7 @@ def snapshot(db):
     expiry = graded + TTL
     check(graded <= now < expiry, "Blind qualification expired")
     samples = evidence(db, grade)
+    trials = portfolio_evidence(db, candidate["revision"], now)
     return dict(
         version=VERSION,
         grade=grade.digest,
@@ -182,6 +281,7 @@ def snapshot(db):
         role_keys=keys,
         historical_context=pin.historical_context,
         cohorts=samples,
+        **({"experimental_paper_books": trials} if trials else {}),
         drift=diagnostics(samples),
     )
 
@@ -225,6 +325,8 @@ def state(db):
             )
         }
     )
+    if "experimental_paper_books" in info:
+        result["experimental_paper_books"] = info["experimental_paper_books"]
     result["renewal_due"] = reg.now() >= info["renew_from"]
     if info["drift"]["repeat_exam"]:
         result["status"] = "drift requires fresh blind exam"
@@ -276,14 +378,27 @@ def state(db):
         result.update(
             status=result["opinion"]["verdict"],
             eligible=result["opinion"]["verdict"] == "eligible",
+            experimental_paper_review=result["opinion"]["verdict"] == "research_only",
+            real_capital=False,
         )
     return result, info
+
+
+def permitted(report, authority):
+    if authority.get("evidence_only") is True:
+        return (
+            report["status"] == "research_only"
+            and authority["contract"] == "paper"
+            and bool(authority.get("controls"))
+            and authority["end_ms"] <= report["expires"]
+        )
+    return report["eligible"]
 
 
 def require(db, authority):
     report, _ = state(db)
     check(
-        report["eligible"]
+        permitted(report, authority)
         and reg.now() < report["expires"]
         and report["previous"] == authority.get("validation")
         and report["grade"] == authority["qualification"]
