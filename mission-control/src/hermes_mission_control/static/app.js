@@ -1523,6 +1523,10 @@ function renderWorkflowFlow(projection, data) {
 function renderCodexAuth() {
   const container = document.getElementById("codex-auth-recovery");
   const recoveries = state.dashboard?.codex_auth_recoveries || [];
+  const problems = recoveries.filter(item => item.state !== "healthy").length;
+  const auth = document.getElementById("auth-state");
+  auth.textContent = problems ? `${problems} need sign-in` : recoveries.length ? "Healthy" : "Unknown";
+  auth.classList.toggle("attention-text", problems > 0);
   if (!recoveries.length) {
     container.innerHTML = empty("The shared Codex runtime has not reported yet.");
     return;
@@ -1730,6 +1734,50 @@ function proofRows(tasks, artifacts) {
   }).join("");
 }
 
+// Keep a live refresh anchored to the expanded record, even when new items arrive.
+function renderRail(id, rows, emptyMessage) {
+  const list = document.getElementById(id);
+  const size = 4;
+  const openKey = list.querySelector("details[open]")?.dataset.key;
+  const index = rows.findIndex(row => row.key === openKey);
+  const last = Math.max(0, Math.ceil(rows.length / size) - 1);
+  const page = Math.min(last, index < 0 ? Number(list.dataset.page || 0) : Math.floor(index / size));
+  const start = page * size;
+  const visible = rows.slice(start, start + size);
+  const active = document.activeElement;
+  const focusKey = list.contains(active) && active.closest("details")?.dataset.key;
+  const pagerFocus = list.contains(active) && active.dataset.step;
+  list.dataset.page = page;
+  list.innerHTML = visible.map(row => `
+    <details name="${id}" data-key="${escapeHtml(row.key)}" class="${row.severity}" ${row.key === openKey ? "open" : ""}>
+      <summary><span><strong>${escapeHtml(row.title)}</strong><small>${escapeHtml(row.detail)}</small></span></summary>
+      ${row.action ? `<button type="button" class="secondary compact">${row.action}</button>` : ""}
+      ${row.description ? `<p>${escapeHtml(row.description)}</p>` : ""}
+    </details>`).join("") || empty(emptyMessage);
+  list.querySelectorAll("details").forEach((element, i) => {
+    const button = element.querySelector("button");
+    if (button) button.onclick = visible[i].onAction;
+    if (element.dataset.key === focusKey) {
+      (active.tagName === "BUTTON" ? button : element.querySelector("summary"))?.focus({preventScroll:true});
+    }
+  });
+  if (!last) return;
+  list.insertAdjacentHTML("beforeend", `<div class="rail-pages">
+    <button type="button" class="secondary compact" data-step="-1" ${page ? "" : "disabled"}>Previous</button>
+    <span aria-live="polite">${start + 1}–${start + visible.length} of ${rows.length}</span>
+    <button type="button" class="secondary compact" data-step="1" ${page === last ? "disabled" : ""}>Next</button>
+  </div>`);
+  list.querySelectorAll("[data-step]").forEach(button => {
+    button.onclick = () => {
+      list.querySelector("details[open]")?.removeAttribute("open");
+      list.dataset.page = page + Number(button.dataset.step);
+      renderRail(id, rows, emptyMessage);
+      list.querySelector("summary").focus();
+    };
+    if (pagerFocus === button.dataset.step) button.focus({preventScroll:true});
+  });
+}
+
 function renderAttention() {
   const data = state.dashboard;
   const items = [];
@@ -1749,21 +1797,14 @@ function renderAttention() {
     items.push({ severity: "info", title: task.title, detail: `Queued · ${relativeTime(task.updated_at)}`, task });
   });
   document.getElementById("attention-count").textContent = items.length;
-  document.getElementById("attention-list").innerHTML = items.length ? items.map((item, index) => `
-    <button class="attention-item ${item.severity}" data-attention="${index}">
-      <span class="attention-bar"></span>
-      <span><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.detail)}</p></span>
-    </button>`).join("") : empty("Nothing requires founder action.");
-  document.querySelectorAll("[data-attention]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const item = items[Number(button.dataset.attention)];
-      if (item.proposal) openProposal(item.proposal.id);
-      else if (item.approval) navigate("approvals");
-      else if (item.task) openTask(item.task.id);
-      else if (item.agent) openAgent(item.agent.id);
-      else if (item.machine) navigate("infrastructure");
-    });
+  const rows = items.map(item => {
+    const {proposal, approval, task, machine} = item;
+    if (proposal) return {...item, key: `proposal:${proposal.id}`, action: "Review proposal", onAction: () => openProposal(proposal.id)};
+    if (approval) return {...item, key: `approval:${approval.id}`, action: "View approvals", onAction: () => navigate("approvals")};
+    if (task) return {...item, key: `task:${task.id}`, action: "Inspect task", onAction: () => openTask(task.id)};
+    return {...item, key: `machine:${machine.key}`, action: "View infrastructure", onAction: () => navigate("infrastructure")};
   });
+  renderRail("attention-list", rows, "Nothing requires founder action.");
 }
 
 function renderProposals() {
@@ -1802,11 +1843,18 @@ function renderControls() {
   document.getElementById("autonomy-hero-control").innerHTML = autonomyControlButton(paused);
   bindAutonomyControl(document.getElementById("autonomy-hero-control"));
 
-  const scopeRows = scopes.length ? scopes.map((scope) => `
-    <div class="control-row"><div><strong>${escapeHtml(scope.scope_type)} · ${escapeHtml(scope.scope_key)}</strong><div class="entity-meta">${escapeHtml(scope.reason || "No restriction")}</div></div>${statusBadge(scope.is_paused ? "paused" : "active")}</div>
-  `).join("") : "";
-  const container = document.getElementById("controls");
-  container.innerHTML = scopeRows || empty("No granular control scopes are registered.");
+  const pausedCount = scopes.filter(scope => scope.is_paused).length;
+  const count = document.getElementById("scope-count");
+  count.textContent = pausedCount ? `${pausedCount} of ${scopes.length} paused` : `${scopes.length} scopes`;
+  count.classList.toggle("attention-text", pausedCount > 0);
+  const rows = [...scopes].sort((a, b) => Number(b.is_paused) - Number(a.is_paused)).map(scope => ({
+    key: JSON.stringify([scope.scope_type, scope.scope_key]),
+    severity: scope.is_paused ? "pending" : "normal",
+    title: scope.scope_key,
+    detail: `${scope.is_paused ? "Paused" : "Active"} · ${scope.scope_type}`,
+    description: scope.reason || (scope.is_paused ? "No reason recorded" : "No restriction"),
+  }));
+  renderRail("controls", rows, "No granular control scopes are registered.");
 }
 
 function autonomyControlButton(paused) {

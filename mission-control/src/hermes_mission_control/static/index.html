@@ -173,17 +173,18 @@
           </div>
 
           <aside class="attention-rail" aria-label="Founder attention">
-            <div class="attention-heading">
-              <div><p class="section-kicker">Founder queue</p><h2>Needs you</h2></div>
-              <span class="attention-total" id="attention-count">0</span>
-            </div>
-            <div id="attention-list"></div>
-            <div class="rail-section">
-              <div class="band-heading"><div><p class="section-kicker">Governance</p><h2>Control state</h2></div></div>
+            <details open>
+              <summary>Founder queue <span id="attention-count">0</span></summary>
+              <div id="attention-list"></div>
+            </details>
+            <details>
+              <summary>Governance <span id="scope-count"></span></summary>
               <div id="controls"></div>
-              <div class="band-heading"><div><p class="section-kicker">Agent runtime</p><h2>Codex sign-in</h2></div></div>
+            </details>
+            <details>
+              <summary>Codex sign-in <span id="auth-state"></span></summary>
               <div id="codex-auth-recovery"></div>
-            </div>
+            </details>
           </aside>
         </div>
       </section>
