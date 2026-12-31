@@ -110,6 +110,7 @@ from app.api.routes.arm_a_execution import router as arm_a_execution_router
 from app.api.routes.arm_a_pilot import router as arm_a_pilot_router
 from app.api.routes.arm_risk import router as arm_risk_router
 from app.api.routes.arm_risk_exam import router as arm_risk_exam_router
+from app.api.routes.arm_risk_validation import router as arm_risk_validation_router
 from app.api.routes.arm_risk_certification import router as arm_risk_cert_router
 from app.api.routes.arm_a_reflection import router as arm_a_reflection_router
 from app.api.routes.mission_control_hosted import router as hosted_router
@@ -140,6 +141,7 @@ app.include_router(arm_a_execution_router)
 app.include_router(arm_a_pilot_router)
 app.include_router(arm_risk_router)
 app.include_router(arm_risk_exam_router)
+app.include_router(arm_risk_validation_router)
 app.include_router(arm_risk_cert_router)
 app.include_router(arm_a_console_router)
 app.include_router(arm_a_comparison_router)

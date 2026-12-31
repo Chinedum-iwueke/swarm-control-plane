@@ -109,6 +109,17 @@
       if(id!==seq)return;
       if(!response.ok||data.order_rights!==false)throw Error();
       result.textContent=data.policies.length?"Latest 50 authorities · as of "+date(data.as_of):"No recorded risk authorities.";
+      const v=data.model_validation;
+      if(v){
+        const detail=add(result,"details");
+        add(detail,"summary","Q06 · "+v.status+(v.renewal_due?" · renewal due":""));
+        add(detail,"strong",v.eligible?"Eligible for independent paper policy review":"New Architect authority blocked");
+        if(v.expires)add(detail,"p","Renew from "+date(v.renew_from)+" · expires "+date(v.expires));
+        if(v.identity)add(detail,"p",v.identity+" · "+v.model+" · separate key and session");
+        if(v.drift)add(detail,"p",v.drift.scored+" forecasts · "+v.drift.flags.join(" · "));
+        if(v.opinion)for(const k of ["competence","limitations","drift","reassessment"])add(detail,"p",k+" · "+v.opinion[k]);
+        if(v.previous)add(detail,"p","Receipt "+v.previous);
+      }
       for(const exam of data.architect_exams||[]){
         const detail=add(result,"details"),who=exam.candidate,s=exam.score;
         add(detail,"summary","Q01 · "+(who?.architect||"Unknown architect")+" · "+exam.status+(exam.current?" · current":"")+(s?" · "+s.points+"/"+s.maximum:""));

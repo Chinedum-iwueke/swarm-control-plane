@@ -202,6 +202,9 @@ def require(db, a, proposal=None):
         and (proposal is None or proposal.get("model") == candidate["model"]),
         "Q01 architect or model revision mismatch",
     )
+    from app.api.routes import arm_risk_validation
+
+    arm_risk_validation.require(db, a)
 
 
 def summary(db, row):

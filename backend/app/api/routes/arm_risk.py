@@ -58,6 +58,7 @@ class Authority(Contract):
     controls: Controls | None = None
     investigation: Investigation
     qualification: Digest
+    validation: Digest | None = None
     architect_revision: Digest
     pool: SharedLimits | None = None
     contract: Literal["paper", "study"]
@@ -212,6 +213,9 @@ def verify(kind, ref, sig):
             "certification",
             "q01_issue",
             "q01_grade",
+            "q06_issue",
+            "q06_review",
+            "q06_check",
             "q05_plan",
             "q05_lock",
             "q05_result",
@@ -326,11 +330,19 @@ def reconcile(body: Authority, db: DB):
 
     current = head(db, exam.stream())
     check(current and current.kind == "q01_grade", "Current completed exam required")
-    draft = body.model_copy(update={"qualification": current.digest})
+    from app.api.routes import arm_risk_validation
+
+    status = arm_risk_validation.status(db)
+    check(status["eligible"], "Independent validation required")
+    draft = body.model_copy(
+        update={"qualification": current.digest, "validation": status["previous"]}
+    )
     result = preview(draft, db)
     return result | {
         "previous_qualification": body.qualification,
-        "changed": body.qualification != current.digest,
+        "previous_validation": body.validation,
+        "changed": body.qualification != current.digest
+        or body.validation != draft.validation,
     }
 
 
@@ -760,6 +772,9 @@ def submit(body: Receipt, db: DB):
                 "Review needs a blocking objection or clearance",
             )
             if record["verdict"] == "accept":
+                from app.api.routes.arm_risk_exam import require as require_exam
+
+                require_exam(db, a, prior.record)
                 validate_review(a, prior.record, record)
     except (TypeError, KeyError, ArithmeticError, ValueError, AttributeError) as exc:
         raise HTTPException(409, "Incomplete calculation evidence") from exc

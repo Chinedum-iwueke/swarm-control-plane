@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Risk Architect qualification on VM2
+
+[Service]
+Type=oneshot
+User=omenka
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ExecStart=/usr/bin/docker exec swarm-api python -B -m app.services.arm_risk_validation_check
+TimeoutStartSec=90

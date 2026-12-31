@@ -111,6 +111,77 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     post("authority-preview", authority | {"architect_revision": "a" * 64}, 409)
     post("authority-preview", authority | {"architect": "other"}, 409)
     post("authority-preview", authority | {"controls": None}, 422)
+    from app.api.routes import arm_risk_validation as validation
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    client.app.include_router(validation.router)
+    validator = Ed25519PrivateKey.generate()
+    file = tmp_path / "validation.json"
+    monkeypatch.setenv("ARM_RISK_VALIDATION_FILE", str(file))
+    post("authority-preview", authority, 409)
+    config = dict(
+        candidate=grade["candidate"],
+        validator=validator.public_key().public_bytes_raw().hex(),
+        identity="independent-model-validator",
+        engine="a" * 40,
+        runner="b" * 64,
+    )
+
+    def configure(**changes):
+        file.write_text(json.dumps(config | changes))
+
+    body = dict(grade=grade["digest"], previous=None)
+    for role in ("architect", "reviewer"):
+        configure(validator=signers[role].public_key().public_bytes_raw().hex())
+        post("validation/issue", body, 409)
+    configure()
+    issue = post("validation/issue", body)
+    assert not issue["order_rights"] and issue["kind"] == "q06_issue"
+    post("validation/issue", body, 409)
+    opinion = dict(
+        verdict="eligible",
+        competence="Synthetic blind exam passed.",
+        limitations="Short histories remain uncertain.",
+        drift="No scored intervals available.",
+        reassessment="Review any changed calibration.",
+    )
+    payload = dict(
+        version=validation.VERSION, assignment=issue["digest"], opinion=opinion
+    )
+
+    def signed(key):
+        return dict(
+            payload=payload, signature=key.sign(_digest(payload).encode()).hex()
+        )
+
+    for role in ("architect", "reviewer"):
+        post("validation/submit", signed(signers[role]), 409)
+    with monkeypatch.context() as m:
+        m.setattr(arm_a, "now_utc", lambda: START + timedelta(minutes=21))
+        post("validation/submit", signed(validator), 409)
+    result = post("validation/submit", signed(validator))
+    assert result["eligible"] and not result["order_rights"]
+    assert post("validation/submit", signed(validator)) == result
+    renewal = dict(candidate=grade["candidate"], previous=grade["digest"])
+    post("validation/requalify", renewal, 409)
+    from sqlalchemy.orm import Session as ValidationSession
+
+    with ValidationSession(engine) as session:
+        first = validation.checkpoint(session)
+        assert validation.checkpoint(session) == first
+    authority["validation"] = result["previous"]
+    post("authority-preview", authority | {"validation": None}, 409)
+    post("authority-preview", authority | {"reviewer": config["identity"]}, 409)
+    configure(candidate=grade["candidate"] | {"release": "different"})
+    post("authority-preview", authority, 409)
+    configure()
+    with monkeypatch.context() as m:
+        m.setattr(arm_a, "now_utc", lambda: START + timedelta(days=24))
+        assert client.get(BASE + "validation").json()["renewal_due"]
+        m.setattr(arm_a, "now_utc", lambda: START + timedelta(days=31))
+        assert not client.get(BASE + "validation").json()["eligible"]
+        with ValidationSession(engine) as session:
+            assert validation.checkpoint(session) != first
     repaired = post("reconcile", authority | {"qualification": "0" * 64})
     ref = post("authority-preview", authority)["digest"]
     assert (

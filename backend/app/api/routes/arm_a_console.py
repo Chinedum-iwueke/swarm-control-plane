@@ -539,7 +539,12 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
 @router.get("/risk-policies")
 def risk_policies(db: DB):
     """Read-only projection. Missing signatures remain visible and never confer authority."""
-    from app.api.routes import arm_risk, arm_risk_exam, arm_risk_pool
+    from app.api.routes import (
+        arm_risk,
+        arm_risk_exam,
+        arm_risk_pool,
+        arm_risk_validation,
+    )
 
     event = arm_risk.Event
     at = pilot.millis()
@@ -714,6 +719,7 @@ def risk_policies(db: DB):
         "policies": output,
         "certifications": certs,
         "architect_exams": arm_risk_exam.recent(db),
+        "model_validation": arm_risk_validation.status(db),
         "forward_reports": [
             {"digest": x.digest, **arm_risk.load(db, x.digest, "q05_result").record}
             for x in db.scalars(
