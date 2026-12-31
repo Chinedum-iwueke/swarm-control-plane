@@ -185,7 +185,7 @@ def review(authority, data, proposal, key, model, reason, sign, verify_author):
     objections = (cycle or {}).get("objections", [])
     for i in range(len(objections)):
         field = f"clear_{i + 1}"
-        shape["properties"][field] = {"type": "boolean"}
+        shape["properties"][field] = {"type": "string", "enum": ["resolved", "open"]}
         shape["required"].append(field)
     opinion = reason(
         {
@@ -195,10 +195,11 @@ def review(authority, data, proposal, key, model, reason, sign, verify_author):
         },
         shape,
         REVIEW
-        + " For each prior objection in chronological order set clear_N true only if resolved.",
+        + " For each prior objection in chronological order set clear_N to resolved only if resolved, otherwise open.",
     )
     result["clearances"] = {
-        obj["review"]: opinion[f"clear_{i + 1}"] for i, obj in enumerate(objections)
+        obj["review"]: opinion[f"clear_{i + 1}"] == "resolved"
+        for i, obj in enumerate(objections)
     }
     result.update(
         {k: opinion[k] for k in ("verdict", "challenge", "findings", "objection")}

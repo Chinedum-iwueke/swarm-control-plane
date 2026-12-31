@@ -714,5 +714,14 @@ def risk_policies(db: DB):
         "policies": output,
         "certifications": certs,
         "architect_exams": arm_risk_exam.recent(db),
+        "forward_reports": [
+            {"digest": x.digest, **arm_risk.load(db, x.digest, "q05_result").record}
+            for x in db.scalars(
+                select(event)
+                .where(event.kind == "q05_result")
+                .order_by(event.observed_ms.desc())
+                .limit(5)
+            )
+        ],
         "order_rights": False,
     }

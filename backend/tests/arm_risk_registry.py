@@ -185,7 +185,7 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
 
     def challenge(context, shape, prompt):
         return {
-            **{k: True for k in shape["required"] if k.startswith("clear_")},
+            **{k: "resolved" for k in shape["required"] if k.startswith("clear_")},
             "verdict": "accept",
             "objection": "none",
             "challenge": "Small sample and correlated losses could bias the tail.",

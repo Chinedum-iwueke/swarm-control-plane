@@ -121,6 +121,14 @@
         add(detail,"p","Receipt "+exam.digest+" · rubric "+(exam.rubric||"unverified"));
         add(detail,"p","Synthetic competency screen only. No trading authority.");
       }
+      for(const study of data.forward_reports||[]){
+        const detail=add(result,"details"),s=study.calibration;
+        add(detail,"summary","Q05 · BTCUSDT shadow · "+study.locked_answers+"/"+study.expected+" forecasts · "+date(study.settled));
+        add(detail,"p","One-minute observations · simulated 15 bp round trip · no trading authority");
+        if(s)add(detail,"p","90% forecast coverage "+(100*s.coverage).toFixed(1)+"% · "+s.n+" scored · mean absolute error "+s.mae_bp.toFixed(2)+" bp");
+        for(const [arm,v] of Object.entries(study.arms))add(detail,"p",arm+" · net "+v.mean_net_bp.toFixed(2)+" bp · score "+v.score.toFixed(2)+" · drawdown "+v.max_drawdown_bp.toFixed(2)+" bp · cash "+v.cash+"/"+v.n);
+        add(detail,"p","Small dependent sample. No promotion. Receipt "+study.digest);
+      }
       for(const c of data.certifications||[]){
         const detail=add(result,"details");
         add(detail,"summary","Paper certification · "+c.status+" · "+date(c.at));

@@ -212,6 +212,9 @@ def verify(kind, ref, sig):
             "certification",
             "q01_issue",
             "q01_grade",
+            "q05_plan",
+            "q05_lock",
+            "q05_result",
         ):
             expected = arm_a.signature(
                 "ARM_RISK_REGISTRY_KEY_FILE", VERSION + ":" + ref
