@@ -131,6 +131,29 @@ def feed_required(status, state):
     )
 
 
+def observer_ready(book, listing=None):
+    """New flat fleet decisions need both authenticated data and a working VM2 queue."""
+    if not os.getenv("ARM_A_SHARED_FRAME"):
+        return True
+    age = book.terms["max_quote_age_ms"]
+    feed = recent("observer-feed.json", age)
+    sync = recent("observer-sync.json", 45000)
+    if feed.get("mandate") != book.mandate or sync.get("mandate") != book.mandate:
+        return False
+    quotes = feed.get("quotes")
+    if not isinstance(quotes, dict):
+        return False
+    stamp = now()
+    symbols = book.terms["bybit_linear_perpetual"]
+    covered = {
+        "bybit:linear:" + s
+        for s in symbols
+        if type(quotes.get("bybit:linear:" + s)) is int
+        and 0 <= stamp - quotes["bybit:linear:" + s] <= age
+    }
+    return len(covered) >= min(10, len(symbols)) and (not listing or listing in covered)
+
+
 def wake_available(status, limit):
     return 0 <= status.get("calls", limit) < limit
 
@@ -169,9 +192,19 @@ def feed(book):
             raise InterruptedError
         try:
             state = head(book)
-            stamp, _ = book._quote(
-                frame, now(), state["listing"] if exposed(state) else None
-            )
+            listing = state["listing"] if exposed(state) else None
+            if not listing and len(book.symbols) > 8:
+                listing = max(
+                    (
+                        r
+                        for r in frame["receipt"]["result"]["rows"]
+                        if r["listing_id"] in book.terms_listings
+                        and r["stream"] == "subscribed"
+                        and r["state"] == "fresh"
+                    ),
+                    key=lambda r: r["quote"]["exchange_time"],
+                )["listing_id"]
+            stamp, _ = book._quote(frame, now(), listing)
         except (ValueError, KeyError, TypeError, ArithmeticError):
             return
         write(FRAME, frame)
@@ -287,6 +320,7 @@ def monitor_specs(book):
                         book.mandate,
                         now,
                         book.keys["feed"],
+                        partial=len(book.symbols) > 8,
                     )
                     save_validation(lease)
                     previous = stamp
@@ -500,6 +534,10 @@ class Runner:
                 for k in ("quantity", "remaining", "entry", "net", "episode")
             ):
                 raise ValueError("Account changed during decision")
+            if not exposed(state) and not observer_ready(
+                self.book, record["answer"]["listing"]
+            ):
+                raise ValueError("Reflection unavailable before entry")
             proof = self.book.preflight(frame, qualification(self.book), now())
             remember(frame)
             self.publish(frame)
@@ -527,6 +565,11 @@ class Runner:
             "watch": {
                 "mandate": b.mandate,
                 "positions": list(proof["positions"]),
+                **(
+                    {"eligible_listings": proof["eligible_listings"]}
+                    if "eligible_listings" in proof
+                    else {}
+                ),
                 "horizon_ms": (
                     timing["horizon_seconds"] if timing else b.terms["review_seconds"]
                 )
@@ -642,6 +685,8 @@ class Runner:
                 state = head(self.book)
                 if D(state["remaining"]) or state["halt"]:
                     continue
+                if not exposed(state) and not observer_ready(self.book):
+                    continue
                 started = now()
                 try:
                     self.decide()
@@ -709,6 +754,11 @@ class Runner:
                         "decision": self.decision,
                         "fault": self.sync_fault
                         or self.fault
+                        or (
+                            "reflection unavailable"
+                            if not observer_ready(self.book)
+                            else ""
+                        )
                         or (
                             "" if space and s.get("storage", True) else "storage limit"
                         ),

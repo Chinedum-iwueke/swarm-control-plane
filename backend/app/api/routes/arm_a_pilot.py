@@ -397,7 +397,29 @@ def running(db, m):
 
 @router.get("/permit", dependencies=workers)
 def permit(db: DB, digest: str = Depends(worker)):
-    running(db, configured(db, digest))
+    m = configured(db, digest)
+    # A large discovery receipt can delay the next heartbeat. Wait only for
+    # quote recovery and never follow a transition to a different command.
+    if m.terms.experiment.timing and len(m.terms.listings) > 8:
+        revision = None
+        for _ in range(16):
+            with store() as con:
+                s = state(con, digest)
+            if revision is None:
+                revision = s["revision"]
+            h = s["health"]
+            if s["revision"] != revision or s["action"] != "start":
+                raise HTTPException(409, "Pilot command changed")
+            if (
+                not s["online"]
+                or h.get("halt")
+                or not h.get("watchdog")
+                or not h.get("journal")
+                or millis() - h.get("quote_ms", 0) <= m.terms.max_quote_age_ms
+            ):
+                break
+            time.sleep(0.25)
+    running(db, m)
     return {"allowed": capacity(db)}
 
 

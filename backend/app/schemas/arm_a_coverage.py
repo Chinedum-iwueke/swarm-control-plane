@@ -72,7 +72,17 @@ class Counts(Contract):
     reasons: dict[Label, int]
 
 
+class Discovery(Contract):
+    stamp: Clock
+    groups: dict[
+        Literal["gainers", "losers", "volatility", "anomalies", "liquidity"], list[Key]
+    ]
+    eligible: list[Key] = Field(max_length=50000)
+    monitored: list[Key] = Field(max_length=100)
+
+
 class Frame(Contract):
+    discovery: Discovery | None = None
     version: Literal["arm-a-002/v1"] = Field(alias="schema")
     as_of: Clock
     inventory: dict[Category, Label]
@@ -112,6 +122,29 @@ class Frame(Contract):
                 or not fields.issubset(quote.view)
             ):
                 raise ValueError("Inconsistent fresh listing")
+        d = self.discovery
+        if d:
+            valid = {
+                row.listing_id
+                for row in self.rows
+                if row.product == "linear_usdt_perpetual"
+                and row.status == "Trading"
+                and row.category == "linear"
+            }
+            eligible = set(d.eligible)
+            if not (
+                0 <= self.as_of - d.stamp <= 15000
+                and self.inventory["linear"] == "ok"
+                and len(d.groups) == 5
+                and len(eligible) == len(d.eligible)
+                and eligible <= valid
+                and d.monitored == d.eligible[:100]
+                and all(
+                    len(set(group)) == len(group) <= 20 and set(group) <= eligible
+                    for group in d.groups.values()
+                )
+            ):
+                raise ValueError("Invalid discovery snapshot")
         return self
 
 
@@ -134,6 +167,7 @@ def verify_frame(payload: QuantitativeReceiptCreate):
 
 
 class Watch(Contract):
+    eligible_listings: tuple[Key, ...] | None = Field(default=None, max_length=100)
     follow: bool = False
     mandate: Digest
     positions: tuple[Key, ...] = Field(max_length=100)

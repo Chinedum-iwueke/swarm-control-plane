@@ -34,7 +34,7 @@ const agents=Array.from({length:5},(_,i)=>({
 window.confirm=()=>true;
 window.fetch=async(url,options)=>{
   if(url.endsWith("risk-policies"))return {ok:true,json:async()=>({order_rights:false,as_of:1500,architect_exams:[{candidate:{architect:"chief",model:"offline",release:"v1"},status:"failed",current:true,score:{points:90,maximum:104,critical:["x"],hits:{value:12},cases:13,misses:[{domain:"margin",fields:["value"]}]}}],certifications:[{status:"blocked",control:"trial",at:1000,digest:"cert",books:{},blockers:["missing seal"],outstanding:["LIVE-001 approval"]}],policies:[{
-    portfolio:{at:1000,gross_cents:500,loss_cents:100,drawdown_cents:0,factor:5000,members:{},last_change:{trigger:"drawdown",delta:-5000,at:990,until:2000}},
+    cash_outcome:{allocation_bps:0},portfolio:{at:1000,gross_cents:500,loss_cents:100,drawdown_cents:0,factor:5000,members:{},last_change:{trigger:"drawdown",delta:-5000,at:990,until:2000}},
     state:"awaiting founder",verified:true,authority:{pool:{gross_cents:1000,loss_cents:200},agents:["a2"],products:["BTCUSDT"],start_ms:2000,end_ms:9000,objective:"<img src=x>",contract:"paper"},
     events:[{kind:"proposal",recorded_ms:500,digest:"signed",choice:{},report:{investigation:{reserved_cents:25,steps:[{index:1,start_ms:1,end_ms:5,request:{tool:"history",hypothesis:"<img src=x>",rival:"Alternative view",expression:"x-y",start:0,stop:30},result:{mean:"1",lower_tail_mean:"-8"}}]},history:{},alternatives:{},rules_until:1000,reasons:[]},
       cases:{BTC:{sizing:{binding:"depth"},stress:{matrix:{outage:{headroom_cents:300}}}}}}]}]})};
@@ -54,6 +54,7 @@ window.fetch=async(url,options)=>{
   }]};
   const body=options.body&&JSON.parse(options.body);
   if(body)recorded.push([url,body]);
+  if(body?.action==="start"&&body.mandate==="m0")return {ok:false,json:async()=>({detail:"stale"})};
   if(body?.template)return {ok:true,json:async()=>({terms:{objective:body.objective,experiment:{cohort:"self_managed",policy:null,challenge:null}},interpretation:"Independent",digest:"draft"})};
   return {ok:true,json:async()=>url.endsWith("fleet")?{mode:"paper_only",aggregate:{states:{active:5}},agents}:
     url.includes("episode")?{agent_id:"a2",mandate:"m2",episode_id:"e2",timeline:[
@@ -77,7 +78,7 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   document.querySelector("#paper-policies").open=true;
   await wait();
   const policy=document.querySelector("#paper-policy-results").textContent;
-  if(!policy.includes("lower tail -8")||!policy.includes("25 internal cents")||!policy.includes("Q01 · chief · failed")||!policy.includes("margin · value")||!policy.includes("50% of approved limits")||!policy.includes("missing seal")||!policy.includes("awaiting founder")||!policy.includes("outage")||!policy.includes("Historical or stale")||document.querySelector("img"))throw Error("policy");
+  if(!policy.includes("Cash comparator")||!policy.includes("lower tail -8")||!policy.includes("25 internal cents")||!policy.includes("Q01 · chief · failed")||!policy.includes("margin · value")||!policy.includes("50% of approved limits")||!policy.includes("missing seal")||!policy.includes("awaiting founder")||!policy.includes("outage")||!policy.includes("Historical or stale")||document.querySelector("img"))throw Error("policy");
   document.querySelector("#paper-audits").open=true;
   await wait();
   if(!document.querySelector("#paper-audit-results").textContent.includes("Insufficient history") || !document.querySelector("#paper-audit-results a").href.includes("arm_episode=e2"))throw Error("audit history");
@@ -112,6 +113,7 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   await wait();
   const results=document.querySelector("#paper-results").textContent;
   if(!results.includes("Matched risk")||!results.includes("Marked return 3%"))throw Error("comparison");
+  agents[0].action=agents[1].action="pause";
   agents[4].mandate=null;agents[4].configured=false;
   document.querySelectorAll("#paper-roster button")[4].click();
   await wait();
@@ -125,6 +127,9 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
      !document.querySelector("#paper-audit").hidden ||
      JSON.parse(document.querySelector("#paper-terms").value).experiment.cohort!=="self_managed" ||
      !document.querySelector("#paper-interpretation").textContent.includes("Unapproved digest draft"))throw Error("control draft");
+  document.querySelector('[data-group="start"]').click();
+  await wait();
+  if(recorded.slice(5).map(x=>x[1].mandate).join(",")!=="m0,m1"||!document.querySelector("#paper-message").textContent.includes("1 of 2"))throw Error("independent starts");
   if(recorded[0][1].terms.experiment.challenge===null && recorded[0][1].terms.objective==="new" && recorded[0][1].agent_id==="a2" &&
     recorded[1][1].mandate==="m2" && recorded[1][1].revision===12 &&
     Object.keys(recorded[2][1].revisions).length===5 && recorded[3][0].endsWith("stop-all"))

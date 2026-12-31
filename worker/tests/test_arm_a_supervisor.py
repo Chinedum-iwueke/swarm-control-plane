@@ -276,7 +276,8 @@ def test_shared_specs_are_revoked_and_renewed_without_agent_network(
     )
     ops.write(path, {"pass": 1})
 
-    def validate(packet, *args):
+    def validate(packet, *args, partial=False):
+        assert not partial
         return {"epoch": packet["pass"]}
 
     monkeypatch.setattr(ops.competency, "validate_snapshot", validate)

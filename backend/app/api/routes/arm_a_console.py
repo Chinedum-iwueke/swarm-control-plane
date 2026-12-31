@@ -138,6 +138,13 @@ def card(db, row, pins):
             if log
             else [],
             "coverage_ms": log.at_ms if log else None,
+            "discovery": {
+                k: v
+                for k, v in (log.event.get("discovery") or {}).items()
+                if k in ("stamp", "groups", "requested")
+            }
+            if log
+            else None,
             "last": pick(last["answer"] or {}, "action", "listing", "forecast")
             if last
             else None,
@@ -505,7 +512,7 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
 @router.get("/risk-policies")
 def risk_policies(db: DB):
     """Read-only projection. Missing signatures remain visible and never confer authority."""
-    from app.api.routes import arm_risk, arm_risk_pool, arm_risk_exam
+    from app.api.routes import arm_risk, arm_risk_exam, arm_risk_pool
 
     event = arm_risk.Event
     at = pilot.millis()
@@ -554,6 +561,8 @@ def risk_policies(db: DB):
                         "qualification",
                         "rules",
                         "rules_until",
+                        "excluded",
+                        "executable_at_snapshot",
                         "history",
                         "alternatives",
                         "paths",
@@ -562,7 +571,7 @@ def risk_policies(db: DB):
                     cases={
                         k: {
                             "sizing": pick(
-                                v["sizing"],
+                                v["sizing"] or {},
                                 "requested",
                                 "permitted",
                                 "binding",
@@ -621,6 +630,27 @@ def risk_policies(db: DB):
             {
                 "portfolio": arm_risk_pool.projection(db, trail[2]["digest"])
                 if verified and a.record.get("pool") and len(trail) >= 3
+                else None,
+                "cash_outcome": {
+                    "agents": a.record["agents"],
+                    "allocation_bps": 0,
+                    "benchmark_net_usdt": "0",
+                    "evidence": trail[-1]["digest"],
+                    "order_rights": False,
+                }
+                if verified
+                and a.record["contract"] == "paper"
+                and (
+                    (
+                        trail[-1]["kind"] == "proposal"
+                        and trail[-1]["report"]["status"] == "abstain"
+                        and trail[-1]["choice"]["allocation_bps"] == 0
+                    )
+                    or (
+                        trail[-1]["kind"] == "review"
+                        and trail[-1]["verdict"] == "reject"
+                    )
+                )
                 else None,
                 "authority": a.record,
                 "state": state,

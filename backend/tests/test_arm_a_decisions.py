@@ -947,3 +947,27 @@ def replay_execution(client, engine, monkeypatch, base, bundle):
     ).json()["execution"]
     assert len(visible["timeline"]) == 5
     assert visible["kind"] == "closed" and visible["halt"] == "manual_stop"
+
+
+def test_discovery_pins_review_but_rejects_stale_frames(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+
+    terms = SimpleNamespace(
+        experiment=SimpleNamespace(timing=True),
+        listings=range(100),
+        max_quote_age_ms=5000,
+    )
+    review = SimpleNamespace(frame="mine", at_ms=NOW - 500)
+    frame = SimpleNamespace(as_of=NOW - 5200)
+    monkeypatch.setattr(arm_a, "now_utc", lambda: START)
+    monkeypatch.setattr(arm_a, "latest_frame", lambda db, ref="sibling": (ref, frame))
+    assert arm_a_decisions.analysis_frame(None, terms, review, NOW - 5400)[0] == "mine"
+    with pytest.raises(HTTPException):
+        arm_a_decisions.analysis_frame(None, terms, review, NOW - 5501)
+    frame.as_of = NOW - 5501
+    with pytest.raises(HTTPException):
+        arm_a_decisions.analysis_frame(None, terms, review, NOW - 5400)
+    terms.listings = range(5)
+    with pytest.raises(HTTPException):
+        arm_a_decisions.analysis_frame(None, terms, review, NOW - 5400)

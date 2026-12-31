@@ -154,7 +154,10 @@ def census(approval, rows, now):
         counts = Counter(
             (r["answer"] or {}).get("action", r["status"])
             for r in decisions.values()
-            if start <= r["finished_ms"] < due
+            # Early journals recorded only the worker observation timestamp.
+            if start
+            <= (r["finished_ms"] if "finished_ms" in r else r["observed_ms"])
+            < due
         )
         yield make(
             "daily",

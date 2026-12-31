@@ -169,6 +169,7 @@
     el("details").textContent=s?.mandate ? [s.objective,"Virtual USDT "+s.endowment/100,
       s.cohort==="self_managed"?"Self-managed · No top-ups · 1× · "+(s.execution?.halt||"isolated"):"",
       s.registry?"Managed policy "+s.registry:"",s.registry?remaining(s.remaining,s.now_ms,s.max_age):"",sizing(s.sizing),
+      ...(s.discovery?.groups ? [Object.entries(s.discovery.groups).map(([k,v])=>k+" "+v.length).join(" · ")+(s.discovery.requested?" · Inspect "+s.discovery.requested:"")] : []),
       "Last review coverage "+s.coverage.length+"/"+s.universe.length+(s.coverage_ms?" at "+stamp(s.coverage_ms):""),
       "Initial margin "+(s.margin.initial_margin??"—"),"Maintenance "+(s.margin.maintenance??"—"),"Headroom "+(s.margin.headroom??"—"),
       "Funding "+(s.execution?.funding??"—"),"Last veto "+(s.veto_reasons.join(", ")||"—"),
@@ -211,6 +212,12 @@
     busy=true;
     el("message").textContent="Sending "+action+"…";
     try {
+      if(targets && action==="start"){
+        const replies=await Promise.allSettled(targets.map(t=>api("command",{action,mandate:t.mandate,revision:t.revision})));
+        const failed=targets.filter((_,i)=>replies[i].status==="rejected");
+        if(version===generation)el("message").textContent="Start recorded for "+(targets.length-failed.length)+" of "+targets.length+(failed.length?". Unconfirmed · "+failed.map(t=>t.identity).join(", "):". Check worker acknowledgements.");
+        return;
+      }
       if(targets)await api("group",{action,revisions:Object.fromEntries(targets.map(t=>[t.mandate,t.revision]))});
       else await api(all?"stop-all":"command",all?{}:{action,mandate:s.mandate,revision:s.revision});
       if(version===generation)el("message").textContent="VM2 recorded "+action+". Check worker acknowledgement and flat inventory.";

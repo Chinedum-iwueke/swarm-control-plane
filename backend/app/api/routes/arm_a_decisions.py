@@ -1,7 +1,9 @@
 """VM2 journal. VM1 signs a restricted paper envelope, never a dispatch grant."""
 
 import hmac
+import logging
 import os
+import sys
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -23,7 +25,7 @@ from app.schemas.arm_a_decision import (
     Reconsidered,
     Reserve,
 )
-from app.services.arm_a_attention import advance, current
+from app.services.arm_a_attention import advance, current, project
 from app.services.arm_a_fleet import lanes, session_scope
 from app.services.quantitative_receipt import _digest
 
@@ -36,7 +38,29 @@ VERSION = "arm-a-004/v1"
 
 def check(ok):
     if not ok:
+        logging.getLogger(__name__).warning(
+            "Decision check failed at line %d", sys._getframe(1).f_lineno
+        )
         raise HTTPException(409, "Unconfirmed decision input")
+
+
+def analysis_frame(db, terms, review, origin):
+    # A sibling can publish between wake and reserve. Timed discovery reviews
+    # retain the signed observation that passed attention's freshness gate.
+    exp = terms.experiment
+    pinned = bool(exp and exp.timing and len(terms.listings) > 8)
+    check(review)
+    entry, frame = (
+        arm_a.latest_frame(db, review.frame) if pinned else arm_a.latest_frame(db)
+    )
+    now = int(arm_a.now_utc().timestamp() * 1000)
+    if exp and exp.timing:
+        cutoff = review.at_ms if pinned else now
+        check(0 <= cutoff - origin <= terms.max_quote_age_ms)
+        if pinned:
+            check(0 <= cutoff - frame.as_of <= terms.max_quote_age_ms)
+            check(0 <= now - cutoff <= terms.max_quote_age_ms)
+    return entry, frame, now
 
 
 def begin(db, agent_id, kind, source, body, signature):
@@ -151,8 +175,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             AttentionLog.event["status"].as_string() == "review",
         )
     )
-    entry, frame = arm_a.latest_frame(db)
-    now = int(arm_a.now_utc().timestamp() * 1000)
+    entry, frame, now = analysis_frame(db, terms, review, active["origin"])
     check(
         review
         and entry.digest == review.frame
@@ -208,6 +231,7 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
                 "orders",
                 "qualified_until",
                 "spec_validation",
+                "eligible_listings",
             },
         )
         scope = _digest([head.digest, entry.digest, proof])
@@ -222,11 +246,25 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
             )
         )
 
+        if len(terms.listings) > 8:
+            eligible = set(body.eligible_listings or ())
+            check(
+                eligible <= set(terms.listings)
+                and eligible
+                == set(review.event["watch"].get("eligible_listings") or ())
+                and {m["listing"] for m in review.event["seen"]} <= eligible
+                and (bool(body.positions) or len(review.event["seen"]) >= 10)
+            )
         if experiment.flat_scan_seconds:
             check(
                 len(body.positions) <= 1
                 and set(body.positions) == set(review.event["watch"]["positions"])
-                and {m["listing"] for m in review.event["seen"]} == set(terms.listings)
+                and set(body.positions) <= {m["listing"] for m in review.event["seen"]}
+                and (
+                    len(terms.listings) > 8
+                    or {m["listing"] for m in review.event["seen"]}
+                    == set(terms.listings)
+                )
             )
         challenge = experiment.challenge
         if challenge:
@@ -271,9 +309,18 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         "remaining_calls": terms.max_calls - calls,
         "remaining_cost_cents": terms.max_cost_usd_cents - spent - cost,
     }
+    if experiment and len(terms.listings) > 8:
+        context["discovery"] = review.event.get("discovery", {})
+        allowed = set(terms.listings)
+        context["comparison_market"] = [
+            project(x, "depth")
+            for x in frame.rows
+            if x.listing_id in allowed
+            and x.state == "fresh"
+            and x.stream == "subscribed"
+        ]
     if experiment:
         if experiment.timing:
-            check(0 <= now - active["origin"] <= terms.max_quote_age_ms)
             context["deadline_ms"] = active["deadline"]
             context["intent_deadline_ms"] = min(
                 active["origin"] + active["horizon_ms"],
@@ -564,6 +611,15 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
                             raise ValueError("Missing or late review")
                         answer, debate = reviewed_answer(raw, c, now)
                         status = "journaled" if grounded(answer, c, now) else "invalid"
+                        if status == "journaled" and c.get("discovery"):
+                            name, separator, _ = answer.review_trigger.partition(" | ")
+                            symbol = name.removeprefix("Inspect ")
+                            if (
+                                separator
+                                and name.startswith("Inspect ")
+                                and symbol in c["discovery"]["eligible"]
+                            ):
+                                state["investigate"] = "bybit:linear:" + symbol
                     except ValueError:
                         status = "invalid"
     audit = {}

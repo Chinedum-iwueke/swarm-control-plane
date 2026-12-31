@@ -41,6 +41,34 @@ def project(row, view):
     }
 
 
+def route_discovery(frame, candidates, positions, state, now, age):
+    board = frame.discovery
+    wanted = state.get("investigate")
+    pinned = list(positions)
+    if not board or not 0 <= now - board.stamp <= 15000:
+        return pinned, {}
+    research = None
+    if wanted in candidates:
+        pinned.append(wanted)
+    elif wanted in board.eligible:
+        row = next(r for r in frame.rows if r.listing_id == wanted)
+        if row.state == "fresh" and 0 <= now - row.quote.exchange_time <= 15000:
+            research = project(row, "all") | {"order_rights": False}
+    # Leave a slot for a requested observation outside the executable shortlist.
+    limit = 19 if research else 20
+    pool = [k for k in board.eligible if k in candidates and k not in pinned]
+    if pool:
+        pinned.append(pool[state["cursor"] % len(pool)])
+    selected = list(dict.fromkeys(pinned + pool))[:limit]
+    return selected, dict(
+        stamp=board.stamp,
+        groups=board.groups,
+        eligible=[k.split(":")[-1] for k in board.eligible],
+        requested=wanted,
+        research_only=research,
+    )
+
+
 def advance(
     mandate: Mandate,
     frame: Frame,
@@ -127,6 +155,14 @@ def advance(
     skipped = {}
     candidates = {}
     for key in sorted(allowed):
+        if (
+            basket
+            and len(allowed) > 8
+            and request.eligible_listings is not None
+            and key not in request.eligible_listings
+        ):
+            skipped[key] = "unqualified"
+            continue
         row = rows.get(key)
         if not fresh(row, terms, now):
             skipped[key] = (
@@ -168,14 +204,35 @@ def advance(
         )
     )
     others = sorted(set(candidates) - set(priority) - set(shortlist))
-    if scan and others:
+    expanded = bool(basket and len(allowed) > 8)
+    if expanded:
+        candidates = {
+            k: v for k, v in candidates.items() if rows[k].stream == "subscribed"
+        }
+        if not set(request.positions) <= set(candidates):
+            return state, event | {
+                "status": "idle",
+                "monitor_required": list(request.positions),
+            }
+        selected, discovery = route_discovery(
+            frame, candidates, request.positions, state, now, terms.max_quote_age_ms
+        )
+        if not request.positions and len(selected) < min(10, len(allowed)):
+            return state, event | {"status": "idle", "skipped": skipped}
+        if discovery:
+            event["discovery"] = discovery
+        state["cursor"] += 1
+        if not request.positions:
+            state.pop("investigate", None)
+    if not expanded and scan and others:
         index = state["cursor"] % len(others)
         others = others[index:] + others[:index]
         if len(priority) < BATCH:
             priority.append(others.pop(0))
             state["cursor"] += 1
-    selected = (priority + shortlist + others)[:BATCH]
-    if basket and set(selected) != allowed:
+    if not expanded:
+        selected = (priority + shortlist + others)[:BATCH]
+    if basket and not expanded and set(selected) != allowed:
         return state, event | {"status": "idle", "skipped": skipped}
     if scan:
         state["last_scan"] = now

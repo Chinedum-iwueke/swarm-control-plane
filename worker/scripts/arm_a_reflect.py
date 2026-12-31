@@ -38,6 +38,7 @@ def capture(db, path, key, commit):
     frame = verify_frame(packet, key, commit)
     # Archive only authenticated subscribed quotes, never a full discovery
     # universe per tick. Bind each extract to the original receipt and build.
+    observed = {}
     with db:
         for row in frame["rows"]:
             if row["state"] != "fresh" or row["stream"] != "subscribed":
@@ -51,6 +52,7 @@ def capture(db, path, key, commit):
                 "revision": row["revision"],
                 "view": q["view"],
             }
+            observed[point["listing"]] = point["ms"]
             proof = mac(key, digest([VERSION, commit, point]))
             db.execute(
                 "INSERT OR IGNORE INTO points VALUES(?,?,?,?,?)",
@@ -62,6 +64,17 @@ def capture(db, path, key, commit):
                     proof,
                 ),
             )
+
+    return observed
+
+
+def heartbeat(root, kind, mandate, **fields):
+    path = root / f"observer-{kind}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(dict(stamp=time.time_ns() // 1000000, mandate=mandate, **fields))
+    )
+    tmp.replace(path)
 
 
 def observations(db, job, key, commit):
@@ -98,7 +111,10 @@ def cycle(client, db, agent, mandate, key, feed, commit, book):
             "X-Arm-Signature": mac(key, digest([VERSION, agent, mandate, kind, body]))
         }
 
+    healthy = True
+
     def drain():
+        nonlocal healthy
         for token, raw in db.execute("SELECT token,payload FROM spool").fetchall():
             body = json.loads(raw)
             response = client.post(
@@ -114,6 +130,7 @@ def cycle(client, db, agent, mandate, key, feed, commit, book):
                 if response.json()["body"] != body:
                     raise ValueError("wrong receipt")
             else:
+                healthy = False
                 print("assessment conflict; refreshing", token, flush=True)
             with db:
                 db.execute("DELETE FROM spool WHERE token=?", (token,))
@@ -141,6 +158,7 @@ def cycle(client, db, agent, mandate, key, feed, commit, book):
             reconcile(book, j["events"])
             report = assess(j, observations(db, j, feed, commit))
         except (ValueError, ArithmeticError, sqlite3.Error) as exc:
+            healthy = False
             print("assessment pending", j["subject"], type(exc).__name__, flush=True)
             if item.get("terminal_only"):
                 continue
@@ -167,6 +185,7 @@ def cycle(client, db, agent, mandate, key, feed, commit, book):
                 (digest(body), json.dumps(body)),
             )
     drain()
+    return healthy
 
 
 def main():
@@ -181,17 +200,20 @@ def main():
     if not url.startswith("https://"):
         raise ValueError("HTTPS required")
 
+    frame = Path(env.get("ARM_A_SHARED_FRAME", root / "frame.json"))
+    mandate = env["ARM_A_REFLECTION_MANDATE"]
+
     def watch():
         with closing(sqlite3.connect(path)) as cache:
             last = None
             while True:
                 try:
-                    frame = root / "frame.json"
                     stamp = frame.stat().st_mtime_ns
                     if stamp != last:
                         if shutil.disk_usage(path.parent).free < 20 * 1024**3:
                             raise OSError("preserve the paper protection reserve")
-                        capture(cache, frame, feed, commit)
+                        quotes = capture(cache, frame, feed, commit)
+                        heartbeat(root, "feed", mandate, quotes=quotes)
                         last = stamp
                 except (OSError, ValueError, sqlite3.Error) as exc:
                     print("observation unavailable", type(exc).__name__, flush=True)
@@ -218,7 +240,7 @@ def main():
                     print("archive evidence rejected", type(exc).__name__, flush=True)
         while thread.is_alive():
             try:
-                cycle(
+                synced = cycle(
                     client,
                     db,
                     env["ARM_A_AGENT_ID"],
@@ -228,7 +250,11 @@ def main():
                     commit,
                     Path(env["ARM_A_RESERVATION_DB"]),
                 )
-            except (httpx.HTTPError, sqlite3.Error, ValueError) as exc:
+                if synced:
+                    heartbeat(root, "sync", mandate)
+                else:
+                    (root / "observer-sync.json").unlink(missing_ok=True)
+            except (httpx.HTTPError, sqlite3.Error, ValueError, OSError) as exc:
                 print("assessment sync pending", type(exc).__name__, flush=True)
             time.sleep(15)
         raise RuntimeError("observation thread stopped")

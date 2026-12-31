@@ -60,7 +60,7 @@ class Authority(Contract):
     start_ms: Clock
     end_ms: Clock
     hold_seconds: Amount
-    products: list[Symbol] = Field(min_length=1, max_length=8)
+    products: list[Symbol] = Field(min_length=1, max_length=100)
     margin: Literal["isolated", "cross"]
     venue_leverage: int = Field(strict=True, ge=1, le=10)
     ceiling_bps: Factor
@@ -307,6 +307,27 @@ def validate_report(a, p):
     validate(a, p, now())
     r = p["report"]
     c = p["choice"]
+    expanded = a["contract"] == "paper" and len(a["products"]) > 8 and "excluded" in r
+    excluded = r.get("excluded", {})
+    check(
+        isinstance(excluded, dict)
+        and (expanded or not excluded)
+        and all(
+            reason
+            in {
+                "stale_listing",
+                "rules_changed",
+                "thin_depth",
+                "dislocated_market",
+                "invalid_tick",
+                "invalid_quote",
+            }
+            for reason in excluded.values()
+        )
+        and not set(excluded).intersection(r["prices"])
+        and (not expanded or len(r["prices"]) >= min(10, len(a["products"]))),
+        "Invalid per-instrument exclusions",
+    )
     check(
         r.get("status") in ("proposed", "abstain", "rejected")
         and all(
@@ -328,10 +349,13 @@ def validate_report(a, p):
         and all(
             isinstance(case, dict)
             and isinstance(case.get("stress"), dict)
-            and isinstance(case.get("sizing"), dict)
+            and (
+                isinstance(case.get("sizing"), dict)
+                or (expanded and case.get("sizing") is None)
+            )
             for case in r.get("cases", {}).values()
         )
-        and set(r["prices"]) == set(a["products"])
+        and set(r["prices"]) | set(excluded) == set(a["products"])
         and type(r.get("rules_until")) is int
         and p["at"] < r["rules_until"] <= p["at"] + 900000,
         "Incomplete or expired public evidence",
@@ -377,15 +401,26 @@ def validate_report(a, p):
         ),
         "Account mismatch",
     )
+    executable = set(r["prices"])
     for name, case in r["cases"].items():
+        symbol, side = name.split(":")
+        sizing = case["sizing"]
+        if symbol in excluded:
+            check(sizing is None, "Excluded instrument sized")
+        else:
+            check(
+                isinstance(sizing, dict)
+                and sizing["side"] == side
+                and sizing["vetoes"] == []
+                and 0 <= Decimal(sizing["permitted"]) <= Decimal(sizing["requested"]),
+                "Invalid sizing",
+            )
+            if not Decimal(sizing["permitted"]):
+                check(expanded, "No permitted lot")
+                executable.discard(symbol)
         s = case["stress"]
         check(
             Decimal(case["requested_cents"]) * 10000 == equity * cap
-            and case["sizing"]["side"] == name.split(":")[1]
-            and 0
-            < Decimal(case["sizing"]["permitted"])
-            <= Decimal(case["sizing"]["requested"])
-            and case["sizing"]["vetoes"] == []
             and 0 < s["gross_cents"]
             and 0 < s["effective_bps"]
             and s["worst_loss_cents"] >= 0
@@ -408,6 +443,13 @@ def validate_report(a, p):
                 for m in s["matrix"].values()
             ),
             "Unsafe margin or missing scenario",
+        )
+
+    if expanded:
+        check(
+            len(executable) >= min(10, len(a["products"]))
+            and sorted(executable) == r["executable_at_snapshot"],
+            "Insufficient executable coverage",
         )
 
 

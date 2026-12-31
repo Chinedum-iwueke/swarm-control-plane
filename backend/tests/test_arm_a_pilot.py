@@ -119,3 +119,29 @@ def test_compressed_wake_rejects_malformed_and_oversized():
     ):
         with pytest.raises(HTTPException, match="Invalid observation"):
             pilot.unpack(data)
+
+
+@pytest.mark.parametrize("case", ["fresh", "pause", "stale"])
+def test_discovery_permit_waits_for_fresh_heartbeat(configured, monkeypatch, case):
+    configured.terms.listings = range(100)
+    configured.terms.experiment.timing = True
+    monkeypatch.setattr(pilot, "configured", lambda *args: configured)
+    monkeypatch.setattr(pilot, "capacity", lambda db: True)
+    with pilot.store() as con:
+        report(con)
+        pilot.transition(con, cmd("start", 0), True)
+        report(con, 1, quote_ms=90000)
+
+    def tick(delay):
+        with pilot.store() as con:
+            if case == "fresh":
+                report(con, 1)
+            elif case == "pause":
+                pilot.transition(con, cmd("pause", 1), True)
+
+    monkeypatch.setattr(pilot.time, "sleep", tick)
+    if case == "fresh":
+        assert pilot.permit(None, DIGEST)["allowed"]
+    else:
+        with pytest.raises(HTTPException):
+            pilot.permit(None, DIGEST)

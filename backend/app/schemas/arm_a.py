@@ -242,7 +242,9 @@ class Objective(Contract):
                     t
                     and exp.flat_scan_seconds
                     and exp.flat_scan_seconds >= self.review_seconds
-                    and len(self.bybit_linear_perpetual) <= 8
+                    and (
+                        len(self.bybit_linear_perpetual) <= 8 or exp.competency_revision
+                    )
                 ):
                     raise ValueError("Require bounded paper basket and scan cadence")
             elif exp.flat_scan_seconds:

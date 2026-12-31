@@ -302,7 +302,7 @@ def anchor(p, r):
         "slot": slot,
         "anchor": r["event_id"],
         "snapshot": c["snapshot"],
-        "market": c["market"],
+        "market": c.get("comparison_market", c["market"]),
         "cutoff": c["cutoff_ms"],
         "deadline": c["deadline_ms"],
         "signals": {},
