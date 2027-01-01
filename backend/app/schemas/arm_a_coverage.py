@@ -42,7 +42,78 @@ class Quote(Contract):
     ]
 
 
+class ResearchWindow(Contract):
+    state: Literal["ok", "incomplete", "gap"]
+    from_ms: Clock | None = Field(default=None, exclude_if=lambda v: v is None)
+    change_bp: tuple[Number, Number | None, Number | None, Number] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+
+class MarketMetrics(Contract):
+    mid: Number
+    volume24h: Number | None
+    open_interest: Number | None
+    depth_usdt: Number
+    spread_bp: Number
+    basis_bp: Number
+    funding_bp: Number
+    imbalance: Number
+
+
+class ResearchPoint(Contract):
+    at: Clock
+    point: MarketMetrics
+    windows: dict[str, ResearchWindow]
+
+    @model_validator(mode="after")
+    def asof(self) -> Self:
+        if set(self.windows) != {
+            "10",
+            "30",
+            "60",
+            "300",
+            "900",
+            "3600",
+            "14400",
+            "86400",
+        }:
+            raise ValueError("Invalid horizons")
+        for seconds, window in self.windows.items():
+            if window.state == "ok":
+                age = self.at - int(seconds) * 1000
+                tolerance = (
+                    3000
+                    if int(seconds) <= 60
+                    else 20000
+                    if int(seconds) <= 900
+                    else 120000
+                )
+                if (
+                    not window.from_ms
+                    or not 0 <= age - window.from_ms <= tolerance
+                    or window.change_bp is None
+                ):
+                    raise ValueError("Invalid baseline")
+            elif window.from_ms is not None or window.change_bp is not None:
+                raise ValueError("Invalid missing history")
+        return self
+
+
+class LiquidationSample(Contract):
+    at_ms: Clock
+    from_ms: Clock
+    long_bankruptcy_usdt: Number
+    short_bankruptcy_usdt: Number
+    evidence: Digest
+
+
 class Listing(Contract):
+    liquidations: LiquidationSample | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    research: ResearchPoint | None = Field(default=None, exclude_if=lambda v: v is None)
+    stream_ms: Clock | None = Field(default=None, exclude_if=lambda v: v is None)
     venue_id: Literal["bybit"]
     listing_id: Key
     instrument_id: Key
@@ -81,7 +152,25 @@ class Discovery(Contract):
     monitored: list[Key] = Field(max_length=100)
 
 
+class Catalyst(Contract):
+    source: Label
+    identity: Digest
+    version: Digest
+    published: Clock
+    seen: Clock
+    scheduled: Clock | None
+    kind: Literal["macro", "announcement", "news"]
+    symbols: list[Label] = Field(max_length=32)
+    title: str = Field(min_length=1, max_length=320)
+
+
+class Calendar(Contract):
+    as_of: Clock
+    events: list[Catalyst] = Field(max_length=20)
+
+
 class Frame(Contract):
+    catalysts: Calendar | None = Field(default=None, exclude_if=lambda v: v is None)
     discovery: Discovery | None = None
     version: Literal["arm-a-002/v1"] = Field(alias="schema")
     as_of: Clock
@@ -93,6 +182,12 @@ class Frame(Contract):
     def reconcile(self) -> Self:
         if set(self.inventory) != {"linear", "inverse", "spot", "option"}:
             raise ValueError("Missing category")
+        if self.catalysts:
+            if not 0 <= self.as_of - self.catalysts.as_of <= 180000 or any(
+                not x.published <= x.seen <= self.catalysts.as_of
+                for x in self.catalysts.events
+            ):
+                raise ValueError("Invalid catalyst timing")
         seen = set()
         for row in self.rows:
             if (
@@ -104,6 +199,20 @@ class Frame(Contract):
             ):
                 raise ValueError("Identity mismatch")
             seen.add(row.listing_id)
+            tape = row.liquidations
+            if tape and (
+                row.stream != "subscribed"
+                or tape.at_ms > self.as_of
+                or not 0 <= tape.at_ms - tape.from_ms <= 60000
+            ):
+                raise ValueError("Invalid liquidation sample")
+            if row.research and (
+                row.product != "linear_usdt_perpetual"
+                or row.stream != "subscribed"
+                or not row.quote
+                or not row.quote.receive_time <= row.research.at <= self.as_of
+            ):
+                raise ValueError("Invalid research cutoff")
             if row.state != "fresh":
                 continue
             quote = row.quote
@@ -167,10 +276,10 @@ def verify_frame(payload: QuantitativeReceiptCreate):
 
 
 class Watch(Contract):
-    eligible_listings: tuple[Key, ...] | None = Field(default=None, max_length=100)
+    eligible_listings: tuple[Key, ...] | None = Field(default=None, max_length=2048)
     follow: bool = False
     mandate: Digest
-    positions: tuple[Key, ...] = Field(max_length=100)
+    positions: tuple[Key, ...] = Field(max_length=200)
     nominations: tuple[Key, ...] = Field(default=(), max_length=20)
     priorities: tuple[Key, ...] = Field(default=(), max_length=20)
     view: Literal["summary", "bars", "depth", "funding", "all"] = "summary"

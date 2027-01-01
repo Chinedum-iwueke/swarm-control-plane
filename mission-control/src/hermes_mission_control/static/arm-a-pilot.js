@@ -4,6 +4,13 @@
   if (!root) return;
   // Keep the stop controls in the shell. Mount the roster and review panels around them.
   root.querySelector("[data-pilot=stop]").parentElement.insertAdjacentHTML("beforebegin", `
+    <details id="paper-market">
+      <summary>Perpetual market coverage and history</summary>
+      <button type="button" class="secondary" id="paper-read-market">Read latest signed snapshot</button>
+      <label>Filter symbol <input id="paper-filter-market" type="search" maxlength="80"></label>
+      <p id="paper-market-status" role="status">Snapshot only. Subscription does not authorize trading.</p>
+      <div class="paper-scroll" style="max-height:22rem" id="paper-market-rows"></div>
+    </details>
     <div class="paper-scroll"><table class="paper-fleet">
       <thead><tr><th>Agent</th><th>State</th><th>Position</th><th>Net USDT</th><th>Fees</th><th>Vetoes</th><th>Reviews</th></tr></thead>
       <tbody id="paper-roster"></tbody>
@@ -112,6 +119,55 @@
     if (!response.ok) throw new Error(typeof data.detail==="string" ? data.detail : "Invalid request");
     return data;
   }
+  let market=null;
+  function renderMarket(){
+    const panel=el("market-rows");
+    panel.replaceChildren();
+    if(!market)return;
+    const filter=el("filter-market").value.trim().toUpperCase();
+    const news=node("details");
+    news.append(node("summary",market.catalysts?"Public catalysts · "+new Date(market.catalysts.as_of).toISOString():"No verified catalyst feed"));
+    for(const e of market.catalysts?.events||[])news.append(node("p",e.source+" · "+e.title+" · published "+new Date(e.published).toISOString()+" · observed "+new Date(e.seen).toISOString()+(e.scheduled?" · scheduled "+new Date(e.scheduled).toISOString():"")));
+    panel.append(news);
+    const table=node("table"); table.className="paper-fleet";
+    const header=node("tr");
+    for(const h of ["Symbol","Stream","Quote","Ticker lag ms","Quote lag ms","History · change in bp"]){
+      header.append(node("th",h));
+    }
+    table.append(header);
+    for(const row of market.rows){
+      if(!row.symbol.toUpperCase().includes(filter))continue;
+      const line=node("tr");
+      for(const value of [row.symbol,row.stream,row.reason,row.tick_lag_ms,row.quote_lag_ms]){
+        line.append(node("td",String(value??"—")));
+      }
+      const cell=node("td");
+      if(row.history){
+        const detail=node("details");
+        detail.append(node("summary","Mid "+row.history.point.mid));
+        detail.append(node("p","Seconds · mid / rolling 24h volume / open interest / depth"));
+        for(const [seconds,w] of Object.entries(row.history.windows)){
+          detail.append(node("p",seconds+" · "+(w.change_bp?.map(x=>x??"—").join(" / ")||w.state)));
+        }
+        cell.append(detail);
+      }else cell.textContent="Unavailable";
+      line.append(cell);table.append(line);
+    }
+    panel.append(table);
+  }
+  el("filter-market").oninput=renderMarket;
+  el("read-market").onclick=async()=>{
+    const read=el("read-market"), status=el("market-status");
+    read.disabled=true; market=null;renderMarket();
+    status.textContent="Verifying latest VM2 receipt…";
+    try{
+      market=await api("surveillance");
+      status.textContent=(market.age_ms>15000||market.age_ms<0?"Expired · ":"")+new Date(market.as_of).toISOString()+
+        " · "+market.subscribed+"/"+market.supported+" subscribed · "+market.fresh+" fresh at sample · "+market.stale+" stale · "+market.missing+" missing";
+      renderMarket();
+    }catch{status.textContent="No verified market snapshot available.";}
+    finally{read.disabled=false;}
+  };
   function select(agent) {
     if(busy)return;
     invalidateLeverage(); ++draft; ++replayRequest;
@@ -240,6 +296,28 @@
     }
     const s=current, h=s?.health||{}, age=s?.now_ms-h.quote_ms;
     activity(s);
+    if(s?.board){
+      const board=s.board,panel=el("activity");
+      panel.append(node("h3","Opportunity board · "+(board.count||0)+" extra reviews"));
+      for(const idea of Object.values(board.ideas||{})){
+        const state=idea.expiry_ms<=s.now_ms?"expired":idea.state;
+        panel.append(node("h4",idea.id+" · "+idea.listing+" · "+state),
+          node("p",idea.thesis+" "+idea.reassessment),
+          node("p",idea.conditions.map(c=>c.metric+" "+(c.op==="gte"?"≥":"≤")+" "+c.threshold).join(" and ")+
+            " · expires "+new Date(idea.expiry_ms).toISOString()+" · "+idea.decision));
+      }
+      if(s.findings?.length){
+        panel.append(node("h4","Last investigations"));
+        for(const f of s.findings){
+          panel.append(node("p",f.request.listing+" · "+f.request.method+" · "+f.request.seconds+"s · "+f.version+
+            (s.used_findings?.includes(f.id)?" · cited":"")+" · "+stamp(f.at)),
+            node("p",Object.entries(f.result).map(([k,v])=>k+" "+(v??"unknown")).join(" · ")),
+            node("small","Evidence "+f.id+" · snapshot "+f.receipt));
+        }
+      }
+      panel.append(node("p","Skipped · "+Object.entries(s.exclusions||{}).map(([k,v])=>k+" "+v).join(" · ")));
+      if(board.last)panel.append(node("p","Last alert "+stamp(board.last.at)+" · "+board.last.hits.map(h=>h.listing+" "+h.kind).join(", ")));
+    }
     const book=s?.execution?.book;
     if(book){
       const panel=el("activity"), amount=v=>Number(v).toFixed(2);

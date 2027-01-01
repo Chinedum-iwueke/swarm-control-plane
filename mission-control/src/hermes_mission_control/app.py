@@ -707,6 +707,10 @@ def create_app(
     async def paper_comparisons():
         return await client.paper_pilot(route="comparisons")
 
+    @app.get("/api/arm-a/surveillance")
+    async def paper_surveillance():
+        return await client.paper_pilot(route="surveillance")
+
     @app.get("/api/arm-a/fleet")
     async def paper_fleet():
         return await client.paper_pilot(route="fleet")

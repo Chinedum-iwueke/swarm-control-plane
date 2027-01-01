@@ -35,8 +35,30 @@ def project(row, view):
     return {
         "listing": row.listing_id,
         "revision": row.revision,
+        **(
+            {"liquidations": row.liquidations.model_dump(mode="json")}
+            if view == "all" and getattr(row, "liquidations", None)
+            else {}
+        ),
         "exchange_time": quote.exchange_time,
         "view": {k: v for k, v in quote.view.items() if k in fields},
+        **(
+            {
+                "surveillance": {
+                    "at_ms": row.research.at,
+                    "point": row.research.point.model_dump(mode="json"),
+                    "change_bp_fields": [
+                        "mid",
+                        "rolling_volume24h",
+                        "open_interest",
+                        "depth_usdt",
+                    ],
+                    "windows": row.research.model_dump(mode="json")["windows"],
+                }
+            }
+            if getattr(row, "research", None) and view == "all"
+            else {}
+        ),
         "sampled_mid_bars": row.bars if view in ("bars", "all") else [],
     }
 
@@ -145,8 +167,34 @@ def advance(
         or now - state["last_scan"] >= terms.review_seconds * 1000
     )
     basket = terms.experiment and terms.experiment.flat_scan_seconds
+    policy = getattr(terms.experiment, "observation", None)
+    early = bool(
+        basket
+        and not request.positions
+        and state["last_scan"] is not None
+        and now - state["last_scan"] < basket * 1000
+    )
+    hits = []
+    if policy:
+        from .arm_a_triggers import triggers, consume
+
+        board = state.setdefault("board", {})
+        board["ideas"] = {
+            k: v for k, v in board.get("ideas", {}).items() if v["expiry_ms"] > now
+        }
+        hits = triggers(
+            policy.model_dump(),
+            board,
+            {k: r.model_dump(mode="json") for k, r in rows.items()},
+            allowed.intersection(request.eligible_listings or ()),
+            now,
+            terms.max_quote_age_ms,
+        )
+        if hits:
+            scan = True
     if (
         basket
+        and not hits
         and not request.positions
         and state["last_scan"] is not None
         and now - state["last_scan"] < basket * 1000
@@ -214,11 +262,27 @@ def advance(
                 "status": "idle",
                 "monitor_required": list(request.positions),
             }
+        pinned = list(request.positions)
+        if len(pinned) > 19:
+            offset = (state["cursor"] * 19) % len(pinned)
+            pinned = (pinned[offset:] + pinned[:offset])[:19]
+        pinned.extend(x["listing"] for x in hits if x["listing"] in candidates)
         selected, discovery = route_discovery(
-            frame, candidates, request.positions, state, now, terms.max_quote_age_ms
+            frame,
+            candidates,
+            list(dict.fromkeys(pinned))[:20],
+            state,
+            now,
+            terms.max_quote_age_ms,
         )
         if not request.positions and len(selected) < min(10, len(allowed)):
             return state, event | {"status": "idle", "skipped": skipped}
+        hits = [x for x in hits if x["listing"] in selected]
+        if early and not hits:
+            return state, event | {"status": "idle", "reason": "no_eligible_trigger"}
+        if selected and hits:
+            consume(policy.model_dump(), board, hits, now, early)
+            event["triggers"] = hits
         if discovery:
             event["discovery"] = discovery
         state["cursor"] += 1
@@ -234,7 +298,7 @@ def advance(
         selected = (priority + shortlist + others)[:BATCH]
     if basket and not expanded and set(selected) != allowed:
         return state, event | {"status": "idle", "skipped": skipped}
-    if scan:
+    if scan and not early:
         state["last_scan"] = now
     skipped.update(
         dict.fromkeys(sorted(set(candidates) - set(selected)), "batch_limit")
@@ -258,6 +322,8 @@ def advance(
             origin + request.horizon_ms,
             int(terms.end.timestamp() * 1000),
         )
+    if policy:
+        event["investigations"] = board.pop("requested", [])
     state["calls"] += 1
     state["seen"].update({k: candidates[k] for k in selected})
     wake = _digest([request.mandate, frame_id, state["calls"], selected])

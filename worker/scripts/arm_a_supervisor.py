@@ -793,6 +793,15 @@ class Runner:
                 "reconciled": True,
             }
         )
+        if b.exp.get("observation"):
+            from bt.institutional.arm_a_investigation import investigate
+
+            account["findings"] = investigate(
+                frame["receipt"]["result"],
+                ref,
+                event["investigations"],
+                set(b.terms_listings),
+            )
         self.decision = "calling"
         with self.decision_lock:
             record = run(
@@ -970,14 +979,39 @@ class Runner:
         finally:
             self.trace(record, stage, reason, times, status)
 
+    def alert_due(self):
+        """Local filter only. VM2 independently evaluates the signed frame before waking."""
+        from arm_a_triggers import triggers
+
+        policy = self.book.terms["experiment"].get("observation")
+        if not policy or not self.status.get("last_scan"):
+            return False
+        stamp = FRAME.stat().st_mtime_ns
+        if stamp == getattr(self, "checked_frame", None):
+            return False
+        self.checked_frame = stamp
+        frame = read(FRAME)["receipt"]["result"]
+        rows = {r["listing_id"]: r for r in frame["rows"]}
+        eligible = set(self.book.terms_listings)
+        return bool(
+            triggers(
+                policy,
+                self.status.get("board", {}),
+                rows,
+                eligible,
+                now(),
+                self.book.terms["max_quote_age_ms"],
+            )
+        )
+
     def loop(self):
-        next_at = 0
+        next_at = retry_at = 0
         while True:
             time.sleep(0.2)
             if (
                 self.permitted()
                 and wake_available(self.status, self.book.terms["max_calls"])
-                and now() >= next_at
+                and now() >= retry_at
                 and not self.pending
             ):
                 basket = self.book.terms["experiment"].get("flat_scan_seconds")
@@ -986,11 +1020,24 @@ class Runner:
                 state = head(self.book)
                 if D(state["remaining"]) or state["halt"]:
                     continue
+                early = now() < next_at
+                if early:
+                    if exposed(state):
+                        continue
+                    try:
+                        if not self.alert_due():
+                            continue
+                    except (KeyError, ValueError, TypeError, OSError, ArithmeticError):
+                        continue
+                    retry_at = now() + min(
+                        15000, self.book.terms["review_seconds"] * 1000
+                    )
                 if not exposed(state) and not observer_ready(self.book):
                     continue
                 started = now()
                 try:
                     self.decide()
+                    scheduled = next_at
                     next_at = started + (
                         500
                         if self.decision == "preflight"
@@ -1003,6 +1050,9 @@ class Runner:
                         )
                         * 1000
                     )
+                    if early and not exposed(head(self.book)):
+                        next_at = min(scheduled, next_at)
+                    retry_at = min(retry_at, next_at)
                 except Exception as exc:  # noqa: BLE001 - isolate role failures and report only the category
                     self.fault = self.decision + " " + describe(exc)
                     print(self.fault, flush=True)

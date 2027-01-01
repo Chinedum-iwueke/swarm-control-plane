@@ -140,7 +140,16 @@ class Positions(Contract):
     max_legs: int = Field(default=200, strict=True, ge=1, le=200)
 
 
+class ObservationPolicy(Contract):
+    move_bp: int = Field(strict=True, ge=1, le=100000)
+    cooldown_seconds: int = Field(strict=True, ge=15, le=3600)
+    extra_wakes: int = Field(strict=True, ge=0, le=100000)
+
+
 class Experiment(Contract):
+    observation: ObservationPolicy | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     positions: Positions | None = Field(default=None, exclude_if=lambda v: v is None)
     classifications: dict[Symbol, Classification] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -177,7 +186,7 @@ class Objective(Contract):
     start: AwareDatetime
     end: AwareDatetime
     reporting_timezone: Label
-    bybit_linear_perpetual: tuple[Symbol, ...] = Field(default=(), max_length=100)
+    bybit_linear_perpetual: tuple[Symbol, ...] = Field(default=(), max_length=2048)
     bybit_spot: tuple[Symbol, ...] = Field(default=(), max_length=100)
 
     max_hold_seconds: int = Field(strict=True, gt=0, le=31_536_000)
@@ -238,6 +247,18 @@ class Objective(Contract):
             raise ValueError("Daily stop exceeds total stop")
         risk = self.paper_risk
         multi = self.experiment and self.experiment.positions
+        if (
+            self.experiment
+            and self.experiment.observation
+            and (
+                not multi
+                or len(self.bybit_linear_perpetual) < 10
+                or self.experiment.observation.extra_wakes > self.max_calls
+            )
+        ):
+            raise ValueError("Invalid observation policy")
+        if len(self.bybit_linear_perpetual) > 100 and not multi:
+            raise ValueError("Wide catalog requires a new portfolio mandate")
         if risk and risk.leverage != 1 and not multi:
             raise ValueError("Leverage requires a new portfolio mandate")
         if multi and (

@@ -117,6 +117,18 @@ def call(context, deadline, schema, prompt, additional=False):
     answer = structured_call(context, timeout, schema, prompt)
     if now_ms() >= deadline:
         raise subprocess.TimeoutExpired("codex", timeout)
+
+    def leaves(item, depth=0):
+        if depth > 4:
+            raise ValueError("Excessive depth")
+        if isinstance(item, (dict, list)):
+            if len(item) > 12:
+                raise ValueError("Excessive updates")
+            for x in item.values() if isinstance(item, dict) else item:
+                yield from leaves(x, depth + 1)
+        else:
+            yield item
+
     if set(answer) != set(schema["properties"]) or any(
         type(v) not in (str, int, type(None))
         or (
@@ -129,7 +141,12 @@ def call(context, deadline, schema, prompt, additional=False):
                 )
             )
         )
-        for v in answer.values()
+        for k, val in answer.items()
+        for v in (
+            leaves(val)
+            if k in ("watch_updates", "investigations", "used_findings")
+            else [val]
+        )
     ):
         raise ValueError("Invalid fields")
     return answer
@@ -144,6 +161,9 @@ def self_managed_context(context):
     ):
         raise ValueError("Unexpected policy on the self-managed control")
     fields = (
+        "board",
+        "triggers",
+        "catalysts",
         "positions_policy",
         "evaluation",
         "own_ledger",
@@ -180,6 +200,7 @@ def self_managed_context(context):
                 "orders",
                 "rules",
                 "margin_book",
+                "findings",
             )
             if k in context["account"]
         },
@@ -277,6 +298,9 @@ def run(client, root: Path, agent, account, key):
                     public.pop("remaining_cost_cents")
                     public.pop("remaining_calls")
                 prompt = PROMPT
+                if "board" in context:
+                    prompt += " Optional investigations requests up to four studies next review for any listed discovery symbol. Use full bybit:linear:SYMBOL. Methods structure and volatility require 300s, relative compares BTC, positioning reports funding, basis, rolling volume and OI changes. Liquidity and execution use displayed bid and ask only. Cite only available account.findings IDs actually relied on in used_findings. Use [] if none. Findings cannot grant order rights."
+                    prompt += " Explain the most plausible failure and an alternative outcome. Manage private board.ideas with watch_updates, or [] for no changes. Use a short stable lowercase id and a listing from market. Reuse the id for a revision and explain changed evidence. A watching idea needs 1–4 simultaneous price, derivative or time conditions. Use time gte with absolute UTC milliseconds before expiry for scheduled review. Use empty conditions to cancel, invalidate or close. Triggered ideas need explicit rearming. Updates request review only and cannot submit orders. Use triggers for reassessment."
                 if context.get("cohort") == "hyro_one_step":
                     prompt += " Use your own strategy. Follow evaluation.rules and progress. Until a classification is verified, count the full position as low-cap. Leave room for price moves. Explain why now, costs, exit and compliance in your public decision. Do not chase losses or force a qualifying day. "
                 if context.get("cohort") == "self_managed":

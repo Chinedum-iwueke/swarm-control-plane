@@ -24,6 +24,9 @@ from app.schemas.arm_a_decision import (
     Objection,
     Protection,
     Reconsidered,
+    ResearchAnswer,
+    ResearchDebate,
+    ResearchRevision,
     Reserve,
 )
 from app.services.arm_a_attention import advance, current, project
@@ -126,15 +129,23 @@ def publish(db, row, agent, episode, mandate, observed, parent, **data):
     db.commit()
 
 
+def answer_type(context):
+    if "board" in context:
+        return ResearchAnswer
+    return ExperimentalAnswer if "cohort" in context else Answer
+
+
 def response(row):
     result = row.record | {"committed_at": row.committed_at}
     if row.kind == "reserve":
-        schema = ExperimentalAnswer if "cohort" in row.record["context"] else Answer
+        schema = answer_type(row.record["context"])
         result["output_schema"] = schema.model_json_schema()
         if row.record["context"].get("challenge_ms"):
             result.update(
                 review_schema=Objection.model_json_schema(),
-                final_schema=Reconsidered.model_json_schema(),
+                final_schema=(
+                    ResearchRevision if schema is ResearchAnswer else Reconsidered
+                ).model_json_schema(),
             )
     return result
 
@@ -200,6 +211,22 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         )
         and len({o.id for o in body.orders}) == len(body.orders)
     )
+    if terms.experiment and terms.experiment.observation:
+        findings = body.findings
+        check(
+            findings is not None
+            and [f.request.model_dump(mode="json") for f in findings]
+            == review.event.get("investigations", [])
+        )
+        for f in findings:
+            check(
+                f.at == frame.as_of
+                and f.receipt == entry.digest
+                and f.within_mandate == (f.request.listing in terms.listings)
+                and f.id == _digest(f.model_dump(mode="json", exclude={"id"}))
+            )
+    else:
+        check(body.findings is None)
     history = select(DecisionEvent).where(
         DecisionEvent.agent_id == agent_id,
         DecisionEvent.record["mandate"].as_string() == head.digest,
@@ -351,6 +378,12 @@ def reserve(agent_id: UUID, body: Reserve, db: arm_a.Database, signature: Signat
         context["endowment_cents"] = agent.virtual_usdt_cents
         context["terms"].pop("experiment")
         context["cohort"] = experiment.cohort
+        if experiment.observation:
+            context["board"] = log.state.get("board", {})
+            context["triggers"] = review.event.get("triggers", [])
+            context["catalysts"] = (
+                frame.catalysts.model_dump(mode="json") if frame.catalysts else None
+            )
         if experiment.positions:
             context["positions_policy"] = experiment.positions.model_dump()
         if experiment.policy:
@@ -423,6 +456,15 @@ def grounded(answer, c, now):
     quotes = {m["listing"]: m["view"] for m in c["market"]}
     view = quotes.get(answer.listing, {})
     acct = c["account"]
+    if "board" in c:
+        ids = {f["id"] for f in acct["findings"] if "unavailable" not in f["result"]}
+        visible = set(c.get("discovery", {}).get("eligible", [])) | {
+            x["listing"].split(":")[-1] for x in c["market"]
+        }
+        if not set(answer.used_findings) <= ids or any(
+            i.listing.split(":")[-1] not in visible for i in answer.investigations
+        ):
+            return False
     before = acct["positions"].get(answer.listing, 0)
     target = answer.target_signed_cents
     action = answer.action
@@ -523,12 +565,12 @@ def supported(review, original, context):
 
 def reviewed_answer(raw, context, now):
     if not context.get("challenge_ms"):
-        schema = ExperimentalAnswer if "cohort" in context else Answer
+        schema = answer_type(context)
         return schema.model_validate(raw), None
-    debate = Debate.model_validate(raw)
+    debate = (ResearchDebate if "board" in context else Debate).model_validate(raw)
     review = debate.review
     original = debate.original
-    final = ExperimentalAnswer.model_validate(
+    final = answer_type(context).model_validate(
         debate.final.model_dump(exclude={"response", "disposition"})
     )
     changed = (
@@ -596,9 +638,9 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
             stages.pop("review_ms")
     if c.get("challenge_ms") and body.answer:
         for name, schema in (
-            ("original", ExperimentalAnswer),
+            ("original", answer_type(c)),
             ("review", Objection),
-            ("final", Reconsidered),
+            ("final", ResearchRevision if "board" in c else Reconsidered),
         ):
             try:
                 partial[name] = schema.model_validate(body.answer.get(name)).model_dump(
@@ -656,6 +698,23 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
                             raise ValueError("Missing or late review")
                         answer, debate = reviewed_answer(raw, c, now)
                         status = "journaled" if grounded(answer, c, now) else "invalid"
+                        if status == "journaled" and "board" in c:
+                            from app.services.arm_a_triggers import revise
+
+                            state["board"]["ideas"] = revise(
+                                state["board"].get("ideas", {}),
+                                [
+                                    u.model_dump(mode="json")
+                                    for u in answer.watch_updates
+                                ],
+                                c["market"],
+                                now,
+                                str(row.id),
+                                c["snapshot"],
+                            )
+                            state["board"]["requested"] = [
+                                i.model_dump(mode="json") for i in answer.investigations
+                            ]
                         if status == "journaled" and c.get("discovery"):
                             name, separator, _ = answer.review_trigger.partition(" | ")
                             symbol = name.removeprefix("Inspect ")
@@ -671,7 +730,7 @@ def finish(agent_id: UUID, body: Finish, db: arm_a.Database, signature: Signatur
     if "audit_group" in c:
         audit = {"group": c["audit_group"], "stages": stages, "snapshot": c["snapshot"]}
         if "original" in partial:
-            original = ExperimentalAnswer.model_validate(partial["original"])
+            original = answer_type(c).model_validate(partial["original"])
             audit["original_valid"] = "original_ms" in stages and grounded(
                 original, c, stages["original_ms"]
             )

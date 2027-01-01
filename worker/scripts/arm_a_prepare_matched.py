@@ -99,7 +99,7 @@ def select(rows, tickers):
     return picks
 
 
-def environment(snapshot, picks):
+def environment(snapshot, picks, *, managed_cap=75):
     members = {}
     for p in picks:
         s = p["symbol"]
@@ -112,7 +112,7 @@ def environment(snapshot, picks):
             positive(lot["minOrderQty"]) * D(p["ask"]),
             positive(lot["minNotionalValue"]),
         )
-        if minimum > 75:
+        if managed_cap is not None and minimum > managed_cap:
             raise ValueError("minimum exceeds managed cap: " + s)
         floor = "0"
         tiers = []
@@ -344,6 +344,50 @@ def prepare(out, key, dynamic=False, expanded_stress=False, persistent_depth=Fal
         print(p["symbol"], p["move_pct"], round(D(p["spread_bps"]), 2))
 
 
+def catalog(feed, key):
+    """Draft the signed upper bound. Discovery, current leases and order gates narrow it."""
+    from bt.institutional.arm_a_surveillance import universe
+    from bt.institutional.arm_a_qualification import validate_environment
+
+    c = Coverage()
+    c.inventory(feed, "linear")
+    if c.health["linear"] != "ok":
+        raise ValueError("incomplete instrument inventory")
+    names = {c.rows[k]["symbol"]: rev for k, rev in universe(c).items()}
+    excluded = {
+        s: "unsupported_identifier"
+        for s in names
+        if not re.fullmatch("[A-Z0-9]{2,20}USDT", s)
+    }
+    selected = sorted(names.keys() - excluded.keys())
+    snapshot = capture(feed, selected, millis, key)
+    members = {}
+    for s in selected:
+        try:
+            item = environment(
+                snapshot, [dict(symbol=s, revision=names[s], ask="1")], managed_cap=None
+            )["members"][s]
+            validate_environment(item)
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError):
+            excluded[s] = "unsupported_or_changed_specification"
+            continue
+        members[s] = item
+    if len(members) < 10:
+        raise ValueError("insufficient catalog")
+    env = {"members": members}
+    plan = {
+        "mode": "paper_catalog_only",
+        "order_rights": False,
+        "bybit_linear_perpetual": sorted(members),
+        "excluded": excluded,
+        "environment": digest(env),
+        "ranking": "live",
+        "version": VERSION,
+    }
+    check = validate_snapshot(snapshot, env, sorted(members), digest(plan), millis, key)
+    return dict(plan=plan, capture=snapshot, environment=env, screen_check=check)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -351,7 +395,24 @@ if __name__ == "__main__":
     parser.add_argument("--dynamic", action="store_true")
     parser.add_argument("--expanded-stress", action="store_true")
     parser.add_argument("--persistent-depth", action="store_true")
+    parser.add_argument("--catalog", action="store_true")
     args = parser.parse_args()
+    if args.catalog:
+        if args.dynamic or args.expanded_stress or args.persistent_depth:
+            parser.error("Use catalog independently of historical basket options")
+        args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
+        with vps1() as feed:
+            data = catalog(feed, args.key_file.read_bytes().strip())
+        for name, record in data.items():
+            (args.output / (name + ".json")).write_text(
+                json.dumps(record, sort_keys=True)
+            )
+        print(
+            "Draft only",
+            len(data["plan"]["bybit_linear_perpetual"]),
+            digest(data["plan"]),
+        )
+        raise SystemExit(0)
     if args.persistent_depth and not args.dynamic:
         parser.error("persistent depth requires dynamic discovery")
     prepare(

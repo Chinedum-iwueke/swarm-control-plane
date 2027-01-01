@@ -164,6 +164,13 @@ def card(db, row, pins):
             if log
             else [],
             "coverage_ms": log.at_ms if log else None,
+            "findings": as_of.get("findings") or [],
+            "used_findings": (last.get("answer") or {}).get("used_findings", [])
+            if last
+            else [],
+            "exclusions": dict(Counter((log.event.get("skipped") or {}).values()))
+            if log
+            else {},
             "discovery": {
                 k: v
                 for k, v in (log.event.get("discovery") or {}).items()
@@ -227,6 +234,42 @@ def card(db, row, pins):
     )
     data["state"] = classify(data)
     return data
+
+
+@router.get("/surveillance")
+def surveillance(db: DB):
+    entry, frame = arm_a.latest_frame(db)
+    now = pilot.millis()
+    rows = []
+    for row in frame.rows:
+        if row.product != "linear_usdt_perpetual" or row.status != "Trading":
+            continue
+        quote = row.quote
+        rows.append(
+            dict(
+                symbol=row.symbol,
+                stream=row.stream,
+                reason=row.reason,
+                tick_lag_ms=frame.as_of - row.stream_ms if row.stream_ms else None,
+                quote_lag_ms=frame.as_of - quote.exchange_time if quote else None,
+                history=row.research.model_dump(mode="json") if row.research else None,
+            )
+        )
+    return dict(
+        receipt=entry.digest,
+        as_of=frame.as_of,
+        age_ms=now - frame.as_of,
+        order_rights=False,
+        catalysts=frame.catalysts,
+        supported=len(rows),
+        subscribed=sum(x["stream"] == "subscribed" for x in rows),
+        fresh=sum(x["stream"] == "subscribed" and x["reason"] == "fresh" for x in rows),
+        stale=sum(x["reason"] == "stale" for x in rows),
+        missing=sum(
+            x["stream"] != "subscribed" or x["quote_lag_ms"] is None for x in rows
+        ),
+        rows=rows,
+    )
 
 
 @router.get("/fleet")

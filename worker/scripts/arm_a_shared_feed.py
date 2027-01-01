@@ -6,7 +6,9 @@ import threading
 import time
 from pathlib import Path
 
-from arm_a_coverage import run, vps1
+from arm_a_coverage import refresh, run, vps1
+from bt.institutional.arm_a_surveillance import observe
+from bt.institutional.arm_a_history import History
 from arm_a_supervisor import now, pinned_commit, write
 from bt.institutional import arm_a_competency as competency
 
@@ -31,19 +33,45 @@ def main():
     symbols = sorted(
         set(filter(None, os.getenv("ARM_A_SHARED_SYMBOLS", "").split(",")))
     )
-    if dynamic == bool(symbols) or len(symbols) > 100:
-        raise ValueError("Choose discovery only or 1–100 pinned symbols")
+    wide = os.environ.get("ARM_A_SURVEILLANCE") == "1"
+    if (
+        (not wide and dynamic == bool(symbols))
+        or (wide and dynamic and symbols)
+        or len(symbols) > (2048 if wide else 100)
+    ):
+        raise ValueError("Select a discovery or approved surveillance configuration")
     key = Path(os.environ["ARM_A_SIGNING_KEY_FILE"]).read_bytes().strip()
     commit = pinned_commit()
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if not dynamic:
+        if symbols:
             threading.Thread(
                 target=collect_specs,
                 args=(path.with_suffix(".specs"), symbols, key),
                 daemon=True,
             ).start()
         with vps1() as tunnel:
+            if wide:
+                history = History(path.with_suffix(".history.sqlite"))
+                try:
+                    return observe(
+                        tunnel,
+                        refresh,
+                        key,
+                        commit,
+                        lambda frame: write(path, frame),
+                        history=history,
+                        event_db=path.with_suffix(".events.sqlite")
+                        if os.getenv("ARM_A_EVENT_SOURCES")
+                        else None,
+                        sources=tuple(
+                            filter(
+                                None, os.getenv("ARM_A_EVENT_SOURCES", "").split(",")
+                            )
+                        ),
+                    )
+                finally:
+                    history.close()
             run(
                 tunnel,
                 key,

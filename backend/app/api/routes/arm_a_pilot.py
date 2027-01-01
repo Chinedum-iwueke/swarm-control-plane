@@ -289,6 +289,19 @@ def calls(db, m):
     return count
 
 
+def observation_status(db, m):
+    if not getattr(m.terms.experiment, "observation", None):
+        return {}
+    log = db.scalar(
+        select(AttentionLog)
+        .where(AttentionLog.agent_id == m.agent_id, AttentionLog.mandate == m.digest())
+        .order_by(AttentionLog.revision.desc())
+        .limit(1)
+    )
+    state = log.state if log else {}
+    return {"board": state.get("board", {}), "last_scan": state.get("last_scan")}
+
+
 def snapshot(db, m):
     with store() as con:
         s = state(con, m.digest())
@@ -303,6 +316,7 @@ def snapshot(db, m):
         .limit(1)
     )
     return s | {
+        **observation_status(db, m),
         "mandate": m.digest(),
         "identity": m.registration.identity,
         "model": m.terms.model_version,
@@ -364,6 +378,7 @@ def heartbeat(body: Health, db: DB, digest: str = Depends(worker)):
 
     return {
         **periodic(db, m),
+        **observation_status(db, m),
         "action": s["action"],
         "revision": s["revision"],
         "active": valid(db, m),

@@ -47,9 +47,29 @@ class Venue(Contract):
         return {k: v for k, v in handler(self).items() if v is not None}
 
 
+class Investigation(Contract):
+    listing: Listing
+    method: Literal[
+        "structure", "relative", "positioning", "liquidity", "volatility", "execution"
+    ]
+    seconds: Literal[10, 30, 60, 300, 900, 3600, 14400, 86400]
+
+
+class Finding(Contract):
+    request: Investigation
+    version: Literal["arm-a-study/1"]
+    id: Digest
+    receipt: Digest
+    at: Millis
+    within_mandate: bool = Field(strict=True)
+    order_rights: Literal[False]
+    result: dict[str, str | int | bool | None] = Field(max_length=12)
+
+
 class Reserve(Contract):
+    findings: list[Finding] | None = Field(default=None, max_length=4)
     margin_book: dict | None = None
-    eligible_listings: tuple[Listing, ...] | None = Field(default=None, max_length=100)
+    eligible_listings: tuple[Listing, ...] | None = Field(default=None, max_length=2048)
     spec_validation: Digest | None = None
     qualification: Digest | None = None
     qualified_until: Millis | None = None
@@ -67,9 +87,9 @@ class Reserve(Contract):
     as_of_ms: Millis
     reconciled: bool = Field(strict=True)
     equity_cents: Natural
-    positions: dict[Listing, Signed] = Field(max_length=100)
+    positions: dict[Listing, Signed] = Field(max_length=200)
     orders: list[WorkingOrder] = Field(max_length=100)
-    rules: dict[Listing, Venue] = Field(min_length=1, max_length=100)
+    rules: dict[Listing, Venue] = Field(min_length=1, max_length=2048)
     remaining_exposure_cents: Natural
     remaining_daily_loss_cents: Natural
     remaining_total_loss_cents: Natural
@@ -228,3 +248,52 @@ class Debate(Contract):
     original: ExperimentalAnswer
     review: Objection
     final: Reconsidered
+
+
+class Condition(Contract):
+    metric: Literal[
+        "bid",
+        "ask",
+        "markPrice",
+        "mid",
+        "move_60_bp",
+        "open_interest",
+        "depth_usdt",
+        "spread_bp",
+        "basis_bp",
+        "funding_bp",
+        "imbalance",
+        "time",
+    ]
+    op: Literal["gte", "lte"]
+    threshold: str = Field(pattern=r"^-?[0-9]{1,18}(?:\.[0-9]{1,18})?$")
+
+
+class Idea(Contract):
+    id: str = Field(pattern=r"^[a-z0-9_-]{1,32}$")
+    listing: Listing
+    state: Literal["watching", "cancelled", "invalidated", "closed"]
+    kind: Literal["opportunity", "invalidation", "scheduled"]
+    thesis: Note
+    reassessment: Note
+    ttl_seconds: int = Field(strict=True, ge=30, le=2592000)
+    conditions: list[Condition] = Field(max_length=4)
+
+
+class ResearchAnswer(ExperimentalAnswer):
+    failure_scenario: Note
+    alternative_scenario: Note
+    investigations: list[Investigation] = Field(max_length=4)
+    used_findings: list[Digest] = Field(max_length=4)
+    watch_updates: list[Idea] = Field(max_length=5)
+
+
+class ResearchRevision(ResearchAnswer):
+    disposition: Literal["maintain", "revise"]
+    response: Note
+
+
+class ResearchDebate(Contract):
+    original: ResearchAnswer
+    review: Objection
+    final: ResearchRevision
