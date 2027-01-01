@@ -426,7 +426,7 @@ def test_dashboard_refresh_preserves_research_scroll_position(
         script = client.get("/static/app.js").text
 
     assert "function navigate(view, { resetScroll = true } = {})" in script
-    assert 'if (resetScroll) window.scrollTo({ top: 0, behavior: "smooth" });' in script
+    assert 'if (resetScroll) window.scrollTo({ top: 0, behavior: workspaceScrollBehavior() });' in script
     assert "navigate(state.activeView, { resetScroll: false });" in script
 
 

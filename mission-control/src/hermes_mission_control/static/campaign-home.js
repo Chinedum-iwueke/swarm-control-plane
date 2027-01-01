@@ -169,6 +169,7 @@ function render(s){
       <small data-state="${esc(v)}">${esc(humanize(v))} · ${esc(t.number)}</small><strong>${esc(t.title)}</strong></button>
       ${t.agent_id?`<button data-keep="a${t.id}" data-person="${esc(t.agent_id)}">${esc(agentName(d,t.agent_id))} ↗</button>`:""}
       ${!t.agent_id&&t.terminal?`<button data-keep="a${t.id}" data-person="${esc(t.terminal.agent_id)}">Attempt ${esc(t.attempt)} · ${esc(agentName(d,t.terminal.agent_id))} ↗</button>`:""}
+      <button data-keep="f${t.id}" data-follow="task:${t.id}">Follow</button>
       <button data-keep="t${t.id}" data-institution-task="${t.id}">Task ↗</button></article>`;
   }).join("")||"No bound work.");
   paint(find(".home-decisions"),decisions.map(r=>`<article><button data-keep="j${r.event_id}" data-choice="${r.event_id}">

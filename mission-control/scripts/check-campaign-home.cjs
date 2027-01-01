@@ -67,6 +67,8 @@ function snapshot(i){
     await page.evaluate(()=>{InstitutionTelemetry.loopState=window.savedState;window.dispatchEvent(new Event("institution.timeline-state"));});
     await board.getByText("Liquidity after market open").waitFor();
     assert.match(await board.locator(".home-work").innerText(),/Attempt 1 · Evidence analyst/i);
+    assert.deepEqual(await board.locator(".home-work [data-follow]").evaluateAll(buttons=>buttons.map(b=>b.dataset.follow)),
+      snapshot(1).tasks.map(t=>"task:"+t.id));
     assert.equal(await board.locator("svg path").count(),5);
     await board.getByText(/Verified Running/).waitFor();
     await queue.locator("details summary").click();

@@ -520,11 +520,16 @@ document.getElementById("copilot-form").addEventListener("submit", async (event)
 
 document.getElementById("global-search-input").addEventListener("input", renderGlobalSearch);
 
+function workspaceScrollBehavior() {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+}
+
 function navigate(view, { resetScroll = true } = {}) {
   if (!allowedViews.has(view)) return;
   if (view !== "work") stopWorkStream();
   if(view!=="command")window.stopCampaignHome?.();
   if(view!=="autonomy")window.stopCampaignLoop?.();
+  if(state.activeView!==view)document.dispatchEvent(new Event("institution.workspace-change"));
   state.activeView = view;
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
   document.querySelectorAll(".view").forEach((item) => item.classList.toggle("active", item.id === view));
@@ -536,7 +541,7 @@ function navigate(view, { resetScroll = true } = {}) {
   renderActiveView();
   if (view === "approvals") void refreshResearchInbox();
   else researchInbox = null;
-  if (resetScroll) window.scrollTo({ top: 0, behavior: "smooth" });
+  if (resetScroll) window.scrollTo({ top: 0, behavior: workspaceScrollBehavior() });
   if (view === "work" && !state.demo) loadConversations();
   if (["workflows", "autonomy", "command"].includes(view) && state.dashboard) void loadWorkflows({ silent: true });
   if (view === "execution" && !state.venueEvents) loadVenueEvents();
@@ -923,7 +928,7 @@ function renderConversationWork({ revealLatest = false } = {}) {
   const latest = items.findLast((item) => item.label !== "Telegram delivery") || items.at(-1);
   updateButton.hidden = !latest;
   updateButton.textContent = latest ? `Work · ${latest.label} · ${humanize(latest.state || latest.category || "update")}${state.conversationPendingUpdates ? " · " + state.conversationPendingUpdates + " new" : ""}  ›` : "";
-  if (revealLatest) progress.lastElementChild?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (revealLatest) progress.lastElementChild?.scrollIntoView({ block: "nearest", behavior: workspaceScrollBehavior() });
   evidence.innerHTML = (workspace.artifacts || []).length ? workspace.artifacts.map((artifact) => `
     <button class="conversation-evidence-item" type="button" data-work-artifact="${escapeHtml(artifact.id)}">
       <span><strong>${escapeHtml(artifact.name)}</strong><small>${escapeHtml(humanize(artifact.artifact_type))} · ${formatBytes(artifact.size_bytes)}</small></span>
@@ -1192,6 +1197,8 @@ function startOverviewEvents() {
     document.dispatchEvent(new CustomEvent('institution.transport', {detail:'connected'}));
     state.overviewReconnectAttempts = 0;
     state.overviewPollingFallback = false;
+    renderConnectionStatus();
+    renderSnapshotAge();
   };
   source.addEventListener("overview.changed", event => {
     if (state.overviewEventSource !== source) return;
@@ -1218,6 +1225,8 @@ function startOverviewEvents() {
     source.close();
     state.overviewEventSource = null;
     state.overviewPollingFallback = true;
+    renderConnectionStatus();
+    renderSnapshotAge();
     document.dispatchEvent(new CustomEvent('institution.transport', {detail:'disconnected'}));
     scheduleOverviewReconnect();
   };

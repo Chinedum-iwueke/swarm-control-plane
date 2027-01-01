@@ -206,7 +206,7 @@ async function jumpToLibraryPosition(unit, position) {
     renderLibraryReader();
   }
   const marker = unit === "page" ? "P" : "L";
-  document.getElementById(`source-${marker}${position}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.getElementById(`source-${marker}${position}`)?.scrollIntoView({ behavior: workspaceScrollBehavior(), block: "start" });
   updateLibrarySourceUrl(reader.kind, reader.id, `${marker}${position}`);
 }
 
@@ -228,7 +228,7 @@ async function findInLibraryDocument(event) {
   renderLibraryDocument();
   const matches = [...document.querySelectorAll(".source-line")].filter((line) => line.textContent.toLowerCase().includes(query.toLowerCase()));
   document.getElementById("library-find-status").textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}`;
-  matches[0]?.scrollIntoView({ behavior: "smooth", block: "center" });
+  matches[0]?.scrollIntoView({ behavior: workspaceScrollBehavior(), block: "center" });
 }
 
 function highlightLibraryText(value, query) {

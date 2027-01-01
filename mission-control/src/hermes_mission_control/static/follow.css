@@ -27,3 +27,13 @@
   .follow-player input {order:-1;flex-basis:100%}
   #follow-panel summary span {display:block;margin:4px 0}
 }
+#follow-panel summary {line-height:1.6;padding:3px 0}
+#follow-panel:not([open]) {padding-block:7px;border-left:3px solid var(--red)}
+#follow-panel summary strong {font-weight:600;font-variant-numeric:tabular-nums}
+#follow-panel :is(summary,button,input,select):focus-visible {outline:2px solid var(--red);outline-offset:2px}
+#follow-panel [data-do=previous] {color:var(--red);background:var(--canvas)}
+.follow-grid article,.follow-list {overscroll-behavior:contain}
+.follow-list {max-height:480px;overflow:auto;padding:4px}
+@media(pointer:coarse){
+  #follow-panel :is(summary,button,select),#home-campaign .home-work button {min-height:44px}
+}

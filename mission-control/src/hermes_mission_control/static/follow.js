@@ -7,6 +7,7 @@ root.style.scrollMarginTop="84px";root.id="follow-panel";root.hidden=true;
 document.getElementById("demo-banner").after(root);
 root.innerHTML=`<summary><strong></strong><span role="status"></span></summary>
   <div class="follow-tools">
+    <button data-do="previous" hidden></button>
     <label>Shared timeline <select></select></label>
     <button data-do="live">Return to live</button>
     <button data-do="reload">Reload</button><button data-do="stop">Stop following</button>
@@ -30,6 +31,24 @@ const journal=e=>telemetry.journalRow(e);
 const sources={agent:["tasks","knowledge"],task:["tasks","knowledge","approvals"],object:["knowledge"]};
 const alive=s=>s===session&&!document.hidden&&!state.demo&&!telemetry.loopState().paused;
 let session;
+// Retain only identifiers in memory. A return always rechecks the current access boundary.
+const trail=[];
+function updateTrail(){
+  const button=control("previous"),last=trail.at(-1);
+  button.hidden=!last;
+  const [kind,id]=(last||"").split(":");
+  button.textContent=last?"← "+(kind==="object"?"evidence":kind)+" · "+id.slice(0,8):"";
+}
+function clearTrail(){trail.length=0;updateTrail();}
+control("previous").onclick=()=>{
+  const target=trail.pop();
+  if(target){updateTrail();reset(target);find("summary").focus();}
+};
+document.addEventListener("institution.workspace-change",()=>{
+  if(!session)return;
+  pause(session);
+  root.open=false;
+});
 
 function pause(s){
   clearInterval(s.play);s.play=null;
@@ -58,13 +77,18 @@ function reset(target){
 }
 export function start(target){
   if(state.demo||!/^(agent|task|object):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(target))return;
+  if(session&&!session.failed&&session.target!==target){
+    trail.push(session.target);
+    if(trail.length>8)trail.shift();
+    updateTrail();
+  }
   closeInspector();root.hidden=false;root.open=true;
   reset(target);
   find("summary").focus({preventScroll:true});
   root.scrollIntoView({block:"start"});
 }
 function stop(){
-  discard();root.hidden=true;
+  clearTrail();discard();root.hidden=true;
   if(shared.value!=="live")setWindow("live");
 }
 function setWindow(mode){
@@ -74,7 +98,7 @@ function setWindow(mode){
 function unavailable(s,reason){
   if(s!==session)return;
   const {target,live}=s;
-  discard();session={target,mode:shared.value,held:false,failed:true};
+  clearTrail();discard();session={target,mode:shared.value,held:false,failed:true};
   message(reason);
   const failed=session;
   if(live)failed.timer=setTimeout(()=>{if(alive(failed))reset(target);},10000);
@@ -240,13 +264,14 @@ function sync(){
 }
 window.addEventListener("institution.timeline-state",sync);
 window.addEventListener("institution.access-change",event=>{
+  clearTrail();
   const s=session;
   if(s&&!s.failed&&(!event.detail||sources[s.kind].some(k=>event.detail[k]?.state==="not_authorized")))
     unavailable(s,"Access or cursor changed · history cleared");
 });
 document.addEventListener("visibilitychange",sync);
 document.addEventListener("institution.transport",event=>{
-  if(session&&event.detail==="reset")reset(session.target);
+  if(session&&event.detail==="reset"){clearTrail();reset(session.target);}
 });
 document.addEventListener("institution.changed",()=>{
   const s=session;

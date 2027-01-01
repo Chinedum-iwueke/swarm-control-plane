@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8">
+<title>Mission Control · Synthetic atlas benchmark</title>
+<link rel="stylesheet" href="/static/knowledge-atlas.css">
+<style>body{max-width:960px;margin:auto;font:16px system-ui;color:#372d27;background:#faf8f2}</style>
+<h2>Mission Control · Synthetic atlas benchmark</h2>
+<p role="status">Keep this tab visible during the 300-frame test.</p>
+<section class="atlas-figure"><small class="atlas-engine"></small>
+<div class="atlas-field"><div class="atlas-topology"></div><canvas class="atlas-ink"></canvas></div></section>
+<script type="module">
+import {layout} from "/static/atlas-layout.js";
+import {mountMap} from "/static/atlas-map.js";
+window.humanize=s=>s.replaceAll("_"," ");
+window.truncate=(s,n)=>s.slice(0,n);
+const groups=Array.from({length:10},(_,i)=>({type:"community_"+i,count:200}));
+const nodes=Array.from({length:2000},(_,i)=>({id:String(i),object_type:groups[i%10].type}));
+const bridges=Array.from({length:32},(_,i)=>({source:groups[i%10].type,
+  target:groups[(i+1+Math.floor(i/10))%10].type,predicate:"supports",count:40+i}));
+const scene=layout({nodes,groups,edges:[],mode:"overview"});
+const map=mountMap(document.querySelector("section"),scene,{nodes,communities:groups,bridges},"overview",()=>{},()=>{});
+const times=[],frame=()=>new Promise(requestAnimationFrame);
+let hidden=false;
+for(let i=0;i<331;i++){
+  map.highlight(Math.floor(i/12)%10);
+  const t=await frame();
+  if(i>=30){times.push(t);hidden||=document.hidden;}
+}
+const intervals=times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b);
+const result={fps:+(300000/(times[300]-times[0])).toFixed(2),p95ms:+intervals[284].toFixed(2),
+  over25ms:intervals.filter(t=>t>25).length,hidden,dpr:devicePixelRatio,width:document.querySelector("canvas").clientWidth,
+  engine:document.querySelector(".atlas-engine").textContent};
+document.querySelector("p").textContent="Finished · "+JSON.stringify(result);
+map.dispose();
+sessionStorage.setItem("atlas",JSON.stringify(result));
+location.replace(location.pathname+"?demo=1");
+</script>
