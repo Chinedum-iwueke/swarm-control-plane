@@ -397,7 +397,13 @@ def latest_frame(db: Session, receipt: str | None = None):
     )
     if not record:
         raise HTTPException(409, "Missing market receipt")
-    document = dict(record.receipt)
+    from app.services.arm_a_registry import resolve
+
+    try:
+        evidence = resolve(record, entry.signature)
+    except ValueError as exc:
+        raise HTTPException(409, "Market archive unavailable") from exc
+    document = dict(evidence)
     if (
         document.pop("receipt_digest", None) != entry.digest
         or _digest(document) != entry.digest
@@ -408,7 +414,7 @@ def latest_frame(db: Session, receipt: str | None = None):
     try:
         frame = verify_frame(
             QuantitativeReceiptCreate(
-                receipt=record.receipt,
+                receipt=evidence,
                 signature=entry.signature,
                 registered_by=record.registered_by,
             )

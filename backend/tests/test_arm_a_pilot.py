@@ -69,6 +69,7 @@ def test_pause_resume_stop_and_late_retries(configured):
     "bad",
     [
         {"halt": "loss"},
+        {"public_storage": {"ok": False}},
         {"watchdog": False},
         {"journal": False},
         {"competency_ok": False},

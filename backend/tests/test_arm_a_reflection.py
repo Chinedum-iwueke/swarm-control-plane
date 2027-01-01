@@ -110,3 +110,42 @@ def test_protected_links_fail_closed_after_revocation():
     history.environment = "shadow"
     db.scalar = lambda query: None
     assert links(db, r, review) is None
+
+
+def test_retention_queue_independent_and_scoped(monkeypatch):
+    from app.api.routes import arm_a_reflection as api
+    from datetime import UTC, datetime
+
+    agent = uuid4()
+    db = SimpleNamespace(
+        get=lambda *a: SimpleNamespace(
+            contract={"terms": {"end": "2020-01-01T00:00:00Z"}}
+        )
+    )
+    queue = []
+    monkeypatch.setattr(api, "scope", lambda *a: queue)
+    monkeypatch.setattr(api, "authorize", lambda *a: None)
+    monkeypatch.setattr(api.arm_a, "now_utc", lambda: datetime(2027, 1, 1, tzinfo=UTC))
+    assert api.work(agent, "m", "signature", db) == []
+    assert api.work(agent, "m", "signature", db, True)["retire"]
+    row = {
+        "state": "pending",
+        "job": {"phase": "horizon"},
+        "current": None,
+        "previous": None,
+        "input_digest": "r",
+    }
+    queue.append(row)
+    assert api.work(agent, "m", "signature", db) == []
+    response = api.work(agent, "m", "signature", db, True)
+    assert response["agent"] == str(agent) and not response["retire"]
+    assert response["work"][0]["capture_only"]
+    row.update(state="late")
+    assert not api.work(agent, "m", "signature", db, True)["work"][0]["capture_only"]
+    row.update(
+        tracking=True,
+        state="quarantined",
+        current={"body": {"report": {"unresolved": []}}},
+    )
+    assert api.work(agent, "m", "signature", db, True)["work"][0]["tracking"]
+    assert api.work(agent, "m", "signature", db, True)["work"][0]["capture_only"]

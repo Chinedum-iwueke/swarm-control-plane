@@ -449,7 +449,12 @@ def test_burst_quiet_rotation_latency_and_budget():
 @pytest.mark.skipif(
     not os.environ.get("ARM_A_OBSERVATION"), reason="Optional VPS1 observation replay"
 )
-def test_live_observation_publisher(coverage_db, client, monkeypatch):
+@pytest.mark.parametrize("external", [False, True])
+def test_live_observation_publisher(
+    coverage_db, client, monkeypatch, tmp_path, external
+):
+    if external:
+        monkeypatch.setenv("ARM_A_EVIDENCE_FILE", str(tmp_path / "public.sqlite"))
     import json
 
     from app.api.routes.quantitative_receipts import router
@@ -479,6 +484,37 @@ def test_live_observation_publisher(coverage_db, client, monkeypatch):
     assert summary["receipt"] == digest
     assert summary["counts_at_observation"]["linear_usdt_perpetual"]["subscribed"] > 0
     assert summary["snapshot_expired"]  # fixture clock is 2030
+    if external:
+        import sqlite3
+        from contextlib import closing
+        from app.models.quantitative_receipt import QuantitativeProducerReceipt
+        from sqlalchemy import select
+
+        with Session(coverage_db) as db:
+            saved = db.scalar(
+                select(QuantitativeProducerReceipt).where(
+                    QuantitativeProducerReceipt.receipt_digest == digest
+                )
+            )
+            assert (
+                saved.receipt["ref"] == digest and len(json.dumps(saved.receipt)) < 400
+            )
+            url = "/v1/research/quantitative-receipts/" + str(saved.id)
+        assert client.get(url).json()["receipt"] == frame["receipt"]
+        with closing(sqlite3.connect(tmp_path / "public.sqlite")) as vault, vault:
+            assert vault.execute("SELECT count(*) FROM signed_frames").fetchone() == (
+                1,
+            )
+            vault.execute("UPDATE signed_frames SET body=x'55'")
+        assert client.get(url).status_code == 409
+        assert client.get("/v1/arm-a/coverage").status_code == 409
+        assert (
+            client.post(
+                "/v1/research/quantitative-receipts",
+                json={**frame, "registered_by": "arm-a-coverage"},
+            ).status_code
+            == 409
+        )
 
 
 @pytest.mark.skipif(

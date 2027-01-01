@@ -138,7 +138,7 @@ def census(approval, rows, now):
             for e in events
             if e["decision_id"] == ident and e["observed_ms"] <= due
         ]
-        yield make(
+        horizon = make(
             "horizon",
             ident,
             start,
@@ -148,6 +148,10 @@ def census(approval, rows, now):
             disposition=disposition,
             **fields,
         )
+        # Storage-only routing metadata, excluded from the job digest.
+        if opening is not None:
+            horizon["tracking"] = True
+        yield horizon
     zone = ZoneInfo(terms["reporting_timezone"])
     day = datetime.fromisoformat(terms["start"].replace("Z", "+00:00")).astimezone(zone)
     end = datetime.fromisoformat(terms["end"].replace("Z", "+00:00")).astimezone(zone)

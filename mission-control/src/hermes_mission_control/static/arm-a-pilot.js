@@ -4,6 +4,11 @@
   if (!root) return;
   // Keep the stop controls in the shell. Mount the roster and review panels around them.
   root.querySelector("[data-pilot=stop]").parentElement.insertAdjacentHTML("beforebegin", `
+    <details id="paper-storage">
+      <summary>Evidence storage · <span id="paper-space">Waiting for telemetry</span></summary>
+      <div id="paper-volumes"></div>
+      <p class="heading-context">The 30-day estimate uses recent writes. It excludes private ledgers and other services. Decisions pause under storage pressure. Protection stays active.</p>
+    </details>
     <details id="paper-market">
       <summary>Perpetual market coverage and history</summary>
       <button type="button" class="secondary" id="paper-read-market">Read latest signed snapshot</button>
@@ -310,7 +315,26 @@
       area.append(button);
     }catch(e){area.textContent="Readiness unavailable. "+e.message;}
   };
+  function volumes(data) {
+    const fmt=x=>Number.isFinite(x)?(x/2**30).toFixed(2)+" GiB":"unknown";
+    const panel=el("volumes");
+    panel.replaceChildren();
+    const observations=data.agents.filter(x=>x.online&&x.health?.public_storage).map(x=>x.health.public_storage);
+    const vm1=observations.sort((a,b)=>Number(a.ok)-Number(b.ok)||(b.last||0)-(a.last||0))[0];
+    const vm2=data.storage?.enabled?data.storage:null;
+    let warning=false,blocked=false;
+    for(const [name,s] of [["VM1 shared market archive",vm1],["VM2 registered evidence",vm2]]){
+      if(!s){panel.append(node("p",name+" · no current telemetry"));continue;}
+      const available=Math.min(s.limit-s.used,s.free-s.floor);
+      const pressure=s.forecast!=null&&s.forecast>s.used+available;
+      warning ||= pressure;
+      blocked ||= !s.ok;
+      panel.append(node("p",name+" · "+(s.ok?"Within limits":"Storage blocked")+" · "+fmt(s.used)+" of "+fmt(s.limit)+" · free "+fmt(s.free)+" · reserve "+fmt(s.floor)+" · 30-day estimate "+(s.forecast==null?"insufficient history":fmt(s.forecast))+(pressure?" · projected shortfall":"")));
+    }
+    el("space").textContent=blocked?"Blocked":warning?"Projected shortfall":!vm1||!vm2?"Incomplete telemetry":"Within limits";
+  }
   function render(data) {
+    volumes(data);
     const a = data.aggregate;
     el("total").textContent = [data.agents.length+"/6 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" risk vetoes",a.pending+" reviews"].join(" · ");
     if(a.activity?.finishes!=null)el("total").textContent+=" · "+a.activity.valid+" valid decisions · "+a.activity.launches+" recorded Codex starts · "+a.activity.fills+" fills · "+a.activity.closes+" closes";
@@ -438,6 +462,7 @@
       if (generation===version && data.mode==="paper_only") render(data);
     } catch {
       if(generation!==version)return;
+      volumes({agents:[]});
       el("state").textContent="VM2 disconnected · last snapshot unverified";
       activity(null);
       el("health").replaceChildren();

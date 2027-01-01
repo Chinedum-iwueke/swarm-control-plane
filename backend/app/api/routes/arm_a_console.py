@@ -310,6 +310,7 @@ def fleet(db: DB):
         totals.update(agent.get("activity", {}).get("counts", {}))
     return {
         "mode": "paper_only",
+        "storage": pilot.arm_a_registry.status(),
         "agents": agents,
         "aggregate": {
             "activity": dict(totals),

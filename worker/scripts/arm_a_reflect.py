@@ -1,5 +1,6 @@
 """Read-only VM1 paper observer. Its only outbound writes are assessments."""
 
+import arm_a_storage as storage
 import gzip
 import hmac
 import json
@@ -26,6 +27,9 @@ def initialize(db):
         listing TEXT, stamp INTEGER, ref TEXT, sample TEXT, proof TEXT,
         PRIMARY KEY(listing, stamp, ref)
     );
+    CREATE TABLE IF NOT EXISTS segments(
+        decision TEXT, first INTEGER, last INTEGER, body BLOB, proof TEXT,
+        PRIMARY KEY(decision,first));
     CREATE TABLE IF NOT EXISTS spool(token TEXT PRIMARY KEY, payload TEXT);
     """)
 
@@ -38,6 +42,15 @@ def capture(db, path, key, commit):
     frame = verify_frame(packet, key, commit)
     # Archive only authenticated subscribed quotes, never a full discovery
     # universe per tick. Bind each extract to the original receipt and build.
+    if storage.enabled():
+        # Collector already saved one verified projection for the whole fleet.
+        if not storage.archive().contains_sample(
+            packet["receipt"]["receipt_digest"], frame["as_of"]
+        ):
+            raise ValueError("unarchived reflection sample")
+        from bt.institutional.arm_a_archive import quotes
+
+        return {listing: ms for listing, _, ms, _ in quotes(frame)}
     observed = {}
     with db:
         for row in frame["rows"]:
@@ -77,9 +90,43 @@ def heartbeat(root, kind, mandate, **fields):
     tmp.replace(path)
 
 
+def preserve(db, archive, job, key, commit, until):
+    """Only the decision's listing enters the private cache. Resume at a committed segment."""
+    from bt.institutional.arm_a_archive import pack
+
+    name = job["answer"]["listing"]
+    decision = job["decision_id"]
+    last = db.execute(
+        "SELECT max(last) FROM segments WHERE decision=?", (decision,)
+    ).fetchone()[0]
+    start = job["start"] if last is None else last + 1
+    while start <= until:
+        stop = min(until, start + 299999)
+        points = list(archive.points(name, start, stop))
+        proof = mac(
+            key,
+            digest(
+                ["reflection-segment-v1", commit, decision, name, start, stop, points]
+            ),
+        )
+        with db:
+            db.execute(
+                "INSERT INTO segments VALUES(?,?,?,?,?)",
+                (
+                    decision,
+                    start,
+                    stop,
+                    pack(json.dumps(points, separators=(",", ":")).encode()),
+                    proof,
+                ),
+            )
+        start = stop + 1
+
+
 def observations(db, job, key, commit):
     if job["phase"] == "daily":
         return
+    seen = set()
     for raw, proof in db.execute(
         "SELECT sample,proof FROM points WHERE listing=? AND stamp BETWEEN ? AND ?",
         (job["answer"]["listing"], job["start"], job["due"]),
@@ -87,7 +134,42 @@ def observations(db, job, key, commit):
         point = json.loads(raw)
         if not hmac.compare_digest(proof, mac(key, digest([VERSION, commit, point]))):
             raise ValueError("invalid cached market evidence")
+        seen.add(point["frame"])
         yield point
+    if not job.get("decision_id"):
+        return
+    decision = job["decision_id"]
+    name = job["answer"]["listing"]
+    cursor = job["start"]
+    for start, stop, body, proof in db.execute(
+        "SELECT first,last,body,proof FROM segments WHERE decision=? AND first<=? ORDER BY first",
+        (decision, job["due"]),
+    ):
+        from bt.institutional.arm_a_archive import unpack
+
+        points = json.loads(unpack(body))
+        if cursor != start or not hmac.compare_digest(
+            proof,
+            mac(
+                key,
+                digest(
+                    [
+                        "reflection-segment-v1",
+                        commit,
+                        decision,
+                        name,
+                        start,
+                        stop,
+                        points,
+                    ]
+                ),
+            ),
+        ):
+            raise ValueError("broken assessment path")
+        cursor = stop + 1
+        for point in points:
+            if point["frame"] not in seen and point["as_of"] <= job["due"]:
+                yield point
 
 
 def reconcile(book, events):
@@ -136,7 +218,34 @@ def cycle(client, db, agent, mandate, key, feed, commit, book):
                 db.execute("DELETE FROM spool WHERE token=?", (token,))
 
     drain()
-    work = client.get(endpoint, headers=headers("work", {})).raise_for_status().json()
+    archive = storage.archive() if storage.enabled() else None
+    if archive:
+        checkpoint = archive.status()["last"]
+        if checkpoint is None:
+            raise ValueError("empty reflection archive")
+        reader = mac(key, digest(["reader-v1", agent, mandate]))
+        archive.acknowledge(reader, 0)
+    work = (
+        client.get(
+            endpoint + ("&paths=true" if archive else ""),
+            headers=headers("work", {"paths": True} if archive else {}),
+        )
+        .raise_for_status()
+        .json()
+    )
+    if archive:
+        if (
+            not isinstance(work, dict)
+            or work.get("agent") != agent
+            or work.get("mandate") != mandate
+            or not isinstance(work.get("work"), list)
+            or type(work.get("retire")) is not bool
+        ):
+            raise ValueError("unbound observation queue")
+        retire = work["retire"]
+        work = work["work"]
+        if retire and work:
+            raise ValueError("pending reflection evidence")
     for item in work:
         j = item["job"]
         if (
@@ -146,8 +255,20 @@ def cycle(client, db, agent, mandate, key, feed, commit, book):
             or digest(j) != item["input_digest"]
         ):
             raise ValueError("unbound reflection job")
+        if archive and j["phase"] != "daily":
+            preserve(
+                db,
+                archive,
+                j,
+                feed,
+                commit,
+                checkpoint if item["tracking"] else min(checkpoint, j["due"]),
+            )
+            if item["capture_only"]:
+                continue
         if (
-            item.get("terminal_only")
+            not archive
+            and item.get("terminal_only")
             and not db.execute(
                 "SELECT 1 FROM points WHERE listing=? AND stamp BETWEEN ? AND ? LIMIT 1",
                 (j["answer"]["listing"], j["due"] - j["age"], j["due"]),
@@ -185,6 +306,12 @@ def cycle(client, db, agent, mandate, key, feed, commit, book):
                 (digest(body), json.dumps(body)),
             )
     drain()
+    if archive and healthy:
+        if retire:
+            with closing(archive.connect()) as shared, shared:
+                shared.execute("DELETE FROM readers WHERE id=?", (reader,))
+        else:
+            archive.acknowledge(reader, checkpoint)
     return healthy
 
 

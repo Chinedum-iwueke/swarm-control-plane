@@ -26,6 +26,22 @@ router = APIRouter(
 )
 
 
+def response(db, record):
+    data = QuantitativeReceiptResponse.model_validate(record)
+    if record.milestone == "ARM-A-002" and "archive" in record.receipt:
+        from app.models.arm_a import MarketFrame
+        from app.services.arm_a_registry import resolve
+
+        entry = db.get(MarketFrame, record.receipt_digest)
+        try:
+            data = data.model_copy(
+                update={"receipt": resolve(record, entry.signature if entry else None)}
+            )
+        except ValueError as exc:
+            raise HTTPException(409, "Market archive unavailable") from exc
+    return data
+
+
 @router.post("", response_model=QuantitativeReceiptResponse, status_code=201)
 def create_receipt(
     payload: QuantitativeReceiptCreate, db: Annotated[Session, Depends(get_db)]
@@ -34,7 +50,7 @@ def create_receipt(
         record = register_receipt(db, payload)
         db.commit()
         db.refresh(record)
-        return QuantitativeReceiptResponse.model_validate(record)
+        return response(db, record)
     except QuantitativeReceiptConflict as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -68,4 +84,4 @@ def get_receipt(receipt_id: UUID, db: Annotated[Session, Depends(get_db)]):
     record = db.get(QuantitativeProducerReceipt, receipt_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Quantitative receipt not found.")
-    return QuantitativeReceiptResponse.model_validate(record)
+    return response(db, record)

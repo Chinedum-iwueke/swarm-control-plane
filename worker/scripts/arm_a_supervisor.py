@@ -3,6 +3,8 @@
 Each role is a separate supervised process. No private exchange adapter.
 """
 
+import arm_a_storage as storage
+import sqlite3
 import fcntl
 import gzip
 import json
@@ -167,6 +169,8 @@ def wake_available(status, limit):
 def remember(frame):
     ref = frame["receipt"]["receipt_digest"]
     if frame["receipt"]["milestone"] == "ARM-A-002":
+        if storage.enabled():
+            return storage.archive().put(frame, pin=True)
         path = ARCHIVE / (ref + ".json.gz")
         # Only public signed frames are deduplicated. Private receipts, risk,
         # account state and decision spools remain in the individual book.
@@ -195,17 +199,39 @@ def remember(frame):
 
 
 def archived_frame(ref):
+    from bt.institutional.receipt import is_sha256
+
+    if not is_sha256(ref):
+        if (
+            not storage.enabled()
+            and isinstance(ref, str)
+            and ref.isalnum()
+            and len(ref) <= 64
+        ):
+            return read(ARCHIVE / (ref + ".json"))
+        raise ValueError("invalid public reference")
+    if storage.enabled():
+        try:
+            return storage.archive().read(ref)
+        except FileNotFoundError:
+            pass  # Legacy gzip or emergency capture.
     path = ARCHIVE / (ref + ".json.gz")
     shared = os.getenv("ARM_A_PUBLIC_ARCHIVE")
     if not path.exists() and shared:
-        from bt.institutional.receipt import is_sha256
-
-        if not is_sha256(ref):
-            raise ValueError("invalid public reference")
         path = Path(shared) / ref[:2] / path.name
-    if path.exists():
-        return json.loads(gzip.decompress(path.read_bytes()))
-    return read(ARCHIVE / (ref + ".json"))
+    packet = (
+        json.loads(gzip.decompress(path.read_bytes()))
+        if path.exists()
+        else read(ARCHIVE / (ref + ".json"))
+    )
+    if storage.enabled():
+        from bt.institutional.arm_a_risk import verify_frame
+
+        vault = storage.archive()
+        verify_frame(packet, vault.key, vault.commit)
+        if packet["receipt"]["receipt_digest"] != ref:
+            raise ValueError("misbound legacy frame")
+    return packet
 
 
 def feed_stamp(book, state, frame, listing):
@@ -386,8 +412,21 @@ def watch(book):
                 key = FRAME.stat().st_mtime_ns
                 if key != last:
                     frame = read(FRAME)
-                    remember(frame)
-                    last = key
+                    try:
+                        remember(frame)
+                    except (OSError, ValueError, sqlite3.Error, ImportError):
+                        # The independent watchdog must still see the market.
+                        h["quota_ok"] = False
+                        try:
+                            from bt.institutional.receipt import is_sha256
+
+                            ref = frame["receipt"]["receipt_digest"]
+                            if is_sha256(ref):
+                                write(ARCHIVE / (ref + ".json"), frame)
+                        except OSError:
+                            pass
+                    else:
+                        last = key
             except (OSError, ValueError):
                 frame = None
             pause_cancel = (
@@ -1245,8 +1284,11 @@ class Runner:
                         if f.suffix != ".tmp"
                     )
                     last_size_check = now()
+                public_storage = storage.status()
                 space = (
-                    shutil.disk_usage(".").free >= 20 * 1024**3 and used < archive_limit
+                    (public_storage is None or public_storage["ok"])
+                    and shutil.disk_usage(".").free >= 20 * 1024**3
+                    and used < archive_limit
                 )
                 halted = state["halt"] or ("manual_stop" if STOP.exists() else "")
                 if (
@@ -1259,6 +1301,11 @@ class Runner:
                     "heartbeat",
                     {
                         "mandate": self.book.mandate,
+                        **(
+                            {"public_storage": public_storage}
+                            if public_storage is not None
+                            else {}
+                        ),
                         "stamp": now(),
                         "revision": s.get("revision", 0),
                         **qualification_health(self.book),

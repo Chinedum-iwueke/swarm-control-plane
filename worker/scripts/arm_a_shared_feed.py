@@ -1,5 +1,7 @@
 """Single VM1 public collector for dynamic discovery or pinned paper universes."""
 
+import arm_a_storage as storage
+import sqlite3
 import fcntl
 import multiprocessing
 import os
@@ -26,7 +28,15 @@ def _build(stamp, inventory, commit, key):
     # Preserve the parent cutoff across queueing and serialisation delays.
     inventory.clock = lambda: stamp
     _history.record(inventory)
-    return coverage_receipt(inventory, commit, key)
+    packet = coverage_receipt(inventory, commit, key)
+    if storage.enabled():
+        try:
+            storage.observe(packet)
+        except (ValueError, OSError, sqlite3.Error, ImportError) as exc:
+            # Keep publishing fresh protection quotes. Missing archive receipts
+            # must block the observer and new entries independently.
+            print("public retention unavailable", type(exc).__name__, flush=True)
+    return packet
 
 
 class HistoryWorker:

@@ -98,19 +98,43 @@ def scope(db, agent_id, mandate):
 
 
 @router.get("/session/reflections")
-def work(agent_id: UUID, mandate: Digest, signature: Signature, db: arm_a.Database):
-    authorize(agent_id, mandate, "work", {}, signature)
-    return [
-        {k: item[k] for k in ("job", "input_digest", "previous")}
-        | {"terminal_only": bool(item["current"])}
-        for item in scope(db, agent_id, mandate)
-        if item["state"] in ("missing", "late", "failed")
-        or (
-            item["current"]
-            and "missing terminal quote"
-            in item["current"]["body"]["report"]["unresolved"]
+def work(
+    agent_id: UUID,
+    mandate: Digest,
+    signature: Signature,
+    db: arm_a.Database,
+    paths: bool = False,
+):
+    authorize(agent_id, mandate, "work", {"paths": True} if paths else {}, signature)
+    batch = []
+    for item in scope(db, agent_id, mandate):
+        current = item["current"]
+        repair = (
+            current
+            and "missing terminal quote" in current["body"]["report"]["unresolved"]
         )
-    ]
+        due = item["state"] in ("missing", "late", "failed") or repair
+        tracking = bool(item.get("tracking"))
+        pending = item["state"] == "pending" and item["job"]["phase"] != "daily"
+        if due or (paths and (tracking or pending)):
+            row = {k: item[k] for k in ("job", "input_digest", "previous")}
+            row["terminal_only"] = bool(current)
+            if paths:
+                row.update(tracking=tracking, capture_only=not due)
+            batch.append(row)
+    if not paths:
+        return batch
+    from datetime import datetime
+
+    end = datetime.fromisoformat(
+        db.get(Approval, mandate).contract["terms"]["end"].replace("Z", "+00:00")
+    )
+    return {
+        "agent": str(agent_id),
+        "mandate": mandate,
+        "work": batch,
+        "retire": not batch and arm_a.now_utc() >= end,
+    }
 
 
 def links(db, r, review):

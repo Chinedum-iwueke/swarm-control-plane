@@ -36,6 +36,7 @@ agents[0].endowment=500000;
 agents[0].one_step={objective:"Daily profit",progress:{days:1},rules:["Static floor"],breaches:[{time:1000,rule:"daily_loss"}],reviews:[],inactivity_ms:123456,
   days:[{date_ms:0,net:100,credited:100,qualified:true,blocked:[{time:500,listing:"BTC",reason:"low_cap"}],
   trades:[{time:200,decision:"b",review:{state:"late",assessment:"Recheck costs"}}],decisions:[{time:100,why_now:"Entry reason <img src=x>"}]}]};
+agents[0].health.public_storage={ok:true,limit:2**30,used:1,forecast:2**31,free:2**35,floor:0};
 window.confirm=()=>true;
 const intervals=[];
 window.setInterval=(fn,ms)=>intervals.push(fn);
@@ -90,6 +91,7 @@ const wait=()=>new Promise(r=>setTimeout(r,40));
   for(const value of ["Static floor","5000 USDT initial","daily loss","blocked · BTC","Recheck costs","Entry reason","5 recorded Codex starts","1 critic starts","HTTP 409","drift","246","2 proposals without a trace","Finishes without launch telemetry · 1"]){
     if(!document.querySelector("#paper-activity").textContent.includes(value))throw Error("activity "+value);
   }
+  if(!document.querySelector("#paper-volumes").textContent.includes("projected shortfall"))throw Error("archive forecast");
   if(!document.querySelector("#paper-health").textContent.includes("Valid until"))throw Error("specification health");
   document.querySelector("#paper-policies").open=true;
   await wait();

@@ -954,6 +954,20 @@ def register_receipt(
             QuantitativeProducerReceipt.receipt_digest == receipt_digest
         )
     )
+    if receipt["milestone"] == "ARM-A-002":
+        from app.services import arm_a_registry
+        import sqlite3
+
+        try:
+            if existing:
+                if arm_a_registry.resolve(existing, payload.signature) != receipt:
+                    raise ValueError("different evidence")
+            else:
+                document = arm_a_registry.store(receipt)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise QuantitativeReceiptConflict("Market evidence unavailable") from exc
+    else:
+        document = receipt
     if existing:
         return existing
     record = QuantitativeProducerReceipt(
@@ -964,7 +978,7 @@ def register_receipt(
         dataset_digest=receipt["dataset_digest"],
         result_digest=receipt["result_digest"],
         receipt_digest=receipt_digest,
-        receipt=receipt,
+        receipt=document,
         registered_by=payload.registered_by,
     )
     db.add(record)

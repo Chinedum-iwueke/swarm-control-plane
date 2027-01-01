@@ -5,7 +5,7 @@ import hmac
 import io
 import json
 import os
-import shutil
+from app.services import arm_a_registry
 import sqlite3
 import time
 import zlib
@@ -164,7 +164,19 @@ class Command(Contract):
     action: Literal["start", "pause", "drain", "stop"]
 
 
+class PublicStorage(Contract):
+    ok: bool = Field(strict=True)
+    used: int | None = Field(default=None, ge=0)
+    free: int | None = Field(default=None, ge=0)
+    floor: int | None = Field(default=None, ge=0)
+    limit: int | None = Field(default=None, gt=0)
+    last: int | None = None
+    oldest_reader: int | None = None
+    forecast: int | None = Field(default=None, ge=0)
+
+
 class Health(Contract):
+    public_storage: PublicStorage | None = None
     competency_ok: bool | None = Field(default=None, strict=True)
     specs_until: int | None = Field(default=None, strict=True, ge=0)
     mandate: Digest
@@ -245,6 +257,8 @@ def transition(con, cmd, active):
         raise HTTPException(409, "Emergency stop is latched for this mandate")
     if cmd.action == "start" and (
         not active
+        or not arm_a_registry.status()["ok"]
+        or not (s["health"].get("public_storage") or {"ok": True})["ok"]
         or not s["online"]
         or s["health"].get("halt")
         or s["health"].get("competency_ok") is False
@@ -416,7 +430,7 @@ def heartbeat(body: Health, db: DB, digest: str = Depends(worker)):
         "active": valid(db, m),
         "capacity": capacity(db),
         "calls": calls(db, m),
-        "storage": shutil.disk_usage("/").free >= 20 * 1024**3,
+        "storage": arm_a_registry.status()["ok"],
     }
 
 
@@ -426,6 +440,8 @@ def running(db, m):
     h = s["health"]
     if not (
         valid(db, m)
+        and arm_a_registry.status()["ok"]
+        and (h.get("public_storage") or {"ok": True})["ok"]
         and s["online"]
         and s["action"] == "start"
         and h.get("revision") == s["revision"]
