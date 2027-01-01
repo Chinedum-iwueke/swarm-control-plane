@@ -248,6 +248,20 @@ def execution(agent_id: UUID, body: Packet, db: arm_a.Database):
             .limit(1)
         )
         before = last.record["execution"] if last else None
+        if mandate.continuation or db.scalar(
+            select(Approval).where(
+                Approval.agent_id == agent_id, Approval.parent == approval.digest
+            )
+        ):
+            check(arm_a.current(db, agent_id) == approval)
+        if not last and mandate.continuation:
+            from app.services.arm_a_lineage import last_execution
+
+            before = last_execution(db, agent_id, e.portfolio)
+            check(
+                (before or {}).get("event_id", "0" * 64) == mandate.continuation.event
+                and (before or {}).get("sequence", 0) == mandate.continuation.sequence
+            )
         multi = bool(mandate.terms.experiment and mandate.terms.experiment.positions)
         check(bool(e.book) == multi and (e.side is not None) == multi)
         switch = False

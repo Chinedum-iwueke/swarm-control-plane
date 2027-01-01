@@ -296,6 +296,11 @@
     }
     const s=current, h=s?.health||{}, age=s?.now_ms-h.quote_ms;
     activity(s);
+    if(s?.lineage){
+      const l=s.lineage;
+      el("activity").append(node("h3","Continued account · carried through event "+l.sequence),
+        node("p","Prior mandate "+l.parent+" · checkpoint "+l.event),node("pre",JSON.stringify(l.latest,null,2)));
+    }
     if(s?.board){
       const board=s.board,panel=el("activity");
       panel.append(node("h3","Opportunity board · "+(board.count||0)+" extra reviews"));

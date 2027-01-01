@@ -187,6 +187,26 @@ def test_three_paper_mandates_and_control_builder(
     race(registry, plans, client, monkeypatch, start)
     monkeypatch.setattr(arm_a, "now_utc", lambda: start + timedelta(days=31))
     assert len(client.get(BASE).json()) == 3
+    renewal = deepcopy(terms)
+    from datetime import datetime
+
+    for k in ("start", "end"):
+        renewal[k] = (
+            datetime.fromisoformat(terms[k].replace("Z", "+00:00")) + timedelta(days=32)
+        ).isoformat()
+    result = client.post(base + "/preview", json=renewal)
+    assert result.status_code == 200, result.text
+    next_draft = result.json()
+    assert next_draft["proposal"]["continuation"]["parent"] == mandate
+    assert next_draft["proposal"]["continuation"]["sequence"] == 0
+    record_pass(client, monkeypatch, tmp_path, agent, renewal)
+    for _ in range(2):
+        result = client.post(base + "/confirm", json=next_draft)
+        assert result.status_code == 201, result.text
+    reset = deepcopy(renewal)
+    reset["paper_risk"]["portfolio"] = str(uuid4())
+    new = client.post(base + "/preview", json=reset).json()
+    assert client.post(base + "/confirm", json=new).status_code == 409
 
 
 def test_vm1_onboarding_transport_before_mandate(

@@ -368,7 +368,17 @@ class Objective(Contract):
         return self
 
 
+class Continuation(Contract):
+    parent: Digest
+    event: Digest
+    sequence: int = Field(strict=True, ge=0)
+    account: Digest
+
+
 class Mandate(Contract):
+    continuation: Continuation | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     version: Literal["arm-a-001/v1"] = "arm-a-001/v1"
     agent_id: UUID
     registration: Registration

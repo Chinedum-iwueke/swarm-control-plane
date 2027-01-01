@@ -131,6 +131,67 @@ def roster(db: Database):
     ]
 
 
+def checkpoint(db, head, terms, now):
+    from decimal import Decimal
+    from app.schemas.arm_a import Continuation
+
+    if not head or not terms.experiment:
+        return None
+    prior = Mandate.model_validate(head.contract)
+    old = prior.terms
+    if not old.experiment or old.paper_risk.portfolio != terms.paper_risk.portfolio:
+        return None
+    if (
+        head.digest != prior.digest()
+        or old.end > now
+        or terms.start < old.end
+        or old.experiment.cohort != terms.experiment.cohort
+        or (old.experiment.positions and not terms.experiment.positions)
+        or any(x.policy and x.policy.pool for x in (old.experiment, terms.experiment))
+    ):
+        raise HTTPException(
+            409, "Require expired matching book without an outstanding shared pool"
+        )
+    from app.services.arm_a_lineage import last_execution
+
+    state = last_execution(db, head.agent_id, old.paper_risk.portfolio) or {}
+    if state and (
+        Decimal(state["remaining"])
+        or Decimal(state["quantity"])
+        or state.get("book", {}).get("legs")
+        or state["halt"]
+    ):
+        raise HTTPException(409, "Prior watchdog retains open exposure or halt")
+    pending = select(RiskEvent).where(
+        RiskEvent.agent_id == head.agent_id,
+        RiskEvent.projection["mandate"].as_string() == head.digest,
+        RiskEvent.projection["status"].as_string() == "reserved",
+    )
+    for risk in db.scalars(pending):
+        if not db.scalar(
+            select(DecisionEvent)
+            .where(
+                DecisionEvent.agent_id == head.agent_id,
+                DecisionEvent.kind == "execution",
+                DecisionEvent.record["execution"]["risk"].as_string() == risk.receipt,
+            )
+            .limit(1)
+        ):
+            raise HTTPException(409, "Reconcile outstanding reservation")
+    return Continuation(
+        parent=head.digest,
+        event=state.get("event_id", "0" * 64),
+        sequence=state.get("sequence", 0),
+        account=_digest(
+            [
+                str(head.agent_id),
+                prior.registration.model_dump(),
+                str(old.paper_risk.portfolio),
+            ]
+        ),
+    )
+
+
 @router.post("/{agent_id}/preview")
 def preview(agent_id: UUID, body: Objective, db: Database) -> Confirmation:
     row = db.get(Standby, agent_id)
@@ -140,12 +201,19 @@ def preview(agent_id: UUID, body: Objective, db: Database) -> Confirmation:
         raise HTTPException(422, "Mandate already expired")
     head = current(db, agent_id)
     try:
+        carry = checkpoint(db, head, body, now_utc())
         proposal = Mandate(
+            continuation=carry,
             agent_id=agent_id,
             registration=Registration.model_validate(row, from_attributes=True),
             previous=head.digest if head else None,
             terms=body,
-            interpretation=Mandate.interpret(body),
+            interpretation=Mandate.interpret(body)
+            + (
+                f" Continue the same account at event {carry.event}, sequence {carry.sequence}. Preserve all capital, costs, rule history and drawdown."
+                if carry
+                else ""
+            ),
         )
     except ValidationError as exc:
         raise HTTPException(422, exc.errors()[0]["msg"]) from exc
@@ -157,6 +225,20 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
     # Lock all slots in a fixed order. Two different agents cannot
     # race a portfolio binding or the default single pilot window.
     list(db.scalars(select(Standby).order_by(Standby.slot).with_for_update()))
+    existing = db.get(Approval, body.digest)
+    if (
+        existing
+        and existing.agent_id == agent_id
+        and existing.contract == body.proposal.model_dump(mode="json")
+        and body.proposal.continuation
+    ):
+        if current(db, agent_id) != existing:
+            raise HTTPException(409, "Superseded renewal")
+        return {
+            "digest": body.digest,
+            "approved_at": existing.approved_at,
+            "status": "standby",
+        }
     expected = preview(agent_id, body.proposal.terms, db)
     if body != expected:
         raise HTTPException(409, "Changed proposal or stale digest. Preview again.")
@@ -197,7 +279,13 @@ def confirm(agent_id: UUID, body: Confirmation, db: Database):
             and terms.paper_risk
             and prior.paper_risk.portfolio == terms.paper_risk.portfolio
         ):
-            raise HTTPException(409, "Virtual book already bound")
+            if not (
+                expected.proposal.continuation
+                and old.agent_id == agent_id
+                and prior.end <= approved_at
+            ):
+                raise HTTPException(409, "Virtual book already bound")
+            continue
         if (
             prior.experiment
             and prior.experiment.cohort in ("self_managed", "hyro_one_step")

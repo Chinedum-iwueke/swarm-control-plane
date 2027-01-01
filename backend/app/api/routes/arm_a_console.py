@@ -96,6 +96,23 @@ def card(db, row, pins):
     m = Mandate.model_validate(approval.contract)
     if m.agent_id != row.id or m.digest() != approval.digest:
         raise HTTPException(409, "Mandate integrity failure")
+    if m.continuation:
+        from app.services.arm_a_lineage import last_execution
+
+        ledger = last_execution(db, row.id, m.terms.paper_risk.portfolio) or {}
+        basic["lineage"] = {
+            **m.continuation.model_dump(),
+            "latest": pick(
+                ledger,
+                "fees",
+                "funding",
+                "net",
+                "realized",
+                "peak",
+                "sequence",
+                "event_id",
+            ),
+        }
     t = m.terms
     digest = approval.digest
     s = pilot.snapshot(db, m)
