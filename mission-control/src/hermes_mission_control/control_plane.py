@@ -43,6 +43,7 @@ class ControlPlaneClient:
             transport=transport,
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
         )
+        self._telemetry_slots = asyncio.Semaphore(2)
         self._campaign_links = {}
         self._past_mandates = {}
         self._mandate_head = None
@@ -224,6 +225,29 @@ class ControlPlaneClient:
             await self.dashboard()
         return self.projection.read(self._dashboard_cache, since)
 
+    async def _telemetry_read(self, resource: str, **kwargs) -> dict:
+        # The API shares two database reader slots across snapshots, replay
+        # and the SSE dispatcher. A window change can request all three at once.
+        try:
+            await asyncio.wait_for(self._telemetry_slots.acquire(), timeout=5)
+        except asyncio.TimeoutError as exc:
+            raise ControlPlaneError("Telemetry queue full", status_code=503) from exc
+        try:
+            for delay in (0, 0.15, 0.45):
+                if delay:
+                    await asyncio.sleep(delay)
+                try:
+                    return await self._request(
+                        "GET", f"/v1/mission-control/telemetry/{resource}", **kwargs
+                    )
+                except ControlPlaneError as exc:
+                    if exc.status_code != 503 or "reader capacity reached" not in str(exc):
+                        raise
+                    if delay == 0.45:
+                        raise
+        finally:
+            self._telemetry_slots.release()
+
     async def poll_changes(self) -> dict:
         """Single upstream replay reader shared by all local overview subscribers."""
         projection = self.projection
@@ -231,9 +255,8 @@ class ControlPlaneClient:
         keys = set()
         try:
             for _ in range(4):
-                page = await self._request(
-                    "GET",
-                    "/v1/mission-control/telemetry/changes",
+                page = await self._telemetry_read(
+                    "changes",
                     params={"cursor": cursor} if cursor else {},
                 )
                 if page["status"] not in {"ok", "reset"}:
@@ -252,9 +275,7 @@ class ControlPlaneClient:
                     break
             else:
                 # A slow client must not accumulate an unbounded catch-up queue.
-                page = await self._request(
-                    "GET", "/v1/mission-control/telemetry/changes"
-                )
+                page = await self._telemetry_read("changes")
                 keys = None
             next_cursor = page["cursor"]
             if not isinstance(next_cursor, str) or not next_cursor:
@@ -741,7 +762,7 @@ class ControlPlaneClient:
         )
 
     async def telemetry_snapshot(self) -> dict[str, Any]:
-        return await self._request("GET", "/v1/mission-control/telemetry/snapshot")
+        return await self._telemetry_read("snapshot")
 
     async def telemetry_events(self, *, window="live", cursor=None, follow=None) -> dict[str, Any]:
         params = {"window": window}
@@ -749,9 +770,7 @@ class ControlPlaneClient:
             params["follow"] = follow
         if cursor:
             params["cursor"] = cursor
-        return await self._request(
-            "GET", "/v1/mission-control/telemetry/events", params=params
-        )
+        return await self._telemetry_read("events", params=params)
 
     async def research_context_pack(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request(

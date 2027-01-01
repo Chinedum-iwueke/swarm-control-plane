@@ -76,3 +76,36 @@ def test_follow_proxy_propagates_expired_cursor(settings):
         response = client.get("/api/telemetry/events?cursor=expired")
         assert response.status_code == 409
         assert response.json()["detail"] == "Telemetry replay reset required"
+
+
+def test_follow_and_dispatcher_share_two_upstream_slots(settings):
+    import asyncio
+
+    current = peak = calls = 0
+
+    async def upstream(request):
+        nonlocal current, peak, calls
+        calls += 1
+        current += 1
+        peak = max(peak, current)
+        await asyncio.sleep(0.01)
+        current -= 1
+        if calls == 2 and request.url.path.endswith("/snapshot"):
+            return httpx.Response(503, json={"detail": "Telemetry reader capacity reached; retry later"})
+        return httpx.Response(200, json={"ok": True})
+
+    async def verify():
+        api = ControlPlaneClient(settings, transport=httpx.MockTransport(upstream))
+        try:
+            rows = await asyncio.gather(
+                api.telemetry_snapshot(),
+                api.telemetry_events(window="7d"),
+                api.telemetry_events(window="7d", follow="task:" + str(uuid4())),
+                api._telemetry_read("changes"),
+            )
+            assert all(row["ok"] for row in rows)
+            assert peak == 2 and calls == 5
+        finally:
+            await api.close()
+
+    asyncio.run(verify())
