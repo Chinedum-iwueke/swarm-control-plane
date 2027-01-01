@@ -1,6 +1,8 @@
 """Revision-bound overview of the authorized projection. No raw evidence payloads."""
 
 from datetime import UTC, datetime
+from threading import Lock
+from time import monotonic
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -64,7 +66,47 @@ def _bridges(db, visible, access, at):
     ]
 
 
-def atlas(
+_overview_lock = Lock()
+_overview = None
+
+
+def atlas(db, access, *, kind=None, project=None, q=None, after=None, revision=None):
+    # Cache only the default, revision-checked PostgreSQL overview. Never reuse
+    # it for another access scope or across an edge validity transition.
+    global _overview
+    if (
+        any((kind, project, q, after, revision))
+        or db.get_bind().dialect.name != "postgresql"
+    ):
+        return _read(
+            db, access, kind=kind, project=project, q=q, after=after, revision=revision
+        )
+    if not _overview_lock.acquire(timeout=12):
+        raise HTTPException(503, "Atlas overview is being refreshed")
+    try:
+        db.execute(text("SET LOCAL statement_timeout = 3500"))
+        key = (
+            db.get_bind(),
+            access.max_access_class,
+            frozenset(access.projects),
+            _revision(db),
+        )
+        if _overview and _overview[0] == key and monotonic() < _overview[1]:
+            return {**_overview[2], "observed_at": datetime.now(UTC)}
+        result = _read(db, access, revision=key[-1])
+        timed = db.scalar(
+            select(Edge.edge_id)
+            .where(or_(Edge.valid_from.is_not(None), Edge.valid_until.is_not(None)))
+            .limit(1)
+        )
+        if timed is None:
+            _overview = (key, monotonic() + 120, result)
+        return result
+    finally:
+        _overview_lock.release()
+
+
+def _read(
     db,
     access,
     *,
@@ -99,19 +141,38 @@ def atlas(
         .group_by(visible.c.object_type)
         .order_by(visible.c.object_type)
     ).all()
+    pg = db.get_bind().dialect.name == "postgresql"
+    if overview and pg:
+        # Full-corpus authorization checks span three joins for each edge.
+        db.execute(text("SET LOCAL statement_timeout = 12000"))
     bridges = _bridges(db, visible, access, at) if overview else []
+    if overview and pg:
+        db.execute(text("SET LOCAL statement_timeout = 6000"))
     # Round-robin representation keeps rare decisions beside high-volume sources.
     stmt = base.with_only_columns(Node)
     if after:
         stmt = stmt.where(Node.object_id > after)
-    if overview:
-        stmt = stmt.order_by(
-            func.row_number().over(
-                partition_by=Node.object_type, order_by=Node.object_id
-            )
-        )
     limit = 2000 if overview else 500
-    records = db.scalars(stmt.order_by(Node.object_id).limit(limit + 1)).all()
+    if overview:
+        # Sort identifiers and types only. Load labels for the visible page.
+        ids = db.scalars(
+            base.with_only_columns(Node.object_id)
+            .order_by(
+                func.row_number().over(
+                    partition_by=Node.object_type, order_by=Node.object_id
+                ),
+                Node.object_id,
+            )
+            .limit(limit + 1)
+        ).all()
+        by_id = {
+            n.object_id: n for n in db.scalars(stmt.where(Node.object_id.in_(ids)))
+        }
+        if len(by_id) != len(ids):
+            raise HTTPException(409, "Atlas revision changed during read")
+        records = [by_id[key] for key in ids]
+    else:
+        records = db.scalars(stmt.order_by(Node.object_id).limit(limit + 1)).all()
     if _revision(db) != current:
         raise HTTPException(409, "Atlas revision changed during read")
     return {

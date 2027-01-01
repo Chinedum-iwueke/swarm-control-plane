@@ -63,3 +63,16 @@ def test_follow_proxy_binds_entity_and_no_cache(settings):
         )
         assert response.json() == {"follow": target}
         assert response.headers["cache-control"] == "no-store"
+
+
+def test_follow_proxy_propagates_expired_cursor(settings):
+    def upstream(request):
+        if request.url.path.endswith("/telemetry/events"):
+            return httpx.Response(409, json={"detail": "Expired"})
+        return httpx.Response(200, json={})
+
+    api = ControlPlaneClient(settings, transport=httpx.MockTransport(upstream))
+    with TestClient(create_app(settings, control_plane=api)) as client:
+        response = client.get("/api/telemetry/events?cursor=expired")
+        assert response.status_code == 409
+        assert response.json()["detail"] == "Telemetry replay reset required"

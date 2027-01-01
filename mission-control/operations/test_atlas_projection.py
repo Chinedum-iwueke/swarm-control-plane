@@ -77,6 +77,11 @@ def test_atlas_scope_and_epoch():
             f"Atlas overview for 25k fixture in {time.monotonic() - started:.3f} seconds"
         )
         assert len(result["nodes"]) == 2000
+        assert atlas(db, access)["nodes"] == result["nodes"]
+        outside = EvidenceAccessContext(
+            actor="test", projects=frozenset({"other"}), max_access_class="internal"
+        )
+        assert not atlas(db, outside)["nodes"]
         assert result["communities"] == [
             {"type": "claim", "count": 24998},
             {"type": "decision", "count": 1},

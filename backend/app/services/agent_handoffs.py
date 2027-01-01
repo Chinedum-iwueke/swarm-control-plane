@@ -1,6 +1,7 @@
 """Join explicit director transfers to a completion and a specific receiving lease."""
 
 from collections import defaultdict
+from uuid import UUID
 
 from sqlalchemy import String, cast, select
 from sqlalchemy.orm import aliased
@@ -28,6 +29,28 @@ def bind_handoffs(db, rows, events):
     if not leases:
         return
     # Only join within the already authorized recipient project, cycle and mandate.
+    # Resolve only the origins explicitly named by this page. A cast of every
+    # task UUID to text in a many-way join defeats the task and event indexes.
+    targets = {str(row.task_id) for row, _ in leases}
+    transfers = db.execute(
+        select(Transfer.id, Transfer.payload["previous_task"].as_string())
+        .where(
+            Transfer.payload["task_id"].as_string().in_(targets),
+            Transfer.event_type.in_(STAGES),
+            Transfer.actor == "alpha-continuous-director",
+        )
+        .limit(129)
+    ).all()
+    if len(transfers) > 128:
+        return
+    origins = {}
+    for key, previous in transfers:
+        try:
+            origins[key] = UUID(str(previous))
+        except ValueError:
+            continue
+    if not origins:
+        return
     source = aliased(Task)
     query = (
         select(
@@ -51,6 +74,9 @@ def bind_handoffs(db, rows, events):
         .join(TaskEvent, TaskEvent.task_id == source.id)
         .where(
             Task.id.in_({row.task_id for row, _ in leases}),
+            Transfer.id.in_(origins),
+            source.id.in_(set(origins.values())),
+            TaskEvent.task_id.in_(set(origins.values())),
             Transfer.event_type.in_(STAGES),
             Transfer.actor == "alpha-continuous-director",
             source.project == Task.project,

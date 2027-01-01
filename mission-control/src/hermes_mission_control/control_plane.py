@@ -1302,7 +1302,8 @@ class ControlPlaneClient:
             return response.json()
         detail = _safe_detail(response)
         raise ControlPlaneError(
-            f"Control plane returned HTTP {response.status_code}: {detail}"
+            f"Control plane returned HTTP {response.status_code}: {detail}",
+            status_code=response.status_code,
         )
 
     async def _optional_collection(self, path: str) -> list[dict[str, Any]]:

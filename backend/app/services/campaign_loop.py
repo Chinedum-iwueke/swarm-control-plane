@@ -187,7 +187,14 @@ def campaign_loop(db, campaign_id, digest, before=None, task_before=None):
     )
     if task_before is not None:
         tasks = tasks.where(TaskEvent.id < task_before)
-    records = db.execute(tasks.order_by(TaskEvent.id.desc()).limit(TASK_PAGE + 1)).all()
+    # Resolve campaign membership before taking the most recent events.
+    # Otherwise LIMIT can drive a backward scan across the entire task log.
+    bound = tasks.cte("bound_activity").prefix_with(
+        "MATERIALIZED", dialect="postgresql"
+    )
+    records = db.execute(
+        select(bound).order_by(bound.c.id.desc()).limit(TASK_PAGE + 1)
+    ).all()
     activity = []
     for r in records[:TASK_PAGE]:
         if r.ref not in (None, str(campaign_id)) or r.binding not in (None, digest):

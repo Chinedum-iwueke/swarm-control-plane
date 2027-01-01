@@ -737,7 +737,12 @@ def create_app(
 
     @app.get("/api/arm-a/status")
     async def paper_status():
-        return await client.paper_pilot()
+        try:
+            return await client.paper_pilot()
+        except ControlPlaneError as exc:
+            if exc.status_code == 409:
+                raise HTTPException(409, "No default paper mandate available. Select a fleet account.") from exc
+            raise
 
     @app.post("/api/arm-a/command", dependencies=[Depends(_mutation_intent)])
     async def paper_command(payload: dict):
