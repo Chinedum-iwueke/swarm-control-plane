@@ -1,0 +1,29 @@
+#follow-panel {margin:0 0 18px;scroll-margin-top:84px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;font:14px/1.45 "IBM Plex Sans",sans-serif;overflow-wrap:anywhere;min-width:0}
+#follow-panel [hidden],#follow-panel[hidden] {display:none!important}
+#follow-panel summary {cursor:pointer}
+#follow-panel summary span {margin-left:12px;color:var(--muted)}
+#follow-panel :is(button,select) {font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:6px 10px;cursor:pointer}
+#follow-panel button:disabled {opacity:.48;cursor:default}
+#follow-panel button:enabled:hover {border-color:var(--red)}
+.follow-tools,.follow-player,.follow-links {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.follow-tools label {margin-right:auto}
+.follow-player input {min-width:90px;flex:1;accent-color:var(--red)}
+#follow-panel :is(small,output,pre) {font:11px/1.45 "IBM Plex Mono",monospace;color:var(--muted);display:block}
+.follow-grid {display:grid;grid-template-columns:minmax(180px,30%) minmax(0,1fr);gap:16px;margin-top:12px}
+.follow-grid article {padding:14px;max-height:480px;overflow:auto;background:var(--canvas);border-radius:6px}
+.follow-grid h3 {font:400 30px/1.15 "Instrument Serif",Georgia,serif;margin:6px 0}
+.follow-grid h4 {margin:14px 0 6px}
+.follow-grid ol {margin:6px 0 12px;padding-left:18px}
+.follow-grid pre {white-space:pre-wrap}
+.follow-list {display:grid;gap:4px;align-content:start}
+#follow-panel .follow-list button {text-align:left}
+#follow-panel .follow-list [aria-current=true] {border-left:4px solid var(--red);background:var(--canvas)}
+#follow-panel button[data-do=live] {color:var(--red);font-weight:600}
+@media(max-width:840px){
+  #follow-panel {padding:10px}
+  .follow-grid {grid-template-columns:minmax(0,1fr)}
+  .follow-list {display:flex;overflow:auto}
+  .follow-list button {flex:0 0 165px}
+  .follow-player input {order:-1;flex-basis:100%}
+  #follow-panel summary span {display:block;margin:4px 0}
+}

@@ -6,6 +6,9 @@ Implementation and commissioning are separate; see Verification below.
 Observed results and remaining rollout gates are in the
 [2026-12-11 verification receipt](TELEMETRY_COMMISSIONING_20261211.md).
 
+The [MC-ALIVE-001 visual truth contract and coverage audit](docs/mc-alive-001/README.md)
+records the December 31 baseline and supersedes earlier UI motion assumptions.
+
 ## Source Inventory
 
 The existing architecture is PostgreSQL-backed durable logs plus HTTP read APIs.

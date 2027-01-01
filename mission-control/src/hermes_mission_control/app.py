@@ -35,6 +35,7 @@ from .assets import InterfaceCompression
 from .knowledge import KnowledgePolicyError, KnowledgeStore, LocalGraphQueryError
 from .models import (
     ApprovalDecision,
+    CampaignActivationDecision,
     ConversationCreateRequest,
     ConversationTransitionRequest,
     ConversationTurnRequest,
@@ -149,7 +150,7 @@ def create_app(
     @app.middleware("http")
     async def prevent_stale_interface_assets(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path in {"/", "/api/dashboard", "/api/research/inspection", "/api/hosted/summary"} or request.url.path.startswith("/static/"):
+        if request.url.path in {"/", "/api/dashboard", "/api/research/inspection", "/api/research/campaign-loop", "/api/research/campaign-home", "/api/hosted/summary"} or request.url.path.startswith(("/static/", "/api/telemetry/", "/api/decision-journal", "/api/knowledge/atlas")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -210,6 +211,23 @@ def create_app(
             "knowledge": store.stats(),
             "research_inbox": str(settings.research_inbox),
         }
+
+    @app.get("/api/approvals/research")
+    async def research_approvals() -> dict:
+        return await client.research_approvals()
+
+    @app.get("/api/approvals/campaigns/{campaign_id}")
+    async def campaign_review(campaign_id: UUID) -> dict:
+        return await client.campaign_review(str(campaign_id))
+
+    @app.post(
+        "/api/approvals/campaigns/{campaign_id}/activate",
+        dependencies=[Depends(_mutation_intent)],
+    )
+    async def activate_campaign(campaign_id: UUID, payload: CampaignActivationDecision) -> dict:
+        return await client.activate_campaign(
+            str(campaign_id), payload.expected_campaign_digest, payload.reason.strip()
+        )
 
     @app.get("/api/approvals/{approval_id:uuid}")
     async def approval_review(approval_id) -> dict:
@@ -321,6 +339,25 @@ def create_app(
     async def task_detail(task_id: str) -> dict:
         return await client.task_detail(task_id)
 
+    @app.get("/api/decision-journal")
+    async def decision_journal(
+        agent_id: Optional[UUID] = None,
+        task_id: Optional[UUID] = None,
+        before: Annotated[Optional[int], Query(gt=0, le=9223372036854775807)] = None,
+        limit: Annotated[int, Query(ge=1, le=25)] = 12,
+    ) -> dict:
+        params = {"limit": limit}
+        for key, value in (("agent_id", agent_id), ("task_id", task_id), ("before", before)):
+            if value is not None:
+                params[key] = str(value)
+        return await client.decision_journal(params)
+
+    @app.get("/api/decision-journal/{event_id}")
+    async def decision_detail(event_id: int) -> dict:
+        if not 0 < event_id <= 9223372036854775807:
+            raise HTTPException(404, "Journal source unavailable")
+        return await client.decision_detail(event_id)
+
     @app.get("/api/agents/{agent_id}/detail")
     async def agent_detail(
         agent_id: str,
@@ -372,6 +409,24 @@ def create_app(
     )
     async def retry_codex_auth(recovery_id: str, request: Request) -> dict:
         return await client.retry_codex_auth(recovery_id, await request.json())
+
+    @app.get("/api/research/campaign-home")
+    async def campaign_home(
+        campaign_id: UUID,
+        digest: Annotated[str, Query(pattern="^[a-f0-9]{64}$")],
+    ):
+        return await client.campaign_home(campaign_id=campaign_id, digest=digest)
+
+    @app.get("/api/research/campaign-loop")
+    async def campaign_loop(
+        campaign_id: UUID,
+        digest: Annotated[str, Query(pattern="^[a-f0-9]{64}$")],
+        before: int | None = Query(None, ge=2, le=2147483647),
+        task_before: int | None = Query(None, ge=1, le=9223372036854775807),
+    ):
+        return await client.campaign_loop(
+            campaign_id=campaign_id, digest=digest, before=before, task_before=task_before
+        )
 
     @app.get("/api/research/inspection")
     async def inspection(
@@ -995,6 +1050,37 @@ def create_app(
             },
         }
 
+    @app.get("/api/knowledge/atlas")
+    async def knowledge_atlas(
+        scope: Annotated[str, Query(pattern="^(canonical|private)$")],
+        kind: Annotated[Optional[str], Query(min_length=1, max_length=100)] = None,
+        q: Annotated[Optional[str], Query(min_length=1, max_length=120)] = None,
+        after: Annotated[Optional[str], Query(min_length=1, max_length=96)] = None,
+        revision: Annotated[Optional[str], Query(pattern="^[a-f0-9]{64}$")] = None,
+    ) -> dict:
+        if after and (not revision or not (kind or q)):
+            raise HTTPException(422, "Atlas pagination requires a filter and revision.")
+        if scope == "private":
+            if after and not after.startswith(("private-source:", "private-entity:")):
+                raise HTTPException(422, "Expected a local identifier.")
+            return await asyncio.to_thread(store.atlas, kind, q, after, revision)
+        if (kind and kind.startswith("private_")) or (
+            q and q.startswith(("private-source:", "private-entity:"))
+        ):
+            raise HTTPException(
+                422, "Private identifiers cannot enter canonical queries."
+            )
+        if after:
+            try:
+                UUID(after)
+            except ValueError as exc:
+                raise HTTPException(422, "Expected canonical identifier.") from exc
+        params = {"kind": kind, "q": q, "after": after, "revision": revision}
+        result = await client.knowledge_atlas({k: v for k, v in params.items() if v})
+        if result.get("scope") != "canonical":
+            raise HTTPException(502, "Unexpected atlas scope.")
+        return result
+
     @app.post("/api/knowledge/graph/landscape")
     async def knowledge_landscape(query: KnowledgeLandscapeQuery) -> dict:
         result = await client.knowledge_landscape(query.canonical_payload())
@@ -1019,11 +1105,12 @@ def create_app(
 
     @app.get("/api/telemetry/events")
     async def telemetry_events(
+        follow: str | None = Query(None, max_length=48, pattern="^(agent|task|object):[0-9a-f-]{36}$"),
         window: str = Query("live", pattern="^(live|1h|1d|7d)$"),
         cursor: Optional[str] = Query(None, max_length=4096),
     ) -> dict:
         try:
-            return await client.telemetry_events(window=window, cursor=cursor)
+            return await client.telemetry_events(window=window, cursor=cursor, follow=follow)
         except ControlPlaneError as exc:
             if exc.status_code == 409:
                 raise HTTPException(409, "Telemetry replay reset required") from exc

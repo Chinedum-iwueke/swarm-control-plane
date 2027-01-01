@@ -36,11 +36,12 @@ def read_budget(pool=None):
 def events(
     db: Annotated[Session, Depends(get_db)],
     cursor: str | None = Query(None, max_length=4096),
+    follow: str | None = Query(None, max_length=48, pattern="^(agent|task|object):[0-9a-f-]{36}$"),
     window: str = Query("live", pattern="^(live|1h|1d|7d)$"),
 ):
     with read_budget():
         db.execute(text("SET TRANSACTION READ ONLY"))
-        return read_events(db, ORCHESTRATOR_ACCESS, cursor=cursor, window=window)
+        return read_events(db, ORCHESTRATOR_ACCESS, cursor=cursor, window=window, follow=follow)
 
 
 @router.get("/snapshot")
@@ -77,3 +78,33 @@ def inspection(
         db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         db.execute(text("SET LOCAL statement_timeout = 2000"))
         return inspect_execution(db, campaign_id, task_id, attempt, offset)
+
+
+@router.get("/campaign-loop")
+def loop(
+    db: Annotated[Session, Depends(get_db)],
+    campaign_id: UUID,
+    digest: Annotated[str, Query(pattern="^[a-f0-9]{64}$")],
+    before: int | None = Query(None, ge=2, le=2147483647),
+    task_before: int | None = Query(None, ge=1, le=9223372036854775807),
+):
+    from app.services.campaign_loop import campaign_loop
+
+    with read_budget(_inspectors):
+        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        db.execute(text("SET LOCAL statement_timeout = 2000"))
+        return campaign_loop(db, campaign_id, digest, before, task_before)
+
+
+@router.get("/campaign-home")
+def home(
+    db: Annotated[Session, Depends(get_db)],
+    campaign_id: UUID,
+    digest: Annotated[str, Query(pattern="^[a-f0-9]{64}$")],
+):
+    from app.services.campaign_home import campaign_home
+
+    with read_budget(_inspectors):
+        db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        db.execute(text("SET LOCAL statement_timeout = 2000"))
+        return campaign_home(db, campaign_id, digest)

@@ -3759,6 +3759,7 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
                     "search_count": len(state["queries"]),
                     "session_key": following.get("external_session", {}).get("session_key"),
                     "previous_task": str(intelligence.id), "task_id": str(task.id),
+                    "previous_attempt": getattr(intelligence, "attempt_count", None),
                     "step": state["step"], "window_count": len(state["windows"])}, cycle)
                 return
             brief = {**brief, "investigation_handoff": receipt}
@@ -3799,7 +3800,10 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
         cycle.hypothesis_task_id = task.id
         cycle.phase = "hypothesis_generation"
         cycle.next_action = "await_senior_researcher"
-        _event(db, mandate, "hypothesis_task_created", {"task_id": str(task.id)}, cycle)
+        _event(db, mandate, "hypothesis_task_created", {
+            "task_id": str(task.id), "previous_task": str(cycle.intelligence_task_id),
+            "previous_attempt": getattr(intelligence, "attempt_count", None),
+        }, cycle)
         return
     hypothesis = db.get(Task, cycle.hypothesis_task_id)
     if hypothesis is None or hypothesis.status not in {
@@ -3927,7 +3931,9 @@ def reconcile_mandate(db: Session, mandate: AlphaResearchMandate) -> None:
             db,
             mandate,
             "representation_task_created",
-            {"task_id": str(task.id), "candidate_count": len(raw)},
+            {"task_id": str(task.id), "candidate_count": len(raw),
+             "previous_task": str(hypothesis.id),
+             "previous_attempt": getattr(hypothesis, "attempt_count", None)},
             cycle,
         )
         return

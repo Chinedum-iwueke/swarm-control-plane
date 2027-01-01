@@ -106,11 +106,13 @@
           </div>
         </section>
 
+        <section id="home-scope" hidden aria-label="Home focus"></section>
         <section class="operational-band institution-home" aria-label="Institutional activity">
           <div class="band-heading"><div><p class="section-kicker">Hermes / five organizations</p><h2>Institutional activity</h2></div><button class="text-button" data-navigate="swarm">Open institution →</button></div>
           <div id="institution-summary" class="institution-summary"></div>
         </section>
         <div class="command-grid">
+          <section id="home-campaign" hidden aria-label="Campaign overview"></section>
           <div class="command-canvas">
             <section class="operational-band" id="paper-pilot" aria-label="Arm A controls">
               <div class="band-heading">
@@ -173,6 +175,7 @@
           </div>
 
           <aside class="attention-rail" aria-label="Founder attention">
+            <details hidden id="home-queue" open><summary>Campaign founder queue <span id="home-queue-count"></span></summary><div id="home-queue-list"></div></details>
             <details open>
               <summary>Founder queue <span id="attention-count">0</span></summary>
               <div id="attention-list"></div>
@@ -194,9 +197,9 @@
         <div id="institution-totals" class="institution-totals"></div>
         <div class="institution-toolbar"><label>Find an agent or task <input id="institution-search" type="search" placeholder="Name, role, task"></label><label>Status <select id="institution-status"><option value="">All states</option><option>active</option><option>waiting</option><option>queued</option><option>idle</option><option>blocked</option><option>failed</option><option>completed</option><option>disconnected</option><option>stale</option><option>unknown</option></select></label></div>
         <div id="institution-organizations" class="institution-organizations"></div>
-        <section class="institution-operation-band" id="telemetry-panel"><div class="band-heading"><h2>Recorded institutional activity</h2><span id="knowledge-activity-status" role="status">Awaiting canonical events</span></div><div class="telemetry-controls"><label>History <select id="telemetry-window"><option value="live">Live</option><option value="1h">One hour</option><option value="1d">One day</option><option value="7d">Seven days</option></select></label><button id="telemetry-pause" class="icon-button" title="Pause event updates" aria-label="Pause event updates"></button><button id="telemetry-more" hidden>Load next page</button></div><p id="telemetry-observation" class="muted"></p><div id="knowledge-activity-events"></div><details id="telemetry-inspector" hidden><summary>Event provenance</summary><pre></pre></details></section>
+        <section class="institution-operation-band" id="telemetry-panel"><div class="band-heading"><h2>Recorded institutional activity</h2><span id="knowledge-activity-status" role="status">Awaiting canonical events</span></div><div id="knowledge-activity-events"></div><details id="telemetry-inspector" hidden><summary>Event provenance</summary><pre></pre></details></section>
         <section class="institution-operation-band"><div class="band-heading"><h2>Execution &amp; knowledge operations</h2></div><div id="institution-operations"></div></section>
-        <section class="operational-band"><div class="band-heading"><div><p class="section-kicker">Recorded dependencies</p><h2>Work in transit</h2></div></div><div id="institution-handoffs"></div></section>
+        <section class="operational-band"><div class="band-heading"><div><p class="section-kicker">Recorded dependencies</p><h2>Task lineage</h2></div></div><div id="institution-handoffs"></div><h3>Recorded discovery handoffs</h3><div id="discovery-transfers"></div></section>
         <section class="operational-band"><div class="band-heading"><h2>Institutional event stream</h2><button id="institution-ticker-pause" class="icon-button" title="Pause ticker" aria-label="Pause ticker"></button></div><div id="institution-ticker" tabindex="0" aria-label="Observed task transitions"></div><div id="institution-events"></div></section>
       </section>
       <section id="autonomy" class="view">
@@ -215,9 +218,10 @@
           <div id="autonomy-metrics" class="autonomy-metrics"></div>
         </section>
 
+        <section id="campaign-loop" aria-label="Campaign trace" hidden></section>
         <section class="autonomy-workspace">
           <div class="autonomy-canvas-shell">
-            <div class="band-heading"><div><p class="section-kicker">Live research loop</p><h2>Evidence moves forward; every outcome feeds learning</h2></div><span class="live-key"><i></i> Active evidence path</span></div>
+            <div class="band-heading"><div><p class="section-kicker">Research stages</p><h2>Explore the workflow</h2></div><span class="live-key">Navigation by text match</span></div>
             <div id="stage-scroll" hidden>
               <button class="secondary" aria-label="Scroll stages left">←</button>
               <button class="secondary" aria-label="Scroll stages right">→</button>
@@ -384,9 +388,9 @@
           <div id="approval-list"></div>
           <aside class="policy-panel">
             <p class="section-kicker">Decision policy</p>
-            <h2>Risk gates</h2>
-            <div class="policy-row"><strong>0</strong><span>Read-only observation</span><span class="status success">Automatic</span></div>
-            <div class="policy-row"><strong>1</strong><span>Bounded isolated work</span><span class="status success">Automatic</span></div>
+            <h2>Task risk gates</h2><p class="muted">Explicit review requests override automatic handling.</p>
+            <div class="policy-row"><strong>0</strong><span>Read-only observation</span><span class="status success">Auto by default</span></div>
+            <div class="policy-row"><strong>1</strong><span>Bounded isolated work</span><span class="status success">Auto by default</span></div>
             <div class="policy-row"><strong>2</strong><span>Elevated local change</span><span class="status pending">Review</span></div>
             <div class="policy-row"><strong>3+</strong><span>Production operation</span><span class="status critical">Explicit</span></div>
             <div id="authority-policy" class="entity-list"></div>
@@ -399,7 +403,7 @@
           <div><p class="eyebrow">Permission-bounded fleet</p><h1>Agents</h1><p class="heading-context">Roles, responsibilities, executable task envelope, and effective permissions</p></div>
         </div>
         <div class="toolbar agent-toolbar"><label class="search-field"><span>⌕</span><input id="agent-filter" type="search" placeholder="Find an agent, capability, or machine"></label><span id="agent-count" class="count">0 agents</span></div>
-        <h2 class="agent-section-title">Active agents <span id="active-agent-count" class="count"></span></h2>
+        <div id="agent-execution"></div><h2 class="agent-section-title">Registered agents <span id="active-agent-count" class="count"></span></h2>
         <div id="agent-matrix" class="agent-matrix"></div>
         <details class="retired-agents"><summary>Retired agents <span id="retired-agent-count" class="count"></span></summary><div id="retired-agent-matrix" class="agent-matrix"></div></details>
       </section>

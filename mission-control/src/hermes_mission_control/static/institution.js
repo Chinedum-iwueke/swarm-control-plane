@@ -1,7 +1,7 @@
 /* Shared motion controller: snapshot transitions, not fabricated activity. */
 (() => {
   const S = window.InstitutionState, esc = escapeHtml;
-  let snapshot = null, disconnected = false, events = [], seen = new Set(), tickerPaused = false;
+  let snapshot = null, disconnected = false, events = [], tickerPaused = false;
   let presentation = false, lastRotation = 0, rotation = 0;
   let intensity = 'normal';
   try { intensity = localStorage.getItem('institution-motion') || 'normal'; } catch (_) {}
@@ -12,7 +12,7 @@
   const observationStarted = Date.now();
   let replayCursor = null, lastReplay = Date.now();
   let lastKnowledgeGraphRefresh = 0;
-  const knowledgeLabels = {'evidence.retrieved':'Retrieved evidence', 'context.prepared':'Prepared context', 'knowledge.published':'Published knowledge', 'relationship.published':'Published relationship'};
+  const knowledgeLabels = {'evidence.retrieved':'Retrieved evidence', 'context.prepared':'Prepared context', 'knowledge.published':'Published knowledge', 'relationship.traversed':'Graph path returned', 'relationship.published':'Published relationship'};
   function renderKnowledge() {
     const html = knowledgeEvents.slice(0,12).map(e=>`<button class="institution-event" data-knowledge-object="${esc(e.object_id)}"><time>${esc(formatDate(e.occurred_at))}</time><span><strong>${esc(knowledgeLabels[e.kind] || 'Evidence event')}</strong> · ${esc(e.object_type)} · ${esc(e.object_id.slice(0,8))}${e.channels.length ? ` · ${esc(e.channels.join(', '))}` : ''}</span><b>${Date.now()-Date.parse(e.occurred_at)>30000 ? 'Recorded' : 'Recent'}</b></button>`).join('');
     document.getElementById('knowledge-activity-events').innerHTML = html || '<p class="muted">No canonical evidence events in this replay window.</p>';
@@ -40,10 +40,11 @@
         knowledgeSeen.add(event.id);
         if (!knowledgeEvents.some(e=>e.id===event.id)) knowledgeEvents.unshift(event);
         const at = Date.parse(event.occurred_at), age = Date.now()-at;
-        if (!duplicate && at >= observationStarted && age >= 0 && age <= 30000) {
+        if (!duplicate && !page.has_more && S.fresh(page.observed_at,Date.now(),30) &&
+            at >= observationStarted && age >= 0 && age <= 30000 && state.graphScope === 'canonical') {
           pulse(`[data-graph-node="${CSS.escape(event.object_id)}"]`,'institution-graph-event');
-          if (event.edge_id) pulse(`[data-graph-edge="${CSS.escape(event.edge_id)}"]`,'institution-traversal');
-          if (event.agent_id) pulse(`[data-institution-agent="${CSS.escape(event.agent_id)}"]`);
+          if (event.kind === 'relationship.published' && event.edge_id) pulse(`[data-graph-edge="${CSS.escape(event.edge_id)}"]`,'institution-graph-event');
+          if (event.agent_id) pulse(`[data-institution-agent="${CSS.escape(event.agent_id)}"], .agent-card[data-agent-id="${CSS.escape(event.agent_id)}"], [data-workspace="${CSS.escape(event.agent_id)}"] .agent-observation`);
         }
       }
       knowledgeEvents = knowledgeEvents.slice(0,100);
@@ -101,6 +102,9 @@
     const taskFocus = document.activeElement?.dataset.institutionTask;
     const scrolls = [...document.querySelectorAll('.institution-agent-list')].map(el => el.scrollTop);
     const p = S.project(snapshot, Date.now(), disconnected);
+    const researchRunning = p.rows.some(row => row.status === 'active' &&
+      row.task?.task_type === 'alpha_research_execution');
+    document.getElementById('autonomy-hero').classList.toggle('has-verified-work', researchRunning);
     const summary = document.getElementById('institution-summary');
     summary.innerHTML = S.organizations.map(org => {
       const rows = p.rows.filter(r => r.organization === org), active = rows.filter(r => r.status === 'active').length;
@@ -134,37 +138,33 @@
       const parent = tasks.get(String(t.parent_task_id));
       return `<div class="institution-handoff" data-handoff-task="${esc(t.id)}"><button data-institution-task="${esc(parent.id)}">${esc(parent.title || parent.task_number)}</button><span class="institution-direction" aria-label="Recorded parent to child">→</span><button data-institution-task="${esc(t.id)}">${esc(t.title || t.task_number)}</button><span class="institution-state">${esc(S.taskState(t,Date.now()))}</span></div>`;
     }).join('') : '<p class="muted">No explicit parent-to-child task links in this loaded snapshot.</p>';
+    renderEvents();
+    if (taskFocus) document.querySelector(`#swarm [data-institution-task="${CSS.escape(taskFocus)}"]`)?.focus({preventScroll:true});
+    applyMotion();
+  }
+  function renderEvents() {
     const eventRows = events.slice(0,12).map(e => `<button class="institution-event" data-institution-task="${esc(e.taskId)}"><time>${esc(formatDate(e.at))}</time><span>${esc(e.title)}</span><b class="state-${e.status}">${esc(e.status)}</b></button>`).join('');
-    document.getElementById('institution-events').innerHTML = eventRows || '<p class="muted">No new task transitions observed in this browser session.</p>';
+    document.getElementById('institution-events').innerHTML = eventRows || '<p class="muted">No recorded task changes in this window.</p>';
     const ticker = document.getElementById('institution-ticker');
     const tickerKey = events.slice(0,8).map(e=>e.id).join('|');
     if (ticker.dataset.key !== tickerKey || !ticker.firstChild) {
       ticker.dataset.key = tickerKey;
       ticker.innerHTML = `<div class="institution-ticker-track">${events.slice(0,8).map(e => `<span>${esc(e.title)} <b>${esc(e.status)}</b></span>`).join('') || '<span>Awaiting recorded changes · no activity is simulated</span>'}</div>`;
     }
-    if (taskFocus) document.querySelector(`#swarm [data-institution-task="${CSS.escape(taskFocus)}"]`)?.focus({preventScroll:true});
-    applyMotion();
   }
   function observe(next) {
-    const changes = disconnected ? [] : S.transitions(snapshot, next);
     const oldOperations = new Map((snapshot?.operations || []).map(o=>[o.id,o]));
     const operationChanges = !disconnected && !S.unavailable(next,Date.now(),['operations']) ? (next.operations || []).filter(o=>oldOperations.has(o.id) && (oldOperations.get(o.id).state!==o.state || oldOperations.get(o.id).phase!==o.phase)) : [];
     snapshot = next; disconnected = false;
-    changes.forEach(e => { if (!seen.has(e.id)) { events.unshift(e); seen.add(e.id); } });
-    events = events.slice(0,80); seen = new Set(events.map(e=>e.id));
     render();
     operationChanges.slice(0,3).forEach(op=>pulse(`[data-operation-id="${CSS.escape(op.id)}"]`));
-    changes.slice(0,3).forEach(e => {
-      if (e.agentId) pulse(`[data-institution-agent="${CSS.escape(String(e.agentId))}"]`);
-      pulse(`[data-handoff-task="${CSS.escape(e.taskId)}"] .institution-direction`, 'institution-traversal');
-      if (e.type === 'alpha_research_execution') pulse('#active-execution');
-      if (/ingest/.test(e.type)) pulse('#library');
-      e.references.forEach(ref => {
-        pulse(`[data-graph-node="${CSS.escape(ref)}"]`, 'institution-graph-event');
-        // A task reference is not evidence that an outgoing relationship was traversed.
-      });
-    });
   }
+  document.addEventListener('institution.timeline', ({detail}) => {
+    events = detail.records.filter(e => e.source === 'tasks' && e.kind !== 'agent.task.heartbeat')
+      .map(e => ({id:e.id, taskId:e.task_id, at:e.occurred_at,
+        title: e.task_id.slice(0,8), status:humanize(e.kind.split('.').at(-1))}));
+    renderEvents();
+  });
   document.getElementById('institution-motion-controls').innerHTML = `<label class="motion-selector">Motion <select id="institution-intensity"><option value="normal">Standard</option><option value="subtle">Subtle</option><option value="quiet">Quiet</option></select></label><button class="icon-button" data-motion-pause title="Pause motion" aria-label="Pause motion"></button>`;
   document.getElementById('institution-intensity').value = intensity;
   document.getElementById('institution-intensity').onchange = e => { intensity=e.target.value; try {localStorage.setItem('institution-motion',intensity);} catch (_) {} applyMotion(); };
@@ -212,17 +212,17 @@
       if (nodes.length) {
         const node = nodes[rotation++ % nodes.length];
         node.classList.add('presentation-focus');
-        pulse(`[data-edge-source="${CSS.escape(node.dataset.graphNode)}"]`,'institution-traversal');
+        pulse(`[data-edge-source="${CSS.escape(node.dataset.graphNode)}"]`,'institution-graph-event');
       }
       lastRotation=Date.now();
     }
   }, 10000);
-  window.InstitutionMotion = {observe, disconnect(){disconnected=true;render();}, render, graphControls, refreshKnowledge:pollKnowledge,
+  window.InstitutionMotion = {enabled, observe, disconnect(){disconnected=true;render();}, render, graphControls, refreshKnowledge:pollKnowledge,
     recorded(items) {
-      items.slice(0,3).forEach(event => {
+      items.filter(event => event.kind !== 'agent.task.heartbeat').slice(0,3).forEach(event => {
         if (state.graphScope === 'canonical' && event.object_id) pulse(`[data-graph-node="${CSS.escape(event.object_id)}"]`, 'institution-graph-event');
-        if (state.graphScope === 'canonical' && event.details?.edge_id) pulse(`[data-graph-edge="${CSS.escape(event.details.edge_id)}"]`, 'institution-traversal');
-        if (event.agent_id) pulse(`[data-institution-agent="${CSS.escape(event.agent_id)}"]`);
+        if (state.graphScope === 'canonical' && ['knowledge.relationship.created','knowledge.contradiction.recorded'].includes(event.kind) && event.details?.edge_id) pulse(`[data-graph-edge="${CSS.escape(event.details.edge_id)}"]`, 'institution-graph-event');
+        if (event.agent_id) pulse(`[data-institution-agent="${CSS.escape(event.agent_id)}"], .agent-card[data-agent-id="${CSS.escape(event.agent_id)}"], [data-workspace="${CSS.escape(event.agent_id)}"] .agent-observation`);
         if (event.kind.startsWith('experiment.')) pulse('#active-execution');
       });
     }

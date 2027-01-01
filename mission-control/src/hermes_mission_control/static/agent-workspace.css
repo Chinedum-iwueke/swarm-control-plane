@@ -1,0 +1,30 @@
+#agent-execution,.agent-workspace header,.agent-clocks {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
+#agent-execution {font-size:13px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:6px}
+#agent-execution small {margin-left:auto}
+#agent-execution strong,.agent-assignment[data-state=active] span,.agent-observation[data-state=active] strong {color:#21644c}
+.agent-assignment[data-state],.agent-observation {border-left:3px solid var(--line)}
+.agent-assignment[data-state=active],.agent-observation[data-state=active] {background:#edf5ef;border-color:#28644f}
+.agent-assignment[data-state=waiting],.agent-observation[data-state=waiting] {background:#fff5df;border-color:#95641e}
+.agent-assignment[data-state=stale],.agent-observation[data-state=stale] {border-color:var(--red)}
+.agent-workspace,#discovery-transfers {font:13px/1.45 "IBM Plex Sans",sans-serif;overflow-wrap:anywhere}
+.agent-workspace header {justify-content:space-between}
+.agent-workspace h3 {margin:16px 0 8px;font-size:15px}
+.agent-workspace small,#discovery-transfers small,#agent-execution small {display:block;color:var(--muted);font:11px/1.5 "IBM Plex Mono",monospace}
+.agent-observation,.agent-transfer {padding:12px;background:#f7f5f2;border-radius:5px}
+.agent-observation strong {font-size:16px}
+.agent-clocks {margin-top:8px;font-size:11px;color:var(--muted)}
+.agent-clocks b {display:block;color:var(--ink);font-variant-numeric:tabular-nums;font-size:13px}
+.agent-workspace button,.agent-transfer button {padding:4px 0;color:var(--red);border:0;background:transparent;font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere;max-width:100%}
+.agent-workspace button:hover,.agent-transfer button:hover {text-decoration:underline}
+.agent-log,.agent-transfers,#discovery-transfers {max-height:300px;overflow:auto;overscroll-behavior:contain}
+.agent-transfer {margin-bottom:6px;border:1px solid var(--line)}
+.agent-transfer>div {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;margin:6px 0}
+.agent-transfer button,.agent-log strong {display:block}
+.agent-transfer button[data-institution-agent] {font-weight:600;color:var(--ink)}
+.agent-transfer summary {cursor:pointer;font-size:11px}
+.agent-log>div,.agent-observation>div {padding:9px 0;border-top:1px solid var(--line);margin-top:7px}
+.agent-log button {margin-right:10px}
+@media(prefers-reduced-motion:no-preference){
+  body:not([data-motion=quiet]) .transfer-arrived {animation:transfer-arrival 900ms ease-out both}
+  @keyframes transfer-arrival {from {transform:translateX(-8px);color:var(--red)} to {transform:translateX(0)}}
+}

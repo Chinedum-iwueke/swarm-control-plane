@@ -452,6 +452,8 @@ def complete_task(
                 'content_digest': candidate_packet['sha256'], 'bytes': candidate_packet['byte_count'],
                 'segment_count': len(candidate_packet['segments']), 'scientific_approval': False}
             payload = payload.model_copy(update={'result': result})
+    from app.services.decision_journal import receipt
+
     complete_strategy_review_task(db, task, agent, payload.result)
     task.status = "succeeded"
     task.result = payload.result
@@ -466,6 +468,7 @@ def complete_task(
         agent_id=agent.id,
         payload={
             "result": payload.result,
+            **receipt(task, agent.id, payload.result),
         },
     )
     _record_graph_task_message(db, task, succeeded=True)

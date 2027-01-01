@@ -4,8 +4,6 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
-
 from app.services.live_inspection import (
     check_binding,
     inspect_execution,
@@ -13,6 +11,7 @@ from app.services.live_inspection import (
     native_result,
     progress_sample,
 )
+from fastapi import HTTPException
 
 NOW = datetime.now(UTC)
 
@@ -171,3 +170,49 @@ def test_recovery_requires_matching_bundle_receipt_and_file_hash():
         payload[key] = "invalid"
         assert "receipt" not in native_result(t, 2, e, NOW)
         payload[key] = old
+
+
+def test_real_worker_steps_and_native_outputs_do_not_infer_trials():
+    values = {"completed_step_count": 2, "total_step_count": 5, "variant_outputs": 3}
+    assert progress_sample({"progress": values}) == {
+        "completed_steps": 2,
+        "total_steps": 5,
+    }
+    values.update(phase="native_bulletproof_execution", completed_step_count=6)
+    assert progress_sample({"progress": values}) == {"variant_outputs": 3}
+    values.update(variant_outputs=True, total_step_count=False)
+    assert progress_sample({"progress": values}) == {}
+
+
+def test_experiment_report_requires_exact_completion():
+    from app.services.live_inspection import experiment_result
+
+    t = task()
+    t.task_type = "research_experiment"
+    t.input_contract = {}
+    report = {
+        "evidence_sha256": "b" * 64,
+        "verdict": "rejected",
+        "audit_passed": False,
+        "out_of_sample": {
+            "annualized_sharpe": -1.2,
+            "trades": 0,
+            "observations": True,
+            "secret": "omit",
+        },
+    }
+    t.result = {"summary": report}
+    event = Row(
+        id=77,
+        task_id=t.id,
+        attempt_number=2,
+        event_type="task_completed",
+        created_at=NOW,
+        payload={"result": {"summary": report.copy()}},
+    )
+    result = experiment_result(t, 2, event, NOW)
+    assert result["verdict"] == "rejected" and result["audit"] is False
+    assert result["out_of_sample"] == {"annualized_sharpe": -1.2, "trades": 0}
+    assert not experiment_result(t, 1, event, NOW)
+    report["verdict"] = "accepted"
+    assert not experiment_result(t, 2, event, NOW)

@@ -40,7 +40,7 @@ class FakeControlPlane:
             "synthetic": False,
         }
 
-    async def telemetry_events(self, *, window="live", cursor=None):
+    async def telemetry_events(self, *, window="live", cursor=None, follow=None):
         from hermes_mission_control.control_plane import ControlPlaneError
 
         if cursor == "expired":
@@ -1401,3 +1401,38 @@ def test_interface_compression_keeps_events_and_api_separate(settings):
         part = client.get("/static/app.js", headers={"Range": "bytes=0-1500"})
         assert part.status_code == 206
         assert "content-encoding" not in part.headers
+
+
+def test_campaign_loop_requires_exact_binding(settings):
+    from uuid import uuid4
+
+    class Reader(FakeControlPlane):
+        async def campaign_loop(self, **values):
+            return values
+
+    url = "/api/research/campaign-loop"
+    with TestClient(create_app(settings, control_plane=Reader())) as client:
+        params = {"campaign_id": str(uuid4()), "digest": "a" * 64, "before": 20}
+        response = client.get(url, params=params)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {**params, "task_before": None}
+        for patch in ({"campaign_id":"bad"}, {"digest":"bad"}, {"before":1}, {"task_before":-1}):
+            assert client.get(url, params={**params, **patch}).status_code == 422
+
+
+def test_home_uses_exact_campaign_revision(settings):
+    from uuid import uuid4
+
+    class Reader(FakeControlPlane):
+        async def campaign_home(self, **values):
+            return values
+
+    url = "/api/research/campaign-home"
+    with TestClient(create_app(settings, control_plane=Reader())) as client:
+        params = {"campaign_id": str(uuid4()), "digest": "a" * 64}
+        response = client.get(url, params=params)
+        assert response.json() == params
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get(url, params={"campaign_id": params["campaign_id"]}).status_code == 422
+        assert client.get(url, params={**params, "digest": "bad"}).status_code == 422

@@ -148,6 +148,58 @@ def list_tasks(
     return [TaskResponse.model_validate(serialize_task(task)) for task in db.scalars(page)]
 
 
+@router.get("/decision-journal")
+def decision_history(
+    db: Annotated[Session, Depends(get_db)],
+    agent_id: uuid.UUID | None = None,
+    task_id: uuid.UUID | None = None,
+    before: Annotated[int | None, Query(gt=0, le=9223372036854775807)] = None,
+    limit: Annotated[int, Query(ge=1, le=25)] = 12,
+) -> dict:
+    from app.services.decision_journal import TYPES
+
+    # Keep the large worker result out of the index query.
+    query = select(
+        TaskEvent.id, TaskEvent.task_id, TaskEvent.agent_id, TaskEvent.attempt_number,
+        TaskEvent.created_at, Task.task_type, Task.title,
+    ).join(Task, Task.id == TaskEvent.task_id).where(
+        TaskEvent.event_type == "task_completed", Task.task_type.in_(TYPES),
+    )
+    if agent_id:
+        query = query.where(TaskEvent.agent_id == agent_id)
+    if task_id:
+        query = query.where(TaskEvent.task_id == task_id)
+    if before:
+        query = query.where(TaskEvent.id < before)
+    records = db.execute(query.order_by(TaskEvent.id.desc()).limit(limit + 1)).all()
+    return {
+        "items": [
+            {"event_id": str(r.id), "task_id": r.task_id, "agent_id": r.agent_id,
+             "attempt": r.attempt_number, "recorded_at": r.created_at,
+             "task_type": r.task_type, "task_title": r.title}
+            for r in records[:limit]
+        ],
+        "before": str(records[limit - 1].id) if len(records) > limit else None,
+    }
+
+
+@router.get("/decision-journal/{event_id}")
+def decision_detail(
+    event_id: int, db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    from app.services.decision_journal import TYPES, journal
+
+    row = db.execute(
+        select(TaskEvent, Task.task_type).join(Task, Task.id == TaskEvent.task_id).where(
+            TaskEvent.id == event_id, TaskEvent.event_type == "task_completed",
+            Task.task_type.in_(TYPES),
+        )
+    ).first() if 0 < event_id <= 9223372036854775807 else None
+    if not row:
+        raise HTTPException(404, "Journal source unavailable")
+    return journal(*row)
+
+
 @router.get("/agent-history/{agent_id}", response_model=list[TaskResponse])
 def agent_task_history(
     agent_id: uuid.UUID,

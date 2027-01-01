@@ -43,6 +43,12 @@ class ConversationTransitionRequest(StrictModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class CampaignActivationDecision(StrictModel):
+    expected_campaign_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    reason: str = Field(min_length=10, max_length=2000)
+    acknowledge_no_capital: Literal[True]
+
+
 class ApprovalDecision(StrictModel):
     reason: str = Field(min_length=10, max_length=500)
     expires_in_seconds: int = Field(default=900, ge=60, le=3600)

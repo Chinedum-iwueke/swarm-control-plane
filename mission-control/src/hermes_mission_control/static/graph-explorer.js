@@ -26,6 +26,66 @@ const GRAPH_CANVAS_HEIGHT = 720;
 const GRAPH_LABELED_NODE_TYPES = new Set(["claim", "hypothesis", "research_candidate", "method"]);
 restoreGraphViewState();
 
+const classic=document.querySelector(".graph-explorer-band");
+const atlasHost=document.createElement("section");
+atlasHost.className="knowledge-atlas";
+classic.before(atlasHost);
+const atlasButton=document.createElement("button");
+atlasButton.className="secondary";
+atlasButton.textContent="← Knowledge atlas";
+classic.prepend(atlasButton);
+let atlas, classicMode=false, generation=0;
+function clearGraph() {
+  generation++;
+  state.graphEvidenceCache.clear();
+  clearTimeout(state.graphSearchTimer);state.graphSearchHits=[];
+  state.graphData=null;state.graphSelectedId=null;state.graphPath=[];state.graphFocusId=null;
+  state.graphLayout.clear();state.graphLayoutSignature=null;
+  for(const id of ["graph","graph-landscape-summary","graph-path-source","graph-path-target","graph-find-results","graph-path-status"]) {
+    document.getElementById(id)?.replaceChildren();
+  }
+  document.getElementById("graph-find").value="";
+}
+atlasButton.onclick=()=>{
+  if(document.body.classList.contains("graph-presentation"))toggleGraphPresentation(false);
+  classicMode=false;
+  clearGraph();
+  void openWorkspace();
+};
+async function openClassic(rootId) {
+  atlas?.dispose();atlas=null;
+  clearGraph();
+  classicMode=true;atlasHost.hidden=true;classic.hidden=false;
+  if(rootId && !state.demo){
+    state.graphScope=String(rootId).startsWith("private-")?"private":"canonical";
+    state.graphObjectType="";state.graphPredicate="";
+    document.getElementById("graph-object-type").value="";
+    document.getElementById("graph-predicate").value="";
+    syncGraphControls();
+    return queryGraphRoot(rootId);
+  }
+  return loadGraph();
+}
+export async function openWorkspace(rootId,refresh=false) {
+  if(rootId)return openClassic(rootId);
+  if(classicMode) {
+    if(!refresh && state.graphData)return renderGraph(state.graphData);
+    return loadGraph();
+  }
+  classic.hidden=true;atlasHost.hidden=false;
+  if(atlas)return refresh?atlas.refresh():atlas.ready;
+  const id=++generation;
+  atlasHost.textContent="Loading knowledge atlas…";
+  try{
+    const {mountAtlas}=await import("./knowledge-atlas.js");
+    if(id!==generation)return;
+    atlas=mountAtlas(atlasHost,openClassic);
+    await atlas.ready;
+  }catch{
+    if(id===generation)await openClassic();
+  }
+}
+
 document.getElementById("refresh-graph").addEventListener("click", loadGraph);
 document.getElementById("graph-presentation").addEventListener("click", toggleGraphPresentation);
 document.getElementById("graph-presentation-exit").addEventListener("click", () => toggleGraphPresentation(false));
@@ -45,6 +105,7 @@ document.getElementById("graph-query-form").addEventListener("submit", querySele
 document.getElementById("graph-path-form").addEventListener("submit", queryGraphPath);
 document.getElementById("graph-clear-path").addEventListener("click", clearGraphPath);
 document.getElementById("graph-scope").addEventListener("change", (event) => {
+  clearGraph();
   state.graphScope = event.target.value;
   state.graphSelectedId = null;
   state.graphPath = [];
@@ -72,6 +133,7 @@ document.querySelectorAll("[data-graph-extent]").forEach((button) => {
   });
 });
 async function loadGraph() {
+  const readId=++generation;
   try {
     if (state.demo) {
       renderGraph(state.dashboard?.graph || { nodes: [], edges: [], scope: "demonstration" });
@@ -85,9 +147,11 @@ async function loadGraph() {
         body: JSON.stringify(graphLandscapeFilters()),
       })
       : await request("/api/knowledge/graph?scope=private&limit=100");
+    if(readId!==generation)return;
     renderGraph(graph);
     saveGraphViewState();
   } catch (error) {
+    if(readId!==generation)return;
     document.getElementById("graph").innerHTML = empty(`Knowledge graph unavailable: ${error.message}`);
   }
 }
@@ -328,6 +392,7 @@ function clearGraphPath() {
 }
 
 async function queryGraphPath(event) {
+  const readId=++generation;
   event.preventDefault();
   const source = document.getElementById("graph-path-source").value;
   const target = document.getElementById("graph-path-target").value;
@@ -350,6 +415,7 @@ async function queryGraphPath(event) {
         max_depth: Math.max(2, Number(document.getElementById("graph-depth").value)), max_nodes: 100, page_size: 100,
       }),
     });
+    if(readId!==generation)return;
     state.graphExtent = "local";
     state.graphPath = (graph.paths?.[0] || []).map(String);
     state.graphSelectedId = source;
@@ -358,6 +424,7 @@ async function queryGraphPath(event) {
     status.textContent = state.graphPath.length ? `Path found across ${state.graphPath.length - 1} relation${state.graphPath.length === 2 ? "" : "s"}.` : "No explicit path exists inside the selected direction, filters, depth, and access boundary.";
     document.getElementById("graph-clear-path").hidden = !state.graphPath.length;
   } catch (error) {
+    if(readId!==generation)return;
     status.textContent = `Path query unavailable: ${error.message}`;
   }
 }
@@ -395,10 +462,12 @@ function graphRelationSemantics(predicate) {
 }
 
 async function graphEvidenceDetail(objectId) {
+  const readId=generation;
   const id = String(objectId);
   let detail = state.graphEvidenceCache.get(id);
   if (!detail) {
     detail = await request(`/api/knowledge/evidence/${encodeURIComponent(id)}`);
+    if(readId!==generation||state.graphScope!=="canonical")throw Error("Evidence scope changed");
     state.graphEvidenceCache.set(id, detail);
   }
   return detail;
@@ -753,13 +822,14 @@ function scheduleGraphSearch() {
     state.graphSearchHits = [];
     return;
   }
+  const readId=generation;
   state.graphSearchTimer = window.setTimeout(async () => {
     try {
       const project = document.getElementById("graph-project")?.value || "";
       const parameters = new URLSearchParams({ q: query, limit: "8" });
       if (project) parameters.set("project", project);
       const response = await request(`/api/knowledge/hybrid-search?${parameters}`);
-      if (document.getElementById("graph-find").value.trim() !== query) return;
+      if (readId!==generation || document.getElementById("graph-find").value.trim() !== query) return;
       state.graphSearchHits = response.hits || [];
       renderGraphFindResults();
     } catch (error) {
@@ -851,6 +921,7 @@ async function querySelectedGraphNode(event) {
 }
 
 async function queryGraphRoot(rootId) {
+  const readId=++generation;
   const button = document.getElementById("graph-expand");
   button.disabled = true;
   document.getElementById("graph").classList.add("loading");
@@ -866,12 +937,14 @@ async function queryGraphRoot(rootId) {
         max_depth: Number(document.getElementById("graph-depth").value), max_nodes: 100, page_size: 100,
       }),
     });
+    if(readId!==generation)return;
     state.graphExtent = "local";
     state.graphPath = [];
     state.graphSelectedId = rootId;
     state.graphTransform = { scale: 1, x: 0, y: 0 };
     renderGraph(graph);
   } catch (error) {
+    if(readId!==generation)return;
     toast(error.message);
   } finally {
     document.getElementById("graph").classList.remove("loading");

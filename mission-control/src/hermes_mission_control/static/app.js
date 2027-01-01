@@ -93,9 +93,7 @@ async function showGraph(rootId, refresh = false) {
   try {
     const graph = await import("./graph-explorer.js");
     if (requestId !== graphRequest || state.researchMode !== "explore") return;
-    if (rootId) return await graph.queryGraphRoot(rootId);
-    if (!refresh && state.graphData) return graph.renderGraph(state.graphData);
-    await graph.loadGraph();
+    await graph.openWorkspace(rootId, refresh);
   } catch (error) {
     toast("Graph unavailable: " + error.message);
   }
@@ -137,6 +135,29 @@ document.getElementById("refresh-autonomy").addEventListener("click", async () =
   await Promise.all([loadDashboard({ silent: true }), loadWorkflows({ refresh: true, silent: true })]);
   renderAutonomy();
 });
+const journalButton = document.createElement("button");
+journalButton.type = "button";
+journalButton.className = "secondary";
+journalButton.textContent = "Decision journal";
+journalButton.onclick = () => {
+  openInspector("Agents", "Decision journal", '<section class="decision-journal"></section>');
+  mountDecisionJournal(document.querySelector("#inspector-body .decision-journal"));
+};
+document.querySelector("#agents .section-heading").append(journalButton);
+
+async function mountDecisionJournal(root, agentId) {
+  if (state.demo) {
+    root.textContent = "Decision records are unavailable in demonstration mode.";
+    return;
+  }
+  try {
+    const {mount} = await import("./decision-journal.js");
+    if (root.isConnected) mount(root, agentId);
+  } catch {
+    root.textContent = "Decision journal unavailable. Reopen to retry.";
+  }
+}
+
 document.getElementById("agent-filter").addEventListener("input", renderAgents);
 let libraryFilterTimer = null;
 document.getElementById("library-filter").addEventListener("input", () => {
@@ -502,6 +523,8 @@ document.getElementById("global-search-input").addEventListener("input", renderG
 function navigate(view, { resetScroll = true } = {}) {
   if (!allowedViews.has(view)) return;
   if (view !== "work") stopWorkStream();
+  if(view!=="command")window.stopCampaignHome?.();
+  if(view!=="autonomy")window.stopCampaignLoop?.();
   state.activeView = view;
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
   document.querySelectorAll(".view").forEach((item) => item.classList.toggle("active", item.id === view));
@@ -511,6 +534,8 @@ function navigate(view, { resetScroll = true } = {}) {
   else url.searchParams.set("view", view);
   window.history.replaceState({}, "", url);
   renderActiveView();
+  if (view === "approvals") void refreshResearchInbox();
+  else researchInbox = null;
   if (resetScroll) window.scrollTo({ top: 0, behavior: "smooth" });
   if (view === "work" && !state.demo) loadConversations();
   if (["workflows", "autonomy", "command"].includes(view) && state.dashboard) void loadWorkflows({ silent: true });
@@ -1163,22 +1188,26 @@ function startOverviewEvents() {
   const source = new EventSource(`/api/overview/events${query}`);
   state.overviewEventSource = source;
   source.onopen = () => {
+    if (state.overviewEventSource !== source) return;
     document.dispatchEvent(new CustomEvent('institution.transport', {detail:'connected'}));
     state.overviewReconnectAttempts = 0;
     state.overviewPollingFallback = false;
   };
   source.addEventListener("overview.changed", event => {
+    if (state.overviewEventSource !== source) return;
     state.replayUnavailable = JSON.parse(event.data).replay_available === false;
     document.dispatchEvent(new CustomEvent("institution.transport", {detail:state.replayUnavailable ? "disconnected" : "connected"}));
     queueOverviewRefresh(event);
   });
   source.addEventListener("overview.unavailable", () => {
+    if (state.overviewEventSource !== source) return;
     state.replayUnavailable = true;
     renderConnectionStatus();
     renderSnapshotAge();
     document.dispatchEvent(new CustomEvent("institution.transport", {detail:"disconnected"}));
   });
   source.addEventListener("overview.cursor_expired", () => {
+    if (state.overviewEventSource !== source) return;
     document.dispatchEvent(new CustomEvent('institution.transport', {detail:'reset'}));
     state.overviewEventCursor = null;
     state.replayUnavailable = true;
@@ -1195,12 +1224,11 @@ function startOverviewEvents() {
 }
 
 function queueOverviewRefresh(event) {
-  document.dispatchEvent(new CustomEvent('institution.changed'));
   const eventId = event?.lastEventId;
   if (eventId) {
-    const previous = Number(state.overviewEventCursor || 0);
-    if (Number(eventId) <= previous) return;
+    if (!/^\d+$/.test(eventId) || BigInt(eventId) <= BigInt(state.overviewEventCursor || 0)) return;
     state.overviewEventCursor = eventId;
+    document.dispatchEvent(new CustomEvent('institution.changed'));
   }
   if (state.overviewRefreshQueued) return;
   if (state.dashboardLoading) {
@@ -1235,17 +1263,18 @@ function renderActiveView({ background = false } = {}) {
   const data = state.dashboard;
   if (!data) return;
   const view = state.activeView;
+  if(view==="swarm")refreshAgentWorkspaces();
   const active = data.operation_summary?.active_total ?? (data.operations || []).filter(
     item => ["queued", "waiting_approval", "running", "blocked", "stalled"].includes(item.state)
   ).length;
   document.getElementById("activity-count").textContent = active;
   document.getElementById("activity-active-count").textContent = `${active} active`;
   document.getElementById("activity-status").classList.toggle("has-work", active > 0);
-  document.getElementById("approval-count").textContent = (data.approvals || []).filter(item => item.status === "pending").length;
+  document.getElementById("approval-count").textContent = (data.approvals || []).filter(item => item.status === "pending").length + founderReviews(data).filter(r => r.status !== "expired").length;
   document.getElementById("proposal-count").textContent = (data.proposals || []).filter(item => item.status === "proposed").length;
   document.getElementById("note-count").textContent = (data.operational_notes || []).filter(item => item.status !== "resolved").length;
   renderSnapshotAge();
-  if (background && !["command", "autonomy", "activity", "workflows"].includes(view)) return;
+  if (background && !["command", "autonomy", "activity", "workflows", "approvals"].includes(view)) return;
   const renderers = {
     command: renderCommand, autonomy: renderAutonomy, activity: renderActivity,
     workflows: renderWorkflows, missions: renderMissions, tasks: renderTasks,
@@ -1378,7 +1407,23 @@ function renderCommandFlow(data) {
   });
 }
 
+let homeTarget;
+document.addEventListener("click",event=>{
+  const button=event.target.closest("[data-focus-campaign]");
+  if(!button||state.demo)return;
+  homeTarget={id:button.dataset.focusCampaign,campaign_digest:button.dataset.digest};
+  closeInspector();
+  navigate("command");
+});
+
 function renderCommand() {
+  if(!state.demo&&state.activeView==="command"){
+    import("./campaign-home.js").then(module=>{
+      if(state.activeView!=="command"||state.demo)return;
+      module.mount(state.dashboard.alpha_campaigns||[],homeTarget);
+      homeTarget=null;
+    }).catch(()=>toast("Campaign overview unavailable."));
+  }
   const data = state.dashboard;
   const tasks = data.tasks || [];
   const agents = data.agents || [];
@@ -1836,8 +1881,8 @@ function renderControls() {
   const paused = Boolean(autonomyScope?.is_paused);
   const heroContext = paused
     ? "Drain paused: no new work starts; active work may finish."
-    : "Discovering, engineering, testing, and retaining evidence under bounded authority.";
-  document.getElementById("autonomy-hero-title").textContent = paused ? "Research admission is paused" : "Research loop is active";
+    : "Admission allows new research. See verified working agents for current execution.";
+  document.getElementById("autonomy-hero-title").textContent = paused ? "Research admission is paused" : "Research admission open";
   document.getElementById("autonomy-hero-context").textContent = heroContext;
   document.getElementById("autonomy-hero").classList.toggle("is-paused", paused);
   document.getElementById("autonomy-hero-control").innerHTML = autonomyControlButton(paused);
@@ -1890,6 +1935,15 @@ const autonomyStageDefinitions = [
   { id: "admit", step: "08", label: "Promote", detail: "Only candidates that survive every preregistered gate may enter prospective shadow monitoring.", match: /shadow|admission|promot|candidate|risk.?004/i, agents: /risk|shadow|admission|monitor/i },
 ];
 
+let requestedLoop;
+document.addEventListener("click",event=>{
+  const link=event.target.closest("[data-open-loop]");
+  if(!link||state.demo)return;
+  requestedLoop={id:link.dataset.openLoop,campaign_digest:link.dataset.digest};
+  closeInspector();
+  navigate("autonomy");
+});
+
 function renderAutonomy() {
   if (!state.dashboard) return;
   const workflows = state.workflows?.items || [];
@@ -1902,8 +1956,18 @@ function renderAutonomy() {
   const alpha = state.dashboard.alpha_discovery || {};
   const cycles = alpha.cycles || state.dashboard.research_cycles || [];
   const campaigns = state.dashboard.alpha_campaigns || [];
+  if(state.activeView==="autonomy"&&!state.demo){
+    import("./campaign-loop.js").then(({mount})=>{
+      if(state.activeView!=="autonomy"||state.demo)return;
+      mount(state.dashboard.alpha_campaigns||[],requestedLoop);
+      requestedLoop=null;
+    }).catch(()=>{
+      const loop=document.getElementById("campaign-loop");
+      loop.hidden=false;loop.textContent="Campaign trace unavailable";
+    });
+  }
 
-  document.getElementById("autonomy-state-title").textContent = paused ? "Admission paused; active work is draining" : "The governed research loop is active";
+  document.getElementById("autonomy-state-title").textContent = paused ? "Admission paused; active work is draining" : "Research workflow overview";
   document.getElementById("autonomy-state-context").textContent = paused
     ? "No new autonomous work may start. Existing leases retain their bounded authority until completion."
     : "Live records move through discovery, representation, engineering, independent challenge, testing, retention, and admission.";
@@ -1911,17 +1975,17 @@ function renderAutonomy() {
   bindAutonomyControl(document.getElementById("autonomy-page-control"));
   document.getElementById("autonomy-snapshot-age").textContent = document.getElementById("snapshot-age")?.textContent || "Live state";
   document.getElementById("autonomy-metrics").innerHTML = [
-    autonomyMetric(active.length, "active workflow leaves"),
-    autonomyMetric(cycles.filter((item) => !["completed", "failed", "cancelled"].includes(item.status)).length, "questions in motion"),
-    autonomyMetric(native.length, "native backtests running"),
-    autonomyMetric(terminal.length, "retained outcomes"),
+    autonomyMetric(active.length, "open workflow records"),
+    autonomyMetric(cycles.filter((item) => !["completed", "failed", "cancelled"].includes(item.status)).length, "open questions"),
+    autonomyMetric(native.length, "backtests reported running"),
+    autonomyMetric(terminal.length, "terminal workflow records"),
   ].join("");
 
   const stageModels = autonomyStageDefinitions.map((definition) => autonomyStageModel(definition, workflows, cycles, campaigns));
   const canvas = document.getElementById("autonomy-canvas");
   const focusedStage = document.activeElement.dataset.autonomyStage;
   const offset = canvas.scrollLeft;
-  canvas.innerHTML = `<div class="autonomy-flow">${stageModels.map((stage, index) => `${autonomyStageNode(stage)}${index < stageModels.length - 1 ? autonomyConnector(stage) : ""}`).join("")}</div>`;
+  canvas.innerHTML = `<div class="autonomy-flow">${stageModels.map((stage, index) => `${autonomyStageNode(stage)}${index < stageModels.length - 1 ? autonomyConnector() : ""}`).join("")}</div>`;
   canvas.scrollLeft = offset;
   const buttons = [...canvas.querySelectorAll("[data-autonomy-stage]")];
   for (const button of buttons) {
@@ -1937,7 +2001,7 @@ function renderAutonomy() {
     };
   }
   if (!canvas.parentElement.querySelector(".autonomy-feedback")) {
-    canvas.insertAdjacentHTML("afterend", `<div class="autonomy-feedback" aria-label="Retained outcomes inform the next discovery cycle"><span aria-hidden="true">↶</span><strong>Learning loop</strong><small>Every terminal result updates novelty, failure memory, and the next question.</small></div>`);
+    canvas.insertAdjacentHTML("afterend", `<div class="autonomy-feedback" aria-label="Research feedback"><span aria-hidden="true">↶</span><strong>Learning loop</strong><small>Check the campaign trace for recorded outcomes and rework.</small></div>`);
     bindStageScrolling(canvas);
   }
   renderAutonomyInspector(stageModels);
@@ -1950,20 +2014,15 @@ function autonomyMetric(value, label) {
 
 function autonomyStageModel(definition, workflows, cycles, campaigns) {
   const matches = workflows.filter((item) => definition.match.test(autonomyWorkflowText(item)));
-  const live = matches.filter((item) => ["queued", "running", "waiting_approval", "blocked", "stalled"].includes(item.state));
+  // A workflow can mention several stages. Text matches support navigation
+  // only. A directional signal requires an explicit stage transition.
+  const open = matches.filter(item => ["queued", "running", "waiting_approval", "blocked", "stalled"].includes(item.state));
   let observedCount = matches.length;
   if (definition.id === "discover") observedCount += cycles.length;
   if (definition.id === "execute") observedCount += campaigns.filter((item) => Number(item.trial_count || 0) > 0).length;
-  const stateName = live.some((item) => item.state === "stalled" || item.state === "blocked")
-    ? "attention"
-    : live.length
-      ? "active"
-      : matches.some((item) => item.state === "succeeded")
-        ? "complete"
-        : observedCount
-          ? "observed"
-          : "idle";
-  return { ...definition, matches, live, observedCount, state: stateName };
+  const stateName = open.some(item => ["stalled", "blocked"].includes(item.state))
+    ? "attention" : observedCount ? "observed" : "idle";
+  return { ...definition, matches, open, observedCount, state: stateName };
 }
 
 function autonomyWorkflowText(item) {
@@ -1977,13 +2036,12 @@ function autonomyStageNode(stage) {
     <span class="autonomy-stage-state"><i aria-hidden="true"></i>${escapeHtml(humanize(stage.state))}</span>
     <strong>${escapeHtml(stage.label)}</strong>
     <small>${escapeHtml(stage.detail)}</small>
-    <span class="autonomy-stage-count">${stage.live.length ? `${stage.live.length} live` : `${stage.observedCount} observed`}</span>
+    <span class="autonomy-stage-count">${stage.open.length ? `${stage.open.length} open` : `${stage.observedCount} observed`}</span>
   </button>`;
 }
 
-function autonomyConnector(stage) {
-  const active = stage.state === "active";
-  return `<span class="autonomy-connector ${active ? "is-live" : ""}" aria-hidden="true"><i></i></span>`;
+function autonomyConnector() {
+  return '<span class="autonomy-connector" aria-hidden="true"></span>';
 }
 
 function bindStageScrolling(canvas) {
@@ -2058,13 +2116,10 @@ function renderMissions() {
     </div>`;
   }).join("") : empty("No missions match this view.");
   document.querySelectorAll("[data-mission-approve]").forEach((button) => {
-    button.onclick = async () => {
-      await api(`/api/missions/${button.dataset.missionApprove}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Hermes-Intent": "founder-action" },
-        body: JSON.stringify({ reason: "Founder approved the immutable supervised mission plan." }),
-      });
-      await loadDashboard();
+    button.onclick = () => {
+      const mission = missions.find(m => String(m.id) === button.dataset.missionApprove);
+      if (mission?.supervision_enabled && mission.manifest && mission.manifest_digest) reviewMission(mission);
+      else toast("Mission plan unavailable. Refresh before review.");
     };
   });
 }
@@ -2115,6 +2170,140 @@ function renderTasks() {
   bindEntityButtons();
 }
 
+let researchInbox = null;
+let inboxRequest = 0;
+let inboxPending = false;
+let inboxError = false;
+let approvalKind = "";
+
+async function refreshResearchInbox() {
+  if (state.demo || state.activeView !== "approvals" || !state.dashboard) return;
+  const sequence = ++inboxRequest;
+  inboxPending = true;
+  inboxError = false;
+  renderApprovals();
+  try {
+    const result = await request("/api/approvals/research", {cache:"no-store"});
+    if (sequence === inboxRequest) researchInbox = result;
+  } catch {
+    if (sequence === inboxRequest) inboxError = true;
+  } finally {
+    if (sequence === inboxRequest) {
+      inboxPending = false;
+      if (state.activeView === "approvals") renderApprovals();
+    }
+  }
+}
+
+function founderReviews(data) {
+  const rows = [];
+  const add = (kind, item, title, note, review, status = "actionable") =>
+    rows.push({kind, id:item.id, title, note, review, status});
+  const digest = value => /^[a-f0-9]{64}$/.test(value);
+  const verified = !state.demo && state.activeView === "approvals" && researchInbox && !inboxError;
+  const mandates = verified ? researchInbox.mandates : data.alpha_discovery?.mandates || [];
+  for (const m of mandates.filter(m => m.status === "awaiting_approval")) {
+    const expired = Date.parse(m.valid_until) <= Date.now();
+    const ready = currentMandate(m) && digest(m.mandate_digest) && m.specification && !m.specification.summary_only && m.budget;
+    add("Mandate", m, m.objective, expired ? "Validity window ended" : ready ?
+      `${m.mandate_key} · Approve and activate research only` : "Check the validity window and complete mandate contract.",
+      ready ? () => openMandateApproval(m) : null, expired ? "expired" : ready ? "actionable" : "blocked");
+  }
+  const campaigns = verified ? researchInbox.campaigns : (data.alpha_campaigns || []).filter(c => c.status === "awaiting_activation");
+  for (const c of campaigns) {
+    const blocker = !verified ? "Activation contract unverified" : c.blocker || (!digest(c.campaign_digest) && "Missing campaign digest");
+    add("Campaign", c, c.objective, `${c.campaign_key} · ${blocker || "Activate bounded research"}`,
+      verified ? () => reviewCampaign(c) : null, blocker ? "blocked" : "actionable");
+  }
+  for (const m of data.missions || []) {
+    if (m.supervision_status !== "pending_approval") continue;
+    const ready = m.supervision_enabled && m.manifest && digest(m.manifest_digest);
+    add("Mission", m, m.objective, ready ? "Approve supervised execution of the reviewed plan" : "Supervision or plan unavailable",
+      ready ? () => reviewMission(m) : null, ready ? "actionable" : "blocked");
+  }
+  for (const c of data.research_cycles || []) {
+    if (c.status !== "awaiting_brief" || c.digest?.approval) continue;
+    const ready = digest(c.question_digest);
+    add("Question", c, c.question, ready ? "Daily brief preparation only" : "Missing question digest",
+      ready ? () => reviewQuestion(c) : null, ready ? "actionable" : "blocked");
+  }
+  for (const p of data.proposals || []) {
+    if (p.status !== "proposed") continue;
+    add("Proposal", p, p.proposal.summary, p.proposal.proposed_task ?
+      "Review task creation or reject · Execution approval is separate" : "Needs clarification · Review or reject",
+      () => openProposal(p.id));
+  }
+  for (const e of data.authority?.exceptions || []) {
+    if (e.status === "pending") add("Governance", e, e.decision_type || "Authority exception",
+      "Requires an independent governance decision.", null, "blocked");
+  }
+  return rows;
+}
+
+function reviewContract(title, objective, effect, body, actions) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "modal decision-modal";
+  dialog.setAttribute("aria-label", title);
+  dialog.innerHTML = `<form><div class="dialog-heading"><h2>${escapeHtml(title)}</h2>
+    <button class="icon-button" type="button" aria-label="Close">×</button></div>
+    <div class="decision-summary"><strong>${escapeHtml(objective)}</strong><p>${escapeHtml(effect)}</p>
+    <details><summary>Review scope and evidence</summary><pre>${escapeHtml(JSON.stringify(body,null,2))}</pre></details></div>
+    ${actions.length ? `<label>Decision rationale<textarea required minlength="10" maxlength="1000"></textarea></label>
+    <label class="decision-acknowledgement"><input type="checkbox" required>I reviewed the scope and understand the effect of my decision.</label>
+    <p role="alert" class="decision-error" hidden></p><div class="dialog-actions">${actions.map(([label],i) =>
+      `<button type="submit" value="${i}" class="${i || actions.length === 1 ? "command" : "secondary danger"}">${label}</button>`).join("")}</div>` : ""}</form>`;
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector(".icon-button").onclick = () => dialog.close();
+  dialog.querySelector("form").onsubmit = async event => {
+    event.preventDefault();
+    const submit = event.submitter;
+    if (!submit || submit.disabled || state.demo) return;
+    const buttons = dialog.querySelectorAll("[type=submit]");
+    const reason = dialog.querySelector("textarea").value.trim();
+    const error = dialog.querySelector("[role=alert]");
+    try {
+      if (reason.length < 10) throw Error("Provide at least 10 characters of rationale.");
+      buttons.forEach(b => b.disabled = true);
+      await actions[Number(submit.value)][1](reason);
+      dialog.close();
+      await loadDashboard();
+    } catch (e) {
+      error.textContent = e.message;
+      error.hidden = false;
+      buttons.forEach(b => b.disabled = false);
+    }
+  };
+  dialog.showModal();
+}
+
+async function reviewCampaign(c, valid=()=>true) {
+  const url = "/api/approvals/campaigns/" + encodeURIComponent(c.id);
+  const full = await request(url,{cache:"no-store"});
+  if(!valid())return;
+  if (full.id !== c.id || full.campaign_digest !== c.campaign_digest) throw Error("Campaign changed. Refresh before review.");
+  const blocker = full.blocker || c.blocker;
+  reviewContract("Campaign activation", full.objective, blocker ||
+    "Starts the research campaign and may queue work. No capital, orders or live trading.",
+    full, blocker ? [] : [["Activate campaign", reason => mutate(url+"/activate", {
+      expected_campaign_digest:full.campaign_digest, acknowledge_no_capital:true, reason
+    }, "Campaign activated.")]]);
+}
+
+function reviewMission(m) {
+  reviewContract("Mission plan", m.objective, "Starts supervision of this immutable plan.",
+    {id:m.id, digest:m.manifest_digest, plan:m.manifest},
+    [["Approve plan", reason => mutate(`/api/missions/${encodeURIComponent(m.id)}/approve`, {reason}, "Mission approved.")]]);
+}
+
+function reviewQuestion(c) {
+  const decide = decision => rationale => mutate(`/api/research/cycles/${encodeURIComponent(c.id)}/decision`,
+    {expected_question_digest:c.question_digest, decision, rationale}, "Question decision recorded.");
+  reviewContract("Research question", c.question, "Approval authorizes brief preparation only.",
+    {date:c.cycle_date, digest:c.question_digest, selection:c.digest?.selection},
+    [["Reject", decide("rejected")], ["Approve brief", decide("approved")]]);
+}
+
 function renderApprovals() {
   if (!state.dashboard) return;
   const center = state.dashboard.approval_center || { counts: {}, items: [] };
@@ -2126,15 +2315,43 @@ function renderApprovals() {
     if (!item.current || (item.changed_fields || []).length) return "superseded";
     return item.actionable ? "actionable" : "blocked";
   };
-  const items = state.approvalView === "all" ? allItems : allItems.filter((item) => classifyApproval(item) === state.approvalView);
-  const counts = center.counts || {};
+  const reviews = founderReviews(state.dashboard);
+  const matches = kind => !approvalKind || kind === approvalKind;
+  const visible = reviews.filter(row => matches(row.kind));
+  const campaignsByTask = new Map((state.dashboard.alpha_campaigns || [])
+    .filter(c => c.execution?.task_id).map(c => [c.execution.task_id,c]));
+  const taskCampaign = entry => campaignsByTask.get(entry.task?.id || entry.approval.task_id);
+  const tasks = matches("Task") ? allItems : approvalKind === "Campaign" ? allItems.filter(taskCampaign) : [];
+  const total = tab => visible.filter(row => tab === "all" || row.status === tab).length +
+    tasks.filter(item => tab === "all" || classifyApproval(item) === tab).length;
+  const items = tasks.filter(item => state.approvalView === "all" || classifyApproval(item) === state.approvalView);
+  const others = visible.filter(row => state.approvalView === "all" || row.status === state.approvalView);
+  document.getElementById("approval-count").textContent = (center.counts?.pending ?? allItems.filter(i => i.approval.status === "pending").length)
+    + reviews.filter(row => row.status !== "expired").length;
+  document.querySelectorAll("[data-approval-view]").forEach(button => {
+    const tab = button.dataset.approvalView;
+    button.textContent = humanize(tab) + " · " + total(tab);
+    button.setAttribute("aria-selected", String(state.approvalView === tab));
+  });
   document.getElementById("approval-summary").innerHTML = [
-    metric(counts.actionable || 0, "Ready", "Current and executable"),
-    metric(counts.blocked || 0, "Blocked", "Prerequisite or state mismatch"),
-    metric(counts.decided || 0, "Decided", "Receipts retained"),
+    metric(total("actionable"), "Review now", "Each decision has its own scope"),
+    metric(total("blocked"), "Blocked", "Prerequisite or authority required"),
+    metric(center.counts?.decided || 0, "Task decisions", "Recent receipts shown in Decided"),
   ].join("");
-  document.getElementById("approval-list").innerHTML = items.length ? items.map((item) => {
+  const list = document.getElementById("approval-list");
+  const warning = inboxError ? "Research requests unavailable. Refresh before deciding." :
+    inboxPending ? "Checking research requests…" : researchInbox?.limited ? "Campaign results capped at 200." : "";
+  const kinds = ["Task", "Mandate", "Campaign", "Mission", "Question", "Proposal", "Governance"];
+  const filters = `<label>Decision type <select id="approval-kind"><option value="">All types</option>${kinds.map(kind =>
+    `<option ${approvalKind === kind ? "selected" : ""} value="${kind}">${kind} (${kind === "Task" ? allItems.length : reviews.filter(r=>r.kind===kind).length + (kind === "Campaign" ? allItems.filter(taskCampaign).length : 0)})</option>`).join("")}</select></label>
+    <p class="muted" role="status">${warning || "Pending founder reviews and recent task receipts. Independent reviews stay with their assigned reviewers."}</p>`;
+  const cards = others.map((row, index) => `<article class="approval approval-${row.status === "actionable" ? "ready" : row.status}">
+    <div><div class="approval-scope">${row.kind} · ${escapeHtml(row.id)}</div><h2>${escapeHtml(row.title)}</h2>
+    <p class="approval-objective">${escapeHtml(row.note)}</p></div><div class="approval-actions">
+    ${row.review ? `<button class="secondary" data-founder-review="${index}">Review ${row.kind.toLowerCase()}</button>` : statusBadge(row.status)}</div></article>`).join("");
+  const taskCards = items.map((item) => {
     const approval = item.approval;
+    const campaign = taskCampaign(item);
     const task = item.task || {};
     const canResend = task.approval_required && ["pending_approval", "queued"].includes(task.status) && ["pending", "expired"].includes(approval.status);
     const readiness = approval.status !== "pending" ? approval.status : item.actionable ? "ready" : "blocked";
@@ -2142,7 +2359,7 @@ function renderApprovals() {
     return `
     <article class="approval approval-${escapeHtml(readiness)}">
       <div>
-        <div class="approval-scope">${escapeHtml(task.task_number || approval.id)} · review ${shortHash(item.review_digest)}</div>
+        <div class="approval-scope">${campaign ? "Campaign task · " + escapeHtml(campaign.campaign_key) + " · " : ""}${escapeHtml(task.task_number || approval.id)} · review ${shortHash(item.review_digest)}</div>
         <h2>${escapeHtml(task.title || `${approval.scope?.project || "Unknown project"} approval`)}</h2>
         <p class="approval-objective">${escapeHtml(task.objective || "No objective recorded.")}</p>
         <div class="entity-meta"><span>Risk ${approval.risk_level}</span><span title="${escapeHtml(approval.plan_digest)}">Plan ${shortHash(approval.plan_digest)}</span><span>${item.prerequisites?.length || 0} prerequisites</span><span>Requested ${relativeTime(approval.created_at)}</span></div>
@@ -2151,12 +2368,33 @@ function renderApprovals() {
       </div>
       <div class="approval-actions"><a class="secondary button-link" href="?view=approvals&amp;approval=${encodeURIComponent(approval.id)}">Review link</a>${canResend ? `<button class="secondary" data-resend-approval="${task.id}">${approval.status === "expired" ? "Reissue review" : "Resend to Telegram"}</button>` : ""}${approval.status === "pending" ? `<button class="secondary danger" data-decision="reject" data-id="${approval.id}">Reject</button><button class="command" data-decision="approve" data-id="${approval.id}" ${item.actionable ? "" : "disabled"}>Review & approve</button>` : `<button class="secondary" data-decision="review" data-id="${approval.id}">View receipt</button>`}</div>
     </article>`;
-  }).join("") : empty("No approval gates recorded.");
+  }).join("");
+  const markup = filters + (taskCards + cards || empty("No matching decisions in this view."));
+  const focus = list.contains(document.activeElement) && document.activeElement.id === "approval-kind";
+  if (list.lastMarkup !== markup) {
+    list.innerHTML = markup;
+    list.lastMarkup = markup;
+  }
+  const select = document.getElementById("approval-kind");
+  if (focus) select.focus({preventScroll:true});
+  select.onchange = () => {
+    approvalKind = select.value;
+    state.approvalView = "all";
+    renderApprovals();
+  };
+  list.querySelectorAll("[data-founder-review]").forEach(button => {
+    button.onclick = async () => {
+      button.disabled = true;
+      try { await others[button.dataset.founderReview].review(); }
+      catch (error) { toast(error.message); }
+      finally { button.disabled = false; }
+    };
+  });
   document.querySelectorAll("[data-decision]").forEach((button) => {
-    button.addEventListener("click", () => openDecision(button.dataset.id, button.dataset.decision));
+    button.onclick = () => openDecision(button.dataset.id, button.dataset.decision);
   });
   document.querySelectorAll("[data-resend-approval]").forEach((button) => {
-    button.addEventListener("click", async () => {
+    button.onclick = async () => {
       button.disabled = true;
       try {
         await mutate(
@@ -2168,7 +2406,7 @@ function renderApprovals() {
       } finally {
         button.disabled = false;
       }
-    });
+    };
   });
   if (requestedApproval && !state.requestedApprovalOpened) {
     const requested = allItems.find((item) => String(item.approval.id) === requestedApproval);
@@ -2181,16 +2419,27 @@ function renderApprovals() {
   const activeDelegations = (authority.delegations || []).filter((item) => item.status === "active");
   const activeExceptions = (authority.exceptions || []).filter((item) => item.status === "approved");
   document.getElementById("authority-policy").innerHTML = policy ? `
-    <div class="policy-row"><strong>Policy</strong><span>${escapeHtml(policy.version)}</span>${statusBadge(policy.status)}</div>
-    <div class="policy-row"><strong>Digest</strong><span class="mono">${shortHash(policy.manifest_digest)}</span><span>${policy.manifest?.decisions?.length || 0} rights</span></div>
-    <div class="policy-row"><strong>Delegated</strong><span>${activeDelegations.length} active</span><span>${activeExceptions.length} exceptions</span></div>
+    <div class="policy-row"><strong>Version</strong><span>${escapeHtml(policy.version)}</span>${statusBadge(policy.status)}</div>
+    <div class="policy-row"><strong>Digest</strong><span class="mono" title="${escapeHtml(policy.manifest_digest)}">${escapeHtml(shortHash(policy.manifest_digest))}</span><span>${policy.manifest?.decisions?.length || 0} rights</span></div>
+    <div class="policy-row"><strong>Delegations</strong><span>${activeDelegations.length} active</span></div>
+    <div class="policy-row"><strong>Exceptions</strong><span>${activeExceptions.length} approved</span></div>
   ` : empty("No active authority policy. Consequential decisions fail closed.");
 }
 
 let reviewRequest = 0;
-async function openDecision(id, action) {
+async function openDecision(id, action, bound=null) {
   const sequence = ++reviewRequest;
   let item = (state.dashboard.approval_center?.items || []).find((entry) => String(entry.approval.id) === id);
+  if(bound&&!state.demo){
+    const detail=await request("/api/approvals/"+encodeURIComponent(id),{cache:"no-store"});
+    if(sequence!==reviewRequest||!bound.valid())return;
+    if(detail.approval?.id!==id||detail.approval.task_id!==bound.task_id||
+       detail.task?.id!==bound.task_id||detail.approval.plan_digest!==bound.plan_digest||
+       detail.approval.status!=="pending"||!detail.task.input_contract||detail.task.summary_only||
+       !/^[a-f0-9]{64}$/.test(detail.review_digest))return toast("Approval changed. Refresh before reviewing.");
+    if(!detail.current||!detail.actionable||detail.task.plan_digest!==bound.plan_digest)action="review";
+    item=detail;
+  }
   if (!item) return;
   if (!state.demo && item.task?.summary_only) {
     try {
@@ -2255,6 +2504,13 @@ function agentIsRetired(agent) {
   return agent.is_enabled === false || ["revoked", "retired", "disabled"].includes(agent.status);
 }
 
+function refreshAgentWorkspaces() {
+  import("./agent-workspace.js").then(module=>module.render()).catch(()=>{
+    const panel=document.querySelector(".agent-workspace");
+    if(panel)panel.textContent="Activity unavailable";
+  });
+}
+
 function renderAgents() {
   if (!state.dashboard) return;
   const filter = document.getElementById("agent-filter").value.trim().toLowerCase();
@@ -2282,7 +2538,7 @@ function renderAgents() {
       <span class="agent-name">${escapeHtml(agentDisplayName(agent))}</span>
       <span class="agent-machine">${escapeHtml(agent.machine)} · heartbeat ${relativeTime(agent.last_heartbeat_at)}</span>
       <span class="agent-role">${escapeHtml(manifest?.role || agent.role || agent.hermes_profile || "Worker")}</span>
-      <span class="agent-assignment"><span>${currentTask ? "Assigned now" : latestTask ? "Most recent task" : "No current assignment"}</span><strong>${escapeHtml(latestTask?.title || (agentIsRetired(agent) ? "Retained audit record" : "View profile for task history"))}</strong></span>
+      <span class="agent-assignment"><span>${latestTask ? "Last reported assignment" : "Execution unverified"}</span><strong>${escapeHtml(latestTask?.title || (agentIsRetired(agent) ? "Retained audit record" : "View profile for task history"))}</strong></span>
       <span class="agent-card-footer"><span>${(agent.capabilities || []).length} capabilities</span><span>Risk ceiling ${manifest?.risk_ceiling ?? agent.risk_ceiling ?? "–"}</span><span>${grants.length} active grants · ${workloadIdentity ? `${workloadIdentity.scopes.length} scopes` : identities.length ? "identity expired or unverified" : "no workload identity"}</span><span>${deployment ? `Package ${escapeHtml(deployment.package.version)}` : "No active package"} · ${charter ? `Charter ${escapeHtml(charter.version)}` : "No active charter"}</span></span>
     </button>`;
   };
@@ -2293,6 +2549,7 @@ function renderAgents() {
   document.getElementById("agent-matrix").innerHTML = active.map(renderCard).join("") || empty("No active agents match.");
   document.getElementById("retired-agent-matrix").innerHTML = retired.map(renderCard).join("") || empty("No retired agents match.");
   bindEntityButtons();
+  refreshAgentWorkspaces();
 }
 
 function renderInfrastructure() {
@@ -3079,7 +3336,7 @@ function renderResearch({ knowledgeOnly = false } = {}) {
         <p>${escapeHtml(item.objective)}</p><p>${escapeHtml(boundary)}</p>
         ${execution ? `<div class="entity-meta"><span>Executor ${escapeHtml(humanize(execution.status))}</span><span>${execution.attempt_count}/${execution.max_attempts} attempts</span><span>${escapeHtml(humanize(execution.disposition || "awaiting receipt"))}</span><span>Worker ${relativeTime(execution.heartbeat_at)}</span><span class="mono">${escapeHtml(execution.task_number)}</span></div>` : ""}
         ${item.terminal_reason?.category ? `<p class="operation-error">${escapeHtml(humanize(item.terminal_reason.category))}</p>` : ""}
-      </div><div class="entity-side">${statusBadge(campaignDisplayStatus(item))}<button type="button" class="secondary" data-live-campaign="${escapeHtml(item.id)}" data-live-digest="${escapeHtml(item.campaign_digest)}">Inspect live</button></div>
+      </div><div class="entity-side">${statusBadge(campaignDisplayStatus(item))}<button type="button" class="secondary" data-focus-campaign="${escapeHtml(item.id)}" data-digest="${escapeHtml(item.campaign_digest)}">Focus Home</button><button type="button" class="secondary" data-open-loop="${escapeHtml(item.id)}" data-digest="${escapeHtml(item.campaign_digest)}">Trace loop</button><button type="button" class="secondary" data-live-campaign="${escapeHtml(item.id)}" data-live-digest="${escapeHtml(item.campaign_digest)}">Inspect live</button></div>
     </article>`;
   }).join("") : empty("No admitted real-data alpha campaign has been registered.");
   document.getElementById("research-datasets").innerHTML = datasetManifests.length ? datasetManifests.map((item) => {
@@ -3142,12 +3399,12 @@ function renderResearch({ knowledgeOnly = false } = {}) {
   document.getElementById("research-list").innerHTML = tasks.length ? tasks.map((task) => {
     const summary = task.result?.summary || {};
     const oos = summary.out_of_sample || {};
-    return `<div class="research-row" data-task-id="${task.id}">
-      <div><h3>${escapeHtml(summary.hypothesis_id || task.title)}</h3><div class="entity-meta"><span>${escapeHtml(summary.program_id || task.task_number)}</span><span class="mono">${shortHash(summary.evidence_sha256 || task.result?.base_commit)}</span></div></div>
+    return `<div class="research-row" data-experiment="${task.id}">
+      <div><button type="button" class="text-button" data-task-id="${task.id}">${escapeHtml(summary.hypothesis_id || task.title)}</button><div class="entity-meta"><span>${escapeHtml(summary.program_id || task.task_number)}</span><span class="mono">${shortHash(summary.evidence_sha256 || task.result?.base_commit)}</span></div></div>
       <div class="research-stat"><strong>${number(oos.annualized_sharpe)}</strong><span>OOS Sharpe</span></div>
       <div class="research-stat"><strong>${percent(oos.maximum_drawdown)}</strong><span>Max drawdown</span></div>
       <div class="research-stat"><strong>${oos.trades ?? "–"}</strong><span>Trades</span></div>
-      <div>${statusBadge(summary.verdict || task.status)}<div class="entity-meta"><span>${summary.production_eligible === false ? "Not production eligible" : "Gate unknown"}</span></div></div>
+      <div>${statusBadge(summary.verdict || task.status)}<div class="entity-meta"><span>${summary.production_eligible === false ? "Not production eligible" : "Gate unknown"}</span></div><button class="secondary" type="button" data-live-task="${escapeHtml(task.id)}">Inspect live</button></div>
     </div>`;
   }).join("") : empty("No research experiments recorded.");
   bindEntityButtons();
@@ -3281,6 +3538,7 @@ async function openTask(id) {
   if (!task) return;
   const artifacts = (state.dashboard.artifacts || []).filter((item) => item.task_id === task.id);
   openInspector("Task", task.title, `
+    <button class="secondary" data-follow="task:${escapeHtml(task.id)}">Follow task</button>
     <section class="detail-section"><h3>Lifecycle</h3><dl class="detail-grid">
       <dt>Status</dt><dd>${statusBadge(taskDisplayStatus(task))}</dd>
       <dt>Task number</dt><dd class="mono">${escapeHtml(task.task_number)}</dd>
@@ -3366,17 +3624,22 @@ function openOperation(id) {
   `);
 }
 
-async function openAgent(id) {
-  const agent = state.dashboard.agents.find((item) => String(item.id) === String(id));
+async function openAgent(id, tab="now", fallback=null) {
+  const agent = state.dashboard.agents.find((item) => String(item.id) === String(id)) || fallback;
   if (!agent) return;
   state.agentDetail = null;
-  state.agentDetailTab = "overview";
+  state.agentDetailTab = tab;
   state.agentDetailLoading = true;
   openInspector("Agent", agentDisplayName(agent), agentInspectorLoading());
+  const loading=document.querySelector(".agent-detail-loading");
   try {
-    state.agentDetail = await request(`/api/agents/${encodeURIComponent(id)}/detail?offset=0&limit=25`);
+    const detail = await request(`/api/agents/${encodeURIComponent(id)}/detail?offset=0&limit=25`);
+    if(!loading?.isConnected)return;
+    if(String(detail.agent?.id)!==String(id))throw Error("Agent identity mismatch");
+    state.agentDetail=detail;
     renderAgentInspector();
   } catch (error) {
+    if(!loading?.isConnected)return;
     document.getElementById("inspector-body").innerHTML = `<section class="agent-inspector-error" role="alert"><h3>Agent evidence unavailable</h3><p>${escapeHtml(error.message)}</p><button class="secondary" type="button" id="retry-agent-detail">Retry</button></section>`;
     document.getElementById("retry-agent-detail").onclick = () => openAgent(id);
   } finally {
@@ -3402,7 +3665,7 @@ function agentBot(agent, size = "medium") {
 function renderAgentInspector({ focusTab = false } = {}) {
   const detail = state.agentDetail;
   if (!detail) return;
-  const tabs = ["overview", "now", "history", "workflows", "governance"];
+  const tabs = ["overview", "now", "journal", "history", "workflows", "governance"];
   const active = tabs.includes(state.agentDetailTab) ? state.agentDetailTab : "overview";
   const body = document.getElementById("inspector-body");
   body.innerHTML = `
@@ -3410,22 +3673,26 @@ function renderAgentInspector({ focusTab = false } = {}) {
       <div class="agent-inspector-identity">${agentBot(detail.agent, "large")}<div><strong>${escapeHtml(agentDisplayName(detail.agent))}</strong><span>${escapeHtml(detail.agent.machine || "Machine unreported")}</span></div></div>
       ${statusBadge(detail.agent.presence || detail.agent.status || "unknown")}
     </div>
+    <button class="secondary" data-follow="agent:${escapeHtml(detail.agent.id)}">Follow agent</button>
     <div class="agent-inspector-tabs" role="tablist" aria-label="Agent evidence">
       ${tabs.map((tab) => `<button type="button" role="tab" id="agent-tab-${tab}" aria-controls="agent-panel" aria-selected="${tab === active}" tabindex="${tab === active ? "0" : "-1"}" data-agent-tab="${tab}">${escapeHtml(humanize(tab))}</button>`).join("")}
     </div>
     <div id="agent-panel" class="agent-inspector-panel" role="tabpanel" aria-labelledby="agent-tab-${active}" tabindex="0">${agentInspectorPanel(detail, active)}</div>`;
   bindAgentInspectorControls();
+  if(active==="now")refreshAgentWorkspaces();
+  if (active === "journal" && detail.agent.id) {
+    mountDecisionJournal(body.querySelector(".decision-journal"), detail.agent.id);
+  }
   if (focusTab) document.getElementById(`agent-tab-${active}`)?.focus();
 }
 
 function agentInspectorPanel(detail, tab) {
+  if (tab === "journal") return '<section class="decision-journal">Loading decisions…</section>';
   const agent = detail.agent;
   if (tab === "now") {
-    const lease = detail.current_lease;
-    const leaseTaskId = canonicalLeaseTaskId(lease, detail.task_history.items);
-    return `<section class="detail-section agent-current-work"><h3>Current assignment</h3>${lease ? `<button class="entity-row" type="button" ${leaseTaskId ? `data-task-id="${escapeHtml(leaseTaskId)}"` : "disabled"}><span class="entity-primary"><strong>${escapeHtml(lease.title || lease.operation_key || "Governed work")}</strong><span class="entity-meta"><span>${escapeHtml(humanize(lease.phase || lease.status || "running"))}</span><span>${escapeHtml(lease.machine || agent.machine || "Machine unreported")}</span></span></span><span class="entity-side">${statusBadge(lease.status || "running")}</span></button><dl class="detail-grid"><dt>Role</dt><dd>${escapeHtml(detail.charter?.role || agent.role || "Not recorded")}</dd><dt>Goal</dt><dd>${escapeHtml(lease.objective || "Open task for recorded goal")}</dd></dl>` : '<p class="muted">No current assignment. Historical work is available in History.</p>'}</section>
+    return `<section class="agent-workspace" data-workspace="${escapeHtml(agent.id)}">Checking execution evidence…</section>
       <section class="detail-section"><h3>Task status evidence</h3>${sourceEvidence(detail.provenance?.task_status)}</section>
-      <section class="detail-section"><h3>Latest heartbeat</h3><dl class="detail-grid"><dt>Observed</dt><dd>${formatDate(agent.last_heartbeat_at)}</dd><dt>History</dt><dd>${escapeHtml(humanize(detail.heartbeat_history.availability))}</dd></dl><p class="evidence-boundary">${escapeHtml(detail.heartbeat_history.claim_boundary)}</p></section>
+      <section class="detail-section"><h3>Heartbeat at profile load</h3><dl class="detail-grid"><dt>Observed</dt><dd>${formatDate(agent.last_heartbeat_at)}</dd><dt>History</dt><dd>${escapeHtml(humanize(detail.heartbeat_history.availability))}</dd></dl><p class="evidence-boundary">${escapeHtml(detail.heartbeat_history.claim_boundary)}</p></section>
       ${referenceSection(detail.references)}`;
   }
   if (tab === "history") {
@@ -3470,14 +3737,6 @@ function agentInitials(agent) {
   return (agent.display_name || agent.slug || "A").split(/[\s-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
-function canonicalLeaseTaskId(lease, tasks) {
-  if (!lease) return null;
-  const direct = tasks.find((item) => String(item.id) === String(lease.id));
-  if (direct) return direct.id;
-  const operationTaskId = String(lease.operation_key || "").match(/^task:(.+)$/)?.[1];
-  return tasks.some((item) => String(item.id) === operationTaskId) ? operationTaskId : null;
-}
-
 function bindAgentInspectorControls() {
   document.querySelectorAll("[data-agent-tab]").forEach((button) => {
     button.onclick = () => {
@@ -3514,6 +3773,7 @@ async function loadMoreAgentHistory() {
   try {
     const history = detail.task_history;
     const next = await request(`/api/agents/${encodeURIComponent(detail.agent.id)}/detail?offset=${history.offset + history.items.length}&limit=${history.limit}`);
+    if(!button.isConnected || detail!==state.agentDetail || next.agent?.id!==detail.agent.id)return;
     detail.task_history.items.push(...next.task_history.items);
     detail.task_history.has_more = next.task_history.has_more;
     for (const membership of next.workflow_memberships || []) {
@@ -3685,13 +3945,13 @@ function setCopilotState(label, busy) {
 function renderResearchWorkspaceStatus() {
   const element = document.getElementById("research-workspace-status");
   if (!element) return;
-  const graph = state.graphData || {};
+  const graph = state.atlasSummary || state.graphData || {};
   const domains = state.dashboard?.research_domains || [];
   const blocked = state.dashboard?.blocked_artifacts || {};
   const graphReady = Boolean(graph.projection_version);
   element.innerHTML = `
     <div><span>Projection</span><strong>${escapeHtml(graph.projection_version || (state.graphData ? "Unavailable" : "Not loaded"))}</strong><small>${graphReady ? "Bounded read model" : state.graphData ? "Graph evidence unavailable" : "Open Explore to load"}</small></div>
-    <div><span>Visible graph</span><strong>${(graph.nodes || []).length.toLocaleString()} / ${(graph.edges || []).length.toLocaleString()}</strong><small>Nodes / relationships</small></div>
+    <div><span>Visible graph</span><strong>${(graph.nodeCount ?? graph.nodes?.length ?? 0).toLocaleString()} / ${(graph.edgeCount ?? graph.edges?.length ?? 0).toLocaleString()}</strong><small>${escapeHtml(graph.caption || "Nodes / relationships")}</small></div>
     <div><span>Qualified domains</span><strong>${domains.length.toLocaleString()}</strong><small>Authorized research curricula</small></div>
     <div><span>Ingestion attention</span><strong>${Number(blocked.total || 0).toLocaleString()}</strong><small>Blocked or quarantined artifacts</small></div>`;
 }
@@ -4219,6 +4479,7 @@ window.setInterval(() => {
   if (!state.demo && state.activeView === "work") loadConversations();
 }, 10000);
 window.setInterval(() => {
+  if (state.activeView === "approvals" && !document.hidden && !inboxPending && !document.querySelector("dialog[open]")) void refreshResearchInbox();
   if (!state.demo && state.activeView === "research") loadBacktests();
   if (!state.demo && state.activeView === "research") window.loadCandidateBlockers?.();
 }, 15000);

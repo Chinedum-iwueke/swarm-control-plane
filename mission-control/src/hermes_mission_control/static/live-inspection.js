@@ -1,6 +1,10 @@
 // The stream is a wake-up signal. Only a fresh, exact read can change the inspector.
 (() => {
   let session;
+  const held=()=>{
+    const timeline=window.InstitutionTelemetry?.loopState();
+    return document.hidden||timeline?.paused||(timeline&&timeline.windowName!=="live");
+  };
   const esc = value => escapeHtml(String(value ?? "Unknown"));
   const label = value => value ? humanize(value) : "Unknown";
   const stamp = value => value ? new Date(value).toLocaleString() : "None recorded";
@@ -12,6 +16,7 @@
     let html = "";
     if (c) {
       const o = c.observation;
+      html += `<button class="secondary" data-open-loop="${esc(c.id)}" data-digest="${esc(c.digest)}">Trace campaign loop ↗</button>`;
       html += block(c.key, field("Campaign", c.id) + field("Digest", c.digest) +
         field("Operator mode", label(c.mode)) + field("Recorded state", label(o.recorded_status)) +
         field("Phase", label(o.phase)) + field("Next action", label(o.next_action)) +
@@ -37,7 +42,7 @@
     html += (t.attempt > 1 ? button("older","Previous attempt") : "") +
       (t.attempt < t.latest_attempt ? button("newer","Next attempt") : "") +
       (query.attempt != null ? button("latest","Follow latest attempt") : "") + button("task","Task details");
-    html += block("Measured progress", t.measurements.map(sample =>
+    html += block("Measured progress", t.measurements.slice(0,2).map(sample =>
       field(stamp(sample.at),Object.entries(sample.values).map(([k,v])=>label(k)+" "+v).join(" · "))).join("") ||
       field("Work counters","None reported in recent heartbeats. Heartbeats only show contact."));
     const n = t.native;
@@ -61,10 +66,19 @@
   }
   window.stopLiveInspection = stop;
 
+  function invalidate(s,message){
+    clearTimeout(s.expiry);
+    s.content.hidden=true;
+    s.content.replaceChildren();
+    s.data=s.html=null;
+    s.status.textContent=message;
+  }
   async function refresh(s) {
-    if (s !== session || document.hidden || s.busy) return;
+    if(s!==session||s.busy)return;
+    if(held())return invalidate(s,"Paused · resume the live timeline to inspect");
     clearTimeout(s.timer);
     s.busy = true;
+    s.last=Date.now();
     s.controller = new AbortController();
     const timeout = setTimeout(()=>s.controller.abort(), 10000);
     try {
@@ -72,34 +86,51 @@
         {cache:"no-store",signal:s.controller.signal});
       if (s !== session) return;
       const {campaign:c, task:t} = data;
+      const visual=t?.type==="research_experiment"||(t?.type==="alpha_research_execution"&&t.native)
+        ? await import("./run-monitor.js") : null;
+      if(session!==s||held())return;
+      if(s.controller.signal.aborted)throw Error("Timeout");
       const age = Date.now() - Date.parse(data.observed_at);
       if (!Number.isFinite(age) || age < -5000 || age > 15000 ||
+          (s.data && Date.parse(s.data.observed_at)>Date.parse(data.observed_at)) ||
+          (t?.observation && Date.parse(t.observation.observed_at)!==Date.parse(data.observed_at)) ||
           (s.digest && s.digest !== c?.digest) || (s.query.campaign_id && s.query.campaign_id !== c?.id) ||
           (s.query.task_id && s.query.task_id !== t?.id) || (s.query.attempt != null && s.query.attempt !== t?.attempt))
         throw Error("Stale or mismatched inspection");
       if (c) { s.query.campaign_id = c.id; s.digest = c.digest; }
+      const previous=s.data?.task;
+      const content = (visual?visual.monitor(data):"")+render(data,s.query);
       s.data = data;
-      const content = render(data,s.query);
       if (content !== s.html) {
+        const focus=document.activeElement;
+        const key=s.content.contains(focus)?focus.dataset.inspect:null;
+        const scroll=document.getElementById("inspector-body").scrollTop;
         s.content.innerHTML = content;
+        document.getElementById("inspector-body").scrollTop=scroll;
+        if(key)s.content.querySelector('[data-inspect="'+CSS.escape(key)+'"]')?.focus({preventScroll:true});
+        if(focus.id==="inspection-task")document.getElementById("inspection-task")?.focus({preventScroll:true});
+        visual?.animateAdvance(s.content,previous,t);
         s.html = content;
       }
       s.content.hidden = false;
       s.status.textContent = "Live read · " + stamp(data.observed_at);
       clearTimeout(s.expiry);
+      const o=t?.observation;
+      const ttl=o?.state==="running"||o?.state==="awaiting_start"?
+        Math.min(Date.parse(o.lease_expires_at),Date.parse(o.execution_heartbeat_at)+180001)-Date.now():Infinity;
+      if(!(ttl>0))throw Error("Expired execution");
       s.expiry = setTimeout(()=>{
         if (session !== s) return;
-        s.content.hidden = true;
-        s.status.textContent = "Reading expired · refreshing";
-      }, 15000 - Math.max(age, 0));
+        invalidate(s,"Reading expired · refreshing");
+        refresh(s);
+      },Math.min(ttl,15000-Math.max(age,0)));
     } catch {
       if (session !== s) return;
-      s.status.textContent = "Inspection unavailable or stale · retrying";
-      s.content.hidden = true;
+      invalidate(s,"Inspection unavailable or stale · retrying");
     } finally {
       clearTimeout(timeout);
       s.busy = false;
-      if (s === session && !document.hidden) s.timer=setTimeout(()=>refresh(s),4000);
+      if (s === session && !held()) s.timer=setTimeout(()=>refresh(s),4000);
     }
   }
 
@@ -107,10 +138,11 @@
     stop();
     const status=document.getElementById("inspection-status");
     const content=document.getElementById("inspection-content");
+    document.getElementById("inspector-body").scrollTop=0;
     status.textContent="Reading execution evidence…";
     content.innerHTML="";
     session={query,digest,status,content};
-    refresh(session);
+    if(held())sync();else refresh(session);
   }
   document.addEventListener("click", event=>{
     const target=event.target.closest("[data-live-campaign],[data-live-task],[data-inspect]");
@@ -120,7 +152,10 @@
     if (!inspect) {
       target.closest("dialog")?.close();
       openInspector("Research","Live inspection",'<p id="inspection-status" role="status"></p><div id="inspection-content"></div>');
-      start(liveCampaign ? {campaign_id:liveCampaign} : {task_id:liveTask},liveDigest);
+      const query=liveCampaign ? {campaign_id:liveCampaign} : {};
+      if(liveTask)query.task_id=liveTask;
+      if(target.dataset.liveAttempt)query.attempt=Number(target.dataset.liveAttempt);
+      start(query,liveDigest);
       return;
     }
     if (!session?.data) return;
@@ -140,15 +175,31 @@
     if (event.target.value) next.task_id=event.target.value;
     start(next,session.digest);
   });
-  document.addEventListener("visibilitychange",()=>{
-    if (!session) return;
-    if (document.hidden) {
-      session.controller?.abort();
-      session.content.hidden=true;
-      session.status.textContent="Paused";
-    } else refresh(session);
+  function sync(){
+    const s=session;
+    if(!s)return;
+    if(held()){
+      if(s.paused)return;
+      clearTimeout(s.timer);
+      s.controller?.abort();
+      session={query:s.query,digest:s.digest,status:s.status,content:s.content,paused:true};
+      invalidate(session,"Paused · resume the live timeline to inspect");
+    }else if(s.paused){
+      s.paused=false;
+      refresh(s);
+    }
+  }
+  document.addEventListener("visibilitychange",sync);
+  window.addEventListener("institution.timeline-state",sync);
+  document.addEventListener("institution.changed",()=>{
+    const s=session;
+    if(!s||s.busy||held())return;
+    clearTimeout(s.timer);
+    s.timer=setTimeout(()=>refresh(s),Math.max(0,1000-(Date.now()-s.last)));
   });
   document.addEventListener("institution.transport",event=>{
-    if (session && ["connected","reset"].includes(event.detail)) refresh(session);
+    if (!session||held())return;
+    if(event.detail==="reset")start(session.query,session.digest);
+    else if(event.detail==="connected")refresh(session);
   });
 })();

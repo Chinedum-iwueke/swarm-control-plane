@@ -219,3 +219,59 @@ def test_reader_budget_fails_closed_and_releases():
     assert error.value.status_code == 503
     with read_budget():
         pass
+
+
+def test_journal_pointer_and_publication_are_scoped_to_completion():
+    row = SimpleNamespace(
+        id=9007199254740993,
+        parent_task_id=None,
+        created_at=NOW,
+        project="allowed",
+        task_id=uuid4(),
+        agent_id=uuid4(),
+        attempt_number=2,
+        task_type="alpha_discovery",
+        event_type="task_completed",
+    )
+    event = telemetry.task_event(None, row, NOW)
+    assert event["details"]["journal_source"] == "alpha_discovery"
+    assert event["source_event_id"] == "9007199254740993"
+    row.event_type = "task_started"
+    assert "journal_source" not in telemetry.task_event(None, row, NOW)["details"]
+    approval = telemetry.envelope(
+        "approvals", row.id, "governance.approval.recorded", NOW, NOW
+    )
+    db = MagicMock()
+    db.execute.return_value.all.return_value = [("task_events", str(row.id), NOW)]
+    telemetry.attach_publication_times(db, [event, approval])
+    assert event["enqueued_at"] == NOW.isoformat()
+    assert "enqueued_at" not in approval
+    statement = str(
+        db.execute.call_args.args[0].compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "task_events" in statement and "approval_events" in statement
+    assert "position" not in statement and "entity_id" not in statement
+
+
+def test_scoped_cursor_never_resumes_another_entity_or_global_feed():
+    target = "task:" + str(uuid4())
+    public = EvidenceAccessContext(
+        actor="public", projects=frozenset({"*"}), max_access_class="public"
+    )
+    page = telemetry.read_events(None, public, follow=target, now=NOW)
+    assert page["follow"] == target and not page["events"]
+    assert set(page["sources"]) == {"tasks", "knowledge", "approvals"}
+    assert all(s["state"] == "not_authorized" for s in page["sources"].values())
+    for cursor in (page["next_cursor"], page["replay_cursor"]):
+        for other in (None, "agent:" + target[5:], "task:" + str(uuid4())):
+            with pytest.raises(HTTPException) as exc:
+                telemetry.read_events(
+                    None, public, follow=other, cursor=cursor, now=NOW
+                )
+            assert exc.value.status_code == 409
+    for bad in ("invalid", "agent:abc", "project:" + str(uuid4())):
+        with pytest.raises(HTTPException) as exc:
+            telemetry.read_events(None, public, follow=bad, now=NOW)
+        assert exc.value.status_code == 422

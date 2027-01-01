@@ -23,7 +23,7 @@
     const sources = snapshot.provenance?.sources;
     // A stale unrelated feed must not erase verified activity in a current feed.
     const states = sources ? keys.map(key=>sources[key]?.freshness || 'unknown') : [snapshot.provenance?.freshness];
-    return states.some(s=>['stale','unavailable','unknown'].includes(s));
+    return states.some(s => s !== 'current');
   }
   function taskState(task, now) {
     const status = task.status;
@@ -57,12 +57,12 @@
       retired: agents.length - rows.length, tasks, observedAt: snapshot.provenance?.generated_at};
   }
   function transitions(previous, snapshot, now = Date.now()) {
-    if (!previous || unavailable(snapshot,now)) return [];
+    if (!previous || unavailable(previous,now) || unavailable(snapshot,now)) return [];
     const old = new Map((previous.tasks || []).map(t => [String(t.id),t]));
     return (snapshot.tasks || []).filter(t => old.has(String(t.id)) && old.get(String(t.id)).status !== t.status)
       .map(t => ({id: `${t.id}:${t.status}:${t.updated_at || snapshot.provenance.generated_at}`,
         taskId: String(t.id), agentId: t.assigned_agent_id, title: t.title || t.task_number || 'Task',
-        status: taskState(t, now), at: t.updated_at || snapshot.provenance.generated_at,
+        status: taskState(t, now), recordedAt: t.updated_at, at: t.updated_at || snapshot.provenance.generated_at,
         parentId: t.parent_task_id || null,
         // Only explicit references may illuminate graph context.
         references: Array.isArray(t.knowledge_references) ? t.knowledge_references.filter(x => typeof x === 'string').slice(0,50) : [],
@@ -72,5 +72,58 @@
     if (['running','active'].includes(operation.state)) return fresh(operation.heartbeat_at,now,90) ? 'active' : 'stale';
     return ({succeeded:'completed',completed:'completed',failed:'failed',blocked:'blocked',queued:'queued',waiting_approval:'waiting',cancelled:'cancelled'})[operation.state] || 'unknown';
   }
+  // MC-ALIVE-001. Keep in sync with mission_control_telemetry.py. Unknown facts
+  // remain inspectable records but cannot drive ambient motion.
+  const kinds = {
+    tasks: ['task.created', 'agent.task.assigned', 'agent.task.released', 'agent.task.started', 'agent.task.heartbeat',
+      'agent.task.completed', 'agent.task.failed', 'task.cancelled', 'task.authority_denied',
+      'task.authority_expired', 'task.capacity_deferred', 'task.lease_expired', 'task.requeued',
+      'task.resumed', 'review.requested', 'experiment.completed', 'experiment.failed'],
+    knowledge: ['knowledge.relationship.traversed', 'knowledge.retrieved', 'knowledge.context.prepared', 'knowledge.relationship.created',
+      'evidence.published', 'knowledge.source.registered', 'knowledge.claim.published',
+      'research.hypothesis.registered', 'research.question.published', 'knowledge.belief.published',
+      'governance.decision.published', 'knowledge.contradiction.recorded'],
+    approvals: ['governance.approval.requested', 'governance.approval.recorded'],
+    health: ['system.alert.routing', 'system.health.changed'],
+  };
+  for (const entries of Object.values(kinds)) Object.freeze(entries);
+  Object.freeze(kinds);
+  const version = 'mission-control-telemetry-v1';
+  function eventIssue(e) {
+    if (e?.schema_version !== version || e.synthetic !== false || e.fact_class !== 'recorded_event') return 'unverified';
+    if (!Object.hasOwn(kinds,e.source) || !kinds[e.source].includes(e.kind)) return 'unmapped';
+    if (!e.source_event_id || e.id !== e.source + ':' + e.source_event_id ||
+        !Array.isArray(e.provenance) || !e.provenance.some(p => p?.source === e.source && p.record_id === e.source_event_id)) return 'unbound';
+    if (!Number.isFinite(Date.parse(e.occurred_at)) || !(Date.parse(e.occurred_at) <= Date.parse(e.observed_at))) return 'clock';
+    if ((e.source === 'tasks' || e.source === 'approvals') && !e.task_id) return 'missing_task';
+    if (e.source === 'knowledge' && !e.object_id) return 'missing_object';
+    if (e.kind === 'knowledge.relationship.traversed') {
+      const d=e.details;
+      if (!d?.edge_id || !d.target_id || !e.correlation_id ||
+          !['incoming','outgoing'].includes(d.direction) || !Number.isInteger(d.step) || d.step<1 || d.step>5 ||
+          ![d.content_digest,d.target_digest,d.edge_digest].every(v=>/^[a-f0-9]{64}$/.test(v))) return 'unbound_path';
+    }
+    if (e.kind === 'knowledge.relationship.created' && (!e.details?.edge_id || !e.details?.target_id)) return 'missing_edge';
+    if (e.kind.startsWith('experiment.') && !/^[a-f0-9]{64}$/.test(e.details?.receipt_digest)) return 'missing_receipt';
+    return null;
+  }
+  function eventMotion(e, page, since, now) {
+    return page?.schema_version === version && page.synthetic === false && page.window === 'live' &&
+      page.retention_gap === false && page.sources?.[e?.source]?.state === 'current' &&
+      !eventIssue(e) && fresh(page.observed_at,now,30) && fresh(e.observed_at,now,30) &&
+      Date.parse(e.occurred_at) >= since && fresh(e.occurred_at,now,30);
+  }
+  function pageState(page, now) {
+    if (!page) return 'unavailable';
+    if (page.retention_gap) return 'gap';
+    if (page.window !== 'live') return 'history';
+    if (!fresh(page.observed_at,now,30)) return 'stale';
+    const states = Object.keys(kinds).map(key => page.sources?.[key]?.state);
+    if (states.some(s => !['current','catching_up','not_authorized'].includes(s))) return 'degraded';
+    if (states.every(s => s === 'not_authorized')) return 'restricted';
+    if (page.has_more || states.includes('catching_up')) return 'catching_up';
+    return 'current';
+  }
+  root.ActivityTruth = Object.freeze({version, kinds, eventIssue, eventMotion, pageState});
   root.InstitutionState = {organizations, organization, fresh, taskState, project, transitions, operationState, unavailable};
 })(typeof window === 'undefined' ? globalThis : window);

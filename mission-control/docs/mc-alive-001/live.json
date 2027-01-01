@@ -1,0 +1,109 @@
+{
+  "contract": "MC-ALIVE-001",
+  "started": "2026-12-31T20:28:50.987Z",
+  "window": "live",
+  "page_cap": 50,
+  "pages": 1,
+  "unique": 0,
+  "duplicates": 0,
+  "issues": {},
+  "counts": {},
+  "sources": {
+    "tasks": {
+      "events": 0,
+      "states": {
+        "current": 1
+      }
+    },
+    "knowledge": {
+      "events": 0,
+      "states": {
+        "current": 1
+      }
+    },
+    "approvals": {
+      "events": 0,
+      "states": {
+        "current": 1
+      }
+    },
+    "health": {
+      "events": 0,
+      "states": {
+        "current": 1
+      }
+    }
+  },
+  "bindings": {
+    "task": 0,
+    "agent": 0,
+    "object": 0,
+    "edge": 0,
+    "correlation": 0,
+    "causation": 0
+  },
+  "retrievals": 0,
+  "graph_hits": 0,
+  "edge_hits": 0,
+  "problems": [],
+  "landscape": {
+    "built_at": "2026-12-31T17:34:20.329560Z",
+    "corpus_nodes": 799220,
+    "corpus_edges": 1394227,
+    "nodes": 100,
+    "edges": 145,
+    "components": 35,
+    "largest": 20,
+    "isolated": 13
+  },
+  "retrieval_hits": 0,
+  "snapshot": {
+    "observed_at": "2026-12-31T20:28:51.900695+00:00",
+    "agents": 35,
+    "tasks": 0,
+    "truncated": false,
+    "verified_running": 0
+  },
+  "retrieval_bindings": {
+    "task": 0,
+    "agent": 0,
+    "both": 0
+  },
+  "since": "2026-12-31T20:23:51.927284+00:00",
+  "until": "2026-12-31T20:28:51.927284+00:00",
+  "distinct_retrieved": 0,
+  "unseen_kinds": [
+    "task.created",
+    "agent.task.assigned",
+    "agent.task.started",
+    "agent.task.heartbeat",
+    "agent.task.completed",
+    "agent.task.failed",
+    "task.cancelled",
+    "task.authority_denied",
+    "task.authority_expired",
+    "task.capacity_deferred",
+    "task.lease_expired",
+    "task.requeued",
+    "task.resumed",
+    "review.requested",
+    "experiment.completed",
+    "experiment.failed",
+    "knowledge.retrieved",
+    "knowledge.context.prepared",
+    "knowledge.relationship.created",
+    "evidence.published",
+    "knowledge.source.registered",
+    "knowledge.claim.published",
+    "research.hypothesis.registered",
+    "research.question.published",
+    "knowledge.belief.published",
+    "governance.decision.published",
+    "knowledge.contradiction.recorded",
+    "governance.approval.requested",
+    "governance.approval.recorded",
+    "system.alert.routing",
+    "system.health.changed"
+  ],
+  "finished": "2026-12-31T20:28:51.962Z"
+}

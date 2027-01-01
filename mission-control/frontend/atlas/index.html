@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mission Control · Atlas renderer lab</title>
+<style>
+*{box-sizing:border-box}
+body{max-width:1120px;margin:auto;padding:12px 20px;color:#263630;background:#faf8f1;font:14px system-ui}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:26px Georgia;margin:4px 0}
+small{color:#8d3024;text-transform:uppercase;letter-spacing:.1em}
+#graph{position:relative;width:100%;aspect-ratio:1080/600;background:#f2efe6;border-radius:6px;overflow:hidden}
+#graph svg,#graph canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+:focus-visible{outline:3px solid #8d3024;outline-offset:3px}
+button,input{background:#fffdf6;border:1px solid #b3b4aa;color:inherit;font:inherit;padding:6px}
+footer{padding-top:12px}
+</style>
+<header><div><small>Mission Control / Synthetic data</small><h1>Knowledge atlas · renderer lab</h1></div>
+<strong id="case"></strong></header>
+<p id="keys">Use the arrow keys to step through records, Home and End for the first and last, or Enter to follow a connection.</p>
+<div tabindex="0" role="group" aria-label="Knowledge graph" aria-describedby="keys selected" id="graph"></div>
+<footer><output id="selected" aria-live="polite"></output>
+<form><label>Record number <input id="number" type="number" min="1" value="1" required></label> <button>Locate</button></form>
+<button id="related">Follow connection</button></footer>
+<p role="status" id="status"></p>
+<script type="module" src="benchmark.js"></script>
+</html>

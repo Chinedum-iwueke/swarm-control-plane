@@ -11,11 +11,12 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, literal, or_, select, text
+from sqlalchemy import and_, literal, or_, select, text, tuple_
 from sqlalchemy.exc import DBAPIError
 
 from app.models.agent import Agent
 from app.models.governance import ApprovalEvent, TaskApproval
+from app.models.mission_control_outbox import MissionControlOutbox
 from app.models.observability import AlertRoutingEvent
 from app.models.task import Task
 from app.models.task_event import TaskEvent
@@ -30,6 +31,7 @@ WINDOWS = {"live": 300, "1h": 3600, "1d": 86400, "7d": 604800}
 TASK_KINDS = {
     "task_created": "task.created",
     "task_leased": "agent.task.assigned",
+    "task_released": "agent.task.released",
     "task_started": "agent.task.started",
     "task_heartbeat": "agent.task.heartbeat",
     "task_completed": "agent.task.completed",
@@ -202,6 +204,13 @@ def task_event(db, row, now):
         "source_event_type": row.event_type,
         "parent_task_id": str(row.parent_task_id) if row.parent_task_id else None,
     }
+    # A completion may contain zero choices. Only the verified journal detail
+    # can establish the decision, never a status change or an outbox hint.
+    if row.event_type == "task_completed" and row.task_type in (
+        "alpha_discovery",
+        "alpha_strategy_review",
+    ):
+        e["details"]["journal_source"] = row.task_type
     if row.event_type == "task_created" and row.task_type == "alpha_strategy_review":
         e["kind"] = "review.requested"
     # Old attempts must not borrow the latest attempt's receipt.
@@ -251,6 +260,7 @@ def knowledge_event(row, now):
     kind = {
         "evidence.retrieved": "knowledge.retrieved",
         "context.prepared": "knowledge.context.prepared",
+        "relationship.traversed": "knowledge.relationship.traversed",
         "relationship.published": "knowledge.relationship.created",
     }.get(row["kind"], "evidence.published")
     if row["kind"] == "knowledge.published":
@@ -262,7 +272,10 @@ def knowledge_event(row, now):
             "belief": "knowledge.belief.published",
             "decision": "governance.decision.published",
         }.get(row["object_type"], kind)
-    if row.get("predicate") == "contradicts":
+    if (
+        row["kind"] == "relationship.published"
+        and row.get("predicate") == "contradicts"
+    ):
         kind = "knowledge.contradiction.recorded"
     e = envelope(
         "knowledge",
@@ -281,6 +294,11 @@ def knowledge_event(row, now):
         for key in (
             "object_type",
             "manifest_id",
+            "content_digest",
+            "target_digest",
+            "edge_digest",
+            "direction",
+            "step",
             "edge_id",
             "target_id",
             "predicate",
@@ -291,7 +309,7 @@ def knowledge_event(row, now):
     return e
 
 
-def read_log(db, access, name, position, since, until, now, limit):
+def read_log(db, access, name, position, since, until, now, limit, focus=None):
     model = {
         "tasks": TaskEvent,
         "approvals": ApprovalEvent,
@@ -339,6 +357,15 @@ def read_log(db, access, name, position, since, until, now, limit):
             AlertRoutingEvent.created_at,
             AlertRoutingEvent.event_type,
         )
+    if focus:
+        field = (
+            TaskApproval.task_id
+            if name == "approvals"
+            else TaskEvent.task_id
+            if focus[0] == "task"
+            else TaskEvent.agent_id
+        )
+        query = query.where(field == focus[1])
     query = query.where(
         model.created_at >= stamp,
         model.created_at <= until,
@@ -394,13 +421,71 @@ def read_log(db, access, name, position, since, until, now, limit):
             }:
                 e["kind"] = "governance.approval.requested"
         events.append(e)
+    if name == "tasks":
+        from app.services.agent_handoffs import bind_handoffs
+
+        bind_handoffs(db, rows, events)
     next_position = [rows[-1].created_at.isoformat(), rows[-1].id] if rows else position
     return events, next_position, more
 
 
-def read_events(db, access, *, cursor=None, window="live", now=None, per_source=25):
+PUBLICATION_SOURCES = {
+    "tasks": "task_events",
+    "knowledge": "canonical_evidence_audit_events",
+    "approvals": "approval_events",
+    "health": "alert_routing_events",
+}
+
+
+def attach_publication_times(db, events):
+    """One indexed lookup for already authorized identities. No payload or positions."""
+    if not events:
+        return
+    index = {
+        (PUBLICATION_SOURCES[e["source"]], e["source_event_id"]): e for e in events
+    }
+    outbox = MissionControlOutbox
+    try:
+        with db.begin_nested():
+            db.execute(text("SET LOCAL statement_timeout = 250"))
+            rows = db.execute(
+                select(outbox.source, outbox.source_event_id, outbox.enqueued_at).where(
+                    tuple_(outbox.source, outbox.source_event_id).in_(list(index))
+                )
+            ).all()
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "57014":
+            raise
+        return
+    for table, key, stamp in rows:
+        index[table, key]["enqueued_at"] = stamp.isoformat()
+
+
+FOLLOW_SOURCES = {
+    "task": ("tasks", "knowledge", "approvals"),
+    "agent": ("tasks", "knowledge"),
+    "object": ("knowledge",),
+}
+
+
+def read_events(
+    db, access, *, cursor=None, window="live", now=None, per_source=25, follow=None
+):
     now = now or datetime.now(UTC)
     state = decode(cursor, access, window, now)
+    focus = None
+    if follow is not None:
+        try:
+            key, value = follow.split(":")
+            focus = key, UUID(value)
+            if key not in FOLLOW_SOURCES or str(focus[1]) != value:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(422, "Unknown follow target") from exc
+    if cursor and state.get("follow") != follow:
+        raise HTTPException(409, "Follow target changed")
+    if focus:
+        state["follow"] = follow
     since = datetime.fromisoformat(state["since"])
     retention_gap = since < now - timedelta(days=7)
     since = max(since, now - timedelta(days=7))
@@ -409,7 +494,7 @@ def read_events(db, access, *, cursor=None, window="live", now=None, per_source=
         raise HTTPException(409, "Historical replay expired; reload snapshot")
     events, statuses, more = [], {}, False
     per_source = max(1, min(per_source, 25))
-    for source in SOURCES:
+    for source in FOLLOW_SOURCES[focus[0]] if focus else SOURCES:
         # Public source text does not imply public access to operational activity.
         if access.max_access_class == "public":
             statuses[source] = {"state": "not_authorized"}
@@ -444,6 +529,7 @@ def read_events(db, access, *, cursor=None, window="live", now=None, per_source=
                         limit=per_source,
                         now=now,
                         until=until,
+                        focus=focus,
                     )
                     items, position, remaining = (
                         [knowledge_event(r, now) for r in page["items"]],
@@ -460,6 +546,7 @@ def read_events(db, access, *, cursor=None, window="live", now=None, per_source=
                         until,
                         now,
                         per_source,
+                        focus,
                     )
             events.extend(items)
             if position is not None:
@@ -473,6 +560,11 @@ def read_events(db, access, *, cursor=None, window="live", now=None, per_source=
             if getattr(exc.orig, "sqlstate", None) != "57014":
                 raise
             statuses[source] = {"state": "degraded", "reason": "read_budget_exceeded"}
+    if focus:
+        events = [
+            event for event in events if event.get(f"{focus[0]}_id") == str(focus[1])
+        ]
+    attach_publication_times(db, events)
     return {
         "schema_version": VERSION,
         "observed_at": now.isoformat(),
@@ -483,7 +575,8 @@ def read_events(db, access, *, cursor=None, window="live", now=None, per_source=
         "sources": statuses,
         "has_more": more,
         "next_cursor": encode(state),
-        "replay_cursor": encode(initial(access, "live", now)),
+        "replay_cursor": encode({**initial(access, "live", now), "follow": follow}),
+        "follow": follow,
         "retention_seconds": 604800,
         "late_commit_replay_seconds": 300,
         "retention_gap": retention_gap,
@@ -502,6 +595,8 @@ def snapshot(db, access, *, now=None, limit=100):
     query = select(
         Task.id,
         Task.assigned_agent_id,
+        Task.attempt_count,
+        Task.task_type,
         Task.status,
         Task.lease_expires_at,
         Task.last_execution_heartbeat_at,
@@ -515,6 +610,8 @@ def snapshot(db, access, *, now=None, limit=100):
         {
             "id": str(r.id),
             "agent_id": str(r.assigned_agent_id) if r.assigned_agent_id else None,
+            "attempt": r.attempt_count,
+            "task_type": r.task_type,
             "observation": execution_observation(
                 SimpleNamespace(**r._mapping), now=now
             ),

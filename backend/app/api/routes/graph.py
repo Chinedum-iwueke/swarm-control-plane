@@ -1,7 +1,8 @@
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.security import require_orchestrator
@@ -107,7 +108,13 @@ def graph_status(db: Annotated[Session, Depends(get_db)]):
 
 @router.post("/query", response_model=GraphQueryResponse)
 def graph_query(payload: GraphQueryRequest, db: Annotated[Session, Depends(get_db)]):
-    return query_graph(db, payload, ORCHESTRATOR_ACCESS)
+    result = query_graph(db, payload, ORCHESTRATOR_ACCESS)
+    if payload.mode == "paths" and result["paths"] and payload.as_of is None:
+        from app.services.knowledge_activity import record_path
+
+        record_path(db, result, payload.direction, ORCHESTRATOR_ACCESS.actor)
+        db.commit()
+    return result
 
 
 @router.get("/overview", response_model=GraphQueryResponse)
@@ -117,6 +124,35 @@ def read_graph_overview(
     limit: int = Query(default=100, ge=1, le=500),
 ):
     return graph_overview(db, ORCHESTRATOR_ACCESS, project=project, limit=limit)
+
+
+@router.get("/atlas")
+def read_atlas(
+    db: Annotated[Session, Depends(get_db)],
+    kind: str | None = Query(None, min_length=1, max_length=100),
+    project: str | None = Query(None, pattern=r"^[a-z][a-z0-9._-]{0,99}$"),
+    q: str | None = Query(None, min_length=1, max_length=120),
+    after: UUID | None = None,
+    revision: str | None = Query(None, pattern="^[a-f0-9]{64}$"),
+):
+    from app.services.knowledge_atlas import atlas
+
+    try:
+        return atlas(
+            db,
+            ORCHESTRATOR_ACCESS,
+            kind=kind,
+            project=project,
+            q=q,
+            after=after,
+            revision=revision,
+        )
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "57014":
+            raise HTTPException(
+                503, "Atlas read timed out. Retry the projection."
+            ) from exc
+        raise
 
 
 @router.post("/landscape", response_model=GraphLandscapeResponse)

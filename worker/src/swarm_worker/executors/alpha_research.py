@@ -4,7 +4,9 @@ import asyncio
 import hashlib
 import json
 import os
+import stat
 import time
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,6 +16,37 @@ from swarm_worker.models import StepExecutionResult, Task, WorkflowExecutionResu
 from swarm_worker.policy import AlphaResearchExecutionContract
 from swarm_worker.workflows import WorkflowDefinition
 from swarm_worker.workspace import TaskWorkspace
+
+
+def variant_outputs(artifacts: Path, limit: int) -> dict:
+    """Count only nonempty performance files in the new attempt's primary grid.
+
+    A file can precede postprocessing or even a failed run. Never infer verdicts.
+    """
+    if not 1 <= limit <= 256:
+        return {}
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    try:
+        with ExitStack() as stack:
+            parent = None
+            for name in (artifacts, "native-run", "experiment", "runs"):
+                parent = os.open(name, flags, dir_fd=parent)
+                stack.callback(os.close, parent)
+            count = 0
+            for i in range(1, limit + 1):
+                try:
+                    row = os.open(f"row_{i:04d}", flags, dir_fd=parent)
+                    try:
+                        info = os.stat("performance.json", dir_fd=row, follow_symlinks=False)
+                        if stat.S_ISREG(info.st_mode) and info.st_size:
+                            count += 1
+                    finally:
+                        os.close(row)
+                except FileNotFoundError:
+                    continue
+            return {"variant_outputs": count}
+    except OSError:
+        return {}
 
 
 class AlphaResearchExecutionError(RuntimeError):
@@ -365,6 +398,9 @@ class AlphaResearchExecutor:
             "OPENBLAS_NUM_THREADS": "1",
             "MKL_NUM_THREADS": "1",
         }
+        observe_grid = contract.stage == "execute" and not os.path.lexists(
+            workspace.artifacts / "native-run"
+        )
         with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
             process = await asyncio.create_subprocess_exec(
                 *command,
@@ -401,6 +437,8 @@ class AlphaResearchExecutor:
                                 "capacity_governed": self._capacity_database is not None
                                 and contract.stage == "execute",
                                 "capacity": self.capacity_progress(),
+                                **(variant_outputs(workspace.artifacts, contract.max_variants)
+                                   if observe_grid else {}),
                             }
                         )
                     except asyncio.CancelledError:

@@ -1,0 +1,453 @@
+{
+  "schema": "atlas-renderer-lab-v1",
+  "os": "macOS-15.8.1-x86_64-i386-64bit",
+  "hostModel": "MacBookPro16,3",
+  "completed": "2026-12-31T22:11:25.944954+00:00",
+  "mode": "headed",
+  "reports": [
+    {
+      "engine": "cached",
+      "size": 500,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 3.5,
+      "firstFrameMs": 30.600000023841858,
+      "frameMs": {
+        "count": 60,
+        "median": 16.699999999999818,
+        "p95": 17.59999999999991,
+        "max": 17.800000000000182
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.30000001192092896,
+        "p95": 0.40000003576278687,
+        "max": 0.800000011920929
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.6000000238418579,
+        "p95": 1.100000023841858,
+        "max": 1.100000023841858
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 33,
+        "p95": 38.40000003576279,
+        "max": 38.40000003576279
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 33.200000047683716,
+        "p95": 37.59999996423721,
+        "max": 37.59999996423721
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 12000,
+      "heapStart": 639753,
+      "heapEnd": 1788005,
+      "browserRssKiB": 405456
+    },
+    {
+      "engine": "webgl2",
+      "size": 500,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "device": "ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 645, Unspecified Version)",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 0.5,
+      "firstFrameMs": 33,
+      "frameMs": {
+        "count": 60,
+        "median": 16.600000000000136,
+        "p95": 17.600000000000023,
+        "max": 17.700000000000045
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.20000004768371582,
+        "p95": 0.3999999761581421,
+        "max": 0.40000003576278687
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.5,
+        "p95": 0.6000000238418579,
+        "max": 0.6000000238418579
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 33.30000001192093,
+        "p95": 36.59999996423721,
+        "max": 36.59999996423721
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 33.30000001192093,
+        "p95": 35.19999998807907,
+        "max": 35.19999998807907
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 12000,
+      "heapStart": 1255153,
+      "heapEnd": 1657764,
+      "browserRssKiB": 419948
+    },
+    {
+      "engine": "webgl2",
+      "size": 2000,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "device": "ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 645, Unspecified Version)",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 1.300000011920929,
+      "firstFrameMs": 27.5,
+      "frameMs": {
+        "count": 60,
+        "median": 16.699999999999932,
+        "p95": 17.700000000000017,
+        "max": 17.800000000000068
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.19999998807907104,
+        "p95": 0.30000001192092896,
+        "max": 0.40000003576278687
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.5,
+        "p95": 0.9000000357627869,
+        "max": 0.9000000357627869
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 33.40000003576279,
+        "p95": 36.299999952316284,
+        "max": 36.299999952316284
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 32.90000003576279,
+        "p95": 43.5,
+        "max": 43.5
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 48000,
+      "heapStart": 1931740,
+      "heapEnd": 2809672,
+      "browserRssKiB": 424712
+    },
+    {
+      "engine": "cached",
+      "size": 2000,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 1.399999976158142,
+      "firstFrameMs": 26.100000023841858,
+      "frameMs": {
+        "count": 60,
+        "median": 16.699999999999932,
+        "p95": 17.5,
+        "max": 17.600000000000023
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.30000001192092896,
+        "p95": 0.3999999761581421,
+        "max": 0.40000003576278687
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.5,
+        "p95": 0.6000000238418579,
+        "max": 0.6000000238418579
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 33.19999998807907,
+        "p95": 37.40000003576279,
+        "max": 37.40000003576279
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 32.80000001192093,
+        "p95": 36.19999998807907,
+        "max": 36.19999998807907
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 48000,
+      "heapStart": 2286956,
+      "heapEnd": 2276385,
+      "browserRssKiB": 437556
+    },
+    {
+      "engine": "cached",
+      "size": 10000,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 4.5,
+      "firstFrameMs": 12.5,
+      "frameMs": {
+        "count": 60,
+        "median": 16.600000000000136,
+        "p95": 17.600000000000023,
+        "max": 17.700000000000045
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.2999999523162842,
+        "p95": 0.3999999761581421,
+        "max": 0.40000003576278687
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.5,
+        "p95": 0.6000000238418579,
+        "max": 0.6000000238418579
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 32.90000003576279,
+        "p95": 37.39999997615814,
+        "max": 37.39999997615814
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 33.19999998807907,
+        "p95": 34.30000001192093,
+        "max": 34.30000001192093
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 240000,
+      "heapStart": 2549655,
+      "heapEnd": 2848037,
+      "browserRssKiB": 471508
+    },
+    {
+      "engine": "webgl2",
+      "size": 10000,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "device": "ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 645, Unspecified Version)",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 4.199999988079071,
+      "firstFrameMs": 16.80000001192093,
+      "frameMs": {
+        "count": 60,
+        "median": 16.69999999999999,
+        "p95": 17.5,
+        "max": 17.69999999999999
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.20000004768371582,
+        "p95": 0.30000001192092896,
+        "max": 0.40000003576278687
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.3999999761581421,
+        "p95": 0.6000000238418579,
+        "max": 0.6000000238418579
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 33.19999998807907,
+        "p95": 35.30000001192093,
+        "max": 35.30000001192093
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 33.80000001192093,
+        "p95": 35.60000002384186,
+        "max": 35.60000002384186
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 240000,
+      "heapStart": 3121253,
+      "heapEnd": 2474730,
+      "browserRssKiB": 480824
+    },
+    {
+      "engine": "webgl2",
+      "size": 25000,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "device": "ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 645, Unspecified Version)",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 7.300000011920929,
+      "firstFrameMs": 14.5,
+      "frameMs": {
+        "count": 60,
+        "median": 16.69999999999999,
+        "p95": 17.600000000000023,
+        "max": 17.700000000000045
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.19999998807907104,
+        "p95": 0.3999999761581421,
+        "max": 0.5
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.40000003576278687,
+        "p95": 0.5,
+        "max": 0.5
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 33.19999998807907,
+        "p95": 36,
+        "max": 36
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 32.80000001192093,
+        "p95": 36.30000001192093,
+        "max": 36.30000001192093
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 600000,
+      "heapStart": 2748188,
+      "heapEnd": 2863265,
+      "browserRssKiB": 490544
+    },
+    {
+      "engine": "cached",
+      "size": 25000,
+      "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "dpr": 2,
+      "cssWidth": 1080,
+      "cssHeight": 600,
+      "fixtureMs": 9.299999952316284,
+      "firstFrameMs": 19.600000023841858,
+      "frameMs": {
+        "count": 60,
+        "median": 16.699999999999818,
+        "p95": 17.40000000000009,
+        "max": 17.699999999999818
+      },
+      "submitMs": {
+        "count": 60,
+        "median": 0.19999998807907104,
+        "p95": 0.30000001192092896,
+        "max": 0.3999999761581421
+      },
+      "framesOver20ms": 0,
+      "labels": {
+        "count": 60,
+        "median": 32,
+        "p95": 32,
+        "max": 32
+      },
+      "minLabels": 32,
+      "handlerMs": {
+        "count": 16,
+        "median": 0.40000003576278687,
+        "p95": 0.6000000238418579,
+        "max": 0.6000000238418579
+      },
+      "keyToFrameMs": {
+        "count": 8,
+        "median": 33.09999996423721,
+        "p95": 36.10000002384186,
+        "max": 36.10000002384186
+      },
+      "pointerToFrameMs": {
+        "count": 8,
+        "median": 32.30000001192093,
+        "p95": 36.30000001192093,
+        "max": 36.30000001192093
+      },
+      "keyboardChecks": 8,
+      "selectedLabel": true,
+      "domElements": 2,
+      "sceneBytes": 600000,
+      "heapStart": 3135449,
+      "heapEnd": 3430643,
+      "browserRssKiB": 508748
+    }
+  ]
+}

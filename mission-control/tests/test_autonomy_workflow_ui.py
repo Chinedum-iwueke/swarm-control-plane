@@ -26,7 +26,8 @@ def test_autonomy_workspace_exposes_complete_live_research_loop() -> None:
     assert '"autonomy"' in SCRIPT.splitlines()[0]
     for stage in ("discover", "synthesize", "represent", "specify", "review", "execute", "retain", "admit"):
         assert f'id: "{stage}"' in SCRIPT
-    assert "Every terminal result updates novelty, failure memory" in SCRIPT
+    assert "Check the campaign trace for recorded outcomes and rework" in SCRIPT
+    assert 'id="campaign-loop"' in HTML
 
 
 def test_autonomy_visualization_uses_canonical_state_and_honest_empty_states() -> None:

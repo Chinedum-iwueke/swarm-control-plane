@@ -1,0 +1,17 @@
+.run-monitor {margin:12px 0 18px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow-wrap:anywhere;font:13px/1.45 "IBM Plex Sans",sans-serif}
+.run-monitor :is(header,footer) {display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.run-monitor h2 {font:400 30px/1.1 "Instrument Serif",Georgia,serif;margin:4px 0}
+.run-monitor h3 {font-size:14px;margin:15px 0 7px}
+.run-monitor :is(footer,small,code) {font:11px/1.45 "IBM Plex Mono",monospace;color:var(--muted)}
+.run-monitor :is(small,code,strong) {display:block}
+.run-plot {margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:6px}
+.run-plot b {font:500 20px/1.2 "IBM Plex Mono",monospace}
+.run-plot svg {display:block;width:100%;max-height:130px;fill:var(--red)}
+.run-plot path {fill:none;stroke:var(--red);stroke-width:2}
+.run-plot .grid {stroke:var(--line);stroke-width:1;stroke-dasharray:3 3}
+.run-plot small {margin-top:6px}
+.run-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:6px;margin-bottom:10px}
+.run-monitor :is(.run-cell,.bad) {padding:8px 10px;border-left:3px solid var(--line);background:var(--canvas)}
+.run-monitor .bad {border-color:var(--red);color:var(--red)}
+.run-monitor .good {border-color:#427764}
+.run-boundary {margin:12px 0 0;border-top:1px solid var(--line);padding-top:10px}

@@ -5,6 +5,9 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+
 from app.services.evidence import EvidenceAccessContext
 from app.services.knowledge_activity import (
     _cursor,
@@ -14,8 +17,6 @@ from app.services.knowledge_activity import (
     record_context,
     record_retrieval,
 )
-from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
 
 NOW = datetime(2026, 12, 11, tzinfo=UTC)
 ACCESS = EvidenceAccessContext(
@@ -150,3 +151,68 @@ def test_relationship_does_not_reveal_restricted_target():
     db.execute.return_value.all.return_value = [(event, obj)]
     db.get.return_value = SimpleNamespace(access_class="restricted")
     assert read_activity(db, ACCESS, now=NOW)["items"] == []
+
+
+def test_path_direction_binding_and_ambiguity():
+    from app.models.evidence import CanonicalEvidenceEdge, CanonicalEvidenceObject
+    from app.services.knowledge_activity import record_path
+    from app.services.mission_control_telemetry import knowledge_event
+
+    db = MagicMock()
+    _, a = pair()
+    _, b = pair()
+    a.content_digest = "a" * 64
+    b.content_digest = "b" * 64
+    b.access_class = "internal"
+    edge = SimpleNamespace(
+        id=uuid4(),
+        subject_id=a.id,
+        object_id=b.id,
+        predicate="contradicts",
+        record_digest="c" * 64,
+        access_class="internal",
+        provenance_object_id=b.id,
+        valid_from=None,
+        valid_until=None,
+    )
+    result = {
+        "paths": [[b.id, a.id]],
+        "nodes": [vars(a), vars(b)],
+        "edges": [
+            {
+                "id": edge.id,
+                "source": a.id,
+                "target": b.id,
+                "record_digest": edge.record_digest,
+            }
+        ],
+    }
+    record_path(db, result, "outgoing", "operator")
+    db.add_all.assert_not_called()
+    record_path(db, result, "both", "operator")
+    (event,) = db.add_all.call_args.args[0]
+    event.id = uuid4()
+    db.execute.return_value.all.return_value = [(event, a)]
+    db.get.side_effect = lambda model, key: {
+        CanonicalEvidenceEdge: edge,
+        CanonicalEvidenceObject: b,
+    }.get(model)
+    (item,) = read_activity(db, ACCESS, now=NOW)["items"]
+    projected = knowledge_event(item, NOW)
+    assert projected["kind"] == "knowledge.relationship.traversed"
+    assert projected["details"]["direction"] == "incoming"
+    assert projected["details"]["step"] == 1
+    assert projected["details"]["target_digest"] == b.content_digest
+    assert projected["agent_id"] is None
+    assert (
+        knowledge_event(dict(item, kind="relationship.published"), NOW)["kind"]
+        == "knowledge.contradiction.recorded"
+    )
+    b.content_digest = "f" * 64
+    assert not read_activity(db, ACCESS, now=NOW)["items"]
+    b.content_digest = "b" * 64
+    b.access_class = "restricted"
+    assert not read_activity(db, ACCESS, now=NOW)["items"]
+    result["edges"].append(dict(result["edges"][0], id=uuid4()))
+    record_path(db, result, "both", "operator")
+    db.add_all.assert_called_once()

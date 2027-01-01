@@ -1,5 +1,6 @@
 """One read-only snapshot. Task retries and scientific attempts have distinct keys."""
 
+import math
 import re
 from datetime import UTC, datetime
 from uuid import UUID
@@ -27,11 +28,15 @@ BACKTEST = ("alpha_research_execution", "research_experiment")
 
 def check_binding(task, campaign):
     ref = (task.input_contract or {}).get("campaign_id")
-    digest = (task.approval_policy or {}).get("campaign_digest")
+    digest = (task.approval_policy or {}).get("campaign_digest") or (
+        task.input_contract or {}
+    ).get("campaign_digest")
     if (
         not (ref or digest)
         or (ref and ref != str(campaign.id))
         or (digest and digest != campaign.campaign_digest)
+        or (task.input_contract or {}).get("campaign_digest", campaign.campaign_digest)
+        != campaign.campaign_digest
     ):
         raise HTTPException(409, "Conflicting campaign binding")
 
@@ -54,12 +59,74 @@ def progress_sample(payload):
         value = progress.get(key)
         if type(value) is int and 0 <= value < 2**53:
             values[key] = value
+    if progress.get("phase") == "native_bulletproof_execution":
+        count = progress.get("variant_outputs")
+        if type(count) is int and 0 <= count <= 256:
+            values["variant_outputs"] = count
+    done, total = progress.get("completed_step_count"), progress.get("total_step_count")
+    if type(done) is int and type(total) is int and 0 <= done <= total < 2**53:
+        values.update(completed_steps=done, total_steps=total)
     review = progress.get("execution_progress")
     if isinstance(review, dict):
         tools = review.get("tool_events")
         if type(tools) is int and 0 <= tools < 2**53:
             values["tool_events"] = tools
     return values
+
+
+def experiment_result(task, attempt, event, now):
+    """Bind the held-out report to the exact completion, independently of native receipts."""
+    if (
+        task.task_type != "research_experiment"
+        or task.status != "succeeded"
+        or attempt != task.attempt_count
+        or not event
+        or event.task_id != task.id
+        or event.attempt_number != attempt
+        or event.event_type != "task_completed"
+        or event.created_at > now
+    ):
+        return None
+    report = (task.result or {}).get("summary")
+    recorded = (event.payload or {}).get("result")
+    if (
+        not isinstance(report, dict)
+        or not isinstance(recorded, dict)
+        or recorded.get("summary") != report
+    ):
+        return None
+    digest = report.get("evidence_sha256")
+    metrics = report.get("out_of_sample")
+    if (
+        not isinstance(digest, str)
+        or not re.fullmatch("[0-9a-f]{64}", digest)
+        or report.get("verdict") not in ("accepted", "rejected")
+        or not isinstance(metrics, dict)
+    ):
+        return None
+    return {
+        "event_id": str(event.id),
+        "digest": digest,
+        "verdict": report["verdict"],
+        "audit": report.get("audit_passed")
+        if type(report.get("audit_passed")) is bool
+        else None,
+        "out_of_sample": {
+            key: value
+            for key, value in metrics.items()
+            if (
+                key in ("annualized_sharpe", "maximum_drawdown")
+                and type(value) in (float, int)
+                and abs(value) < 2**53
+                and math.isfinite(value)
+            )
+            or (
+                key in ("observations", "trades")
+                and type(value) is int
+                and 0 <= value < 2**53
+            )
+        },
+    }
 
 
 def native_result(task, attempt, completion, now):
@@ -160,9 +227,23 @@ def inspect_task(db, task, attempt, campaign, now):
     for beat in beats:
         values = progress_sample(beat.payload or {})
         if values and beat.created_at <= now and worker and beat.agent_id == worker.id:
-            measurements.append({"at": beat.created_at, "values": values})
-            if len(measurements) == 2:
-                break
+            step = beat.payload["progress"].get("current_step")
+            measurements.append(
+                {
+                    "at": beat.created_at,
+                    "event_id": str(beat.id),
+                    "values": values,
+                    "step": step
+                    if step
+                    in (
+                        "generate-dataset",
+                        "execute-hypothesis",
+                        "audit-robustness",
+                        "report-finding",
+                    )
+                    else None,
+                }
+            )
     completion = db.scalar(
         base.where(TaskEvent.event_type.in_(COMPLETIONS))
         .order_by(TaskEvent.id.desc())
@@ -199,6 +280,10 @@ def inspect_task(db, task, attempt, campaign, now):
         "measurements": measurements,
         "heartbeat": beats[0].created_at if beats else None,
         "native": native,
+        "experiment": experiment_result(task, number, completion, now),
+        "failure_category": (task.failure or {}).get("error_category")
+        if current and task.status == "failed"
+        else None,
         "events": [
             {"id": str(e.id), "type": e.event_type, "at": e.created_at} for e in events
         ],
@@ -219,7 +304,10 @@ def inspect_execution(db, campaign_id, task_id, attempt, offset):
         and not campaign_id
         and (
             task.task_type not in BACKTEST
-            or task.input_contract.get("stage") != "execute"
+            or (
+                task.task_type == "alpha_research_execution"
+                and task.input_contract.get("stage") != "execute"
+            )
         )
     ):
         raise HTTPException(422, "Select a campaign for this task")
@@ -229,7 +317,12 @@ def inspect_execution(db, campaign_id, task_id, attempt, offset):
         if campaign_id
         else (task.input_contract or {}).get("campaign_id")
     )
-    digest = (task.approval_policy or {}).get("campaign_digest") if task else None
+    digest = (
+        (task.approval_policy or {}).get("campaign_digest")
+        or (task.input_contract or {}).get("campaign_digest")
+        if task
+        else None
+    )
     if ref:
         try:
             campaign = db.get(AlphaCampaign, UUID(str(ref)))

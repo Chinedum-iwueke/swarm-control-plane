@@ -90,7 +90,7 @@ const root = path.resolve(__dirname, "../src/hermes_mission_control/static");
       await queue.locator("details[open] button").click();
       assert.match(await page.locator("#inspector-title").innerText(), /^Review proposal 4 /);
       await page.locator("#close-inspector").click();
-      await rail.locator(":scope > details > summary").first().click();
+      await page.locator("#attention-count").click();
       assert.equal(await queue.isVisible(),false);
       await page.reload();
       // Exercise the real composer against an isolated list response.
@@ -112,6 +112,8 @@ const root = path.resolve(__dirname, "../src/hermes_mission_control/static");
       assert.deepEqual(writes, []);
       await page.locator('[data-view="knowledge"]').click();
       await page.locator("#research-tab-explore").click();
+      await page.waitForSelector(".atlas-ink");
+      await page.locator('[data-tool="classic"]').click();
       await page.waitForSelector("#graph svg");
       await page.locator("#research-tab-library").click();
       await page.locator("[data-library-id]").first().click();
@@ -122,6 +124,8 @@ const root = path.resolve(__dirname, "../src/hermes_mission_control/static");
         await page.waitForSelector("#"+view+".active");
       }
       await page.goto("http://localhost/?demo=1&view=knowledge&workspace=explore");
+      await page.waitForSelector(".atlas-ink");
+      await page.locator('[data-tool="classic"]').click();
       await page.waitForSelector("#graph svg");
       assert.deepEqual(errors,[]);
       console.log("All navigation tabs, graph deep link, reader and thread list passed");

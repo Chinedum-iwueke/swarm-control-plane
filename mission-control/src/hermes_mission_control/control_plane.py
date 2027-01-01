@@ -43,6 +43,9 @@ class ControlPlaneClient:
             transport=transport,
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
         )
+        self._campaign_links = {}
+        self._past_mandates = {}
+        self._mandate_head = None
         self.projection = Projection()
         self._refresh_lock = None
         self._dashboard_cache: dict[str, Any] | None = None
@@ -66,6 +69,18 @@ class ControlPlaneClient:
             self._request("GET", "/v1/control/scopes"),
         )
         return {"health": health, "control_scopes": scopes}
+
+    async def campaign_home(self, *, campaign_id, digest: str) -> dict:
+        return await self._request(
+            "GET", "/v1/mission-control/telemetry/campaign-home",
+            params={"campaign_id": str(campaign_id), "digest": digest},
+        )
+
+    async def campaign_loop(self, **filters):
+        return await self._request(
+            "GET", "/v1/mission-control/telemetry/campaign-loop",
+            params={k: str(v) for k, v in filters.items() if v is not None},
+        )
 
     async def inspection(self, **filters):
         return await self._request(
@@ -109,6 +124,12 @@ class ControlPlaneClient:
             if value is not None
         }
         return await self._request("GET", "/v1/execution/events", params=params)
+
+    async def decision_journal(self, params: dict) -> dict:
+        return await self._request("GET", "/v1/tasks/decision-journal", params=params)
+
+    async def decision_detail(self, event_id: int) -> dict:
+        return await self._request("GET", f"/v1/tasks/decision-journal/{event_id}")
 
     async def agent_tasks(
         self, agent_id: str, *, offset: int = 0, limit: int = 25
@@ -669,6 +690,9 @@ class ControlPlaneClient:
             "GET", "/v1/research/graph/overview", params={"limit": limit}
         )
 
+    async def knowledge_atlas(self, params: dict) -> dict:
+        return await self._request("GET", "/v1/research/graph/atlas", params=params)
+
     async def knowledge_landscape(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", "/v1/research/graph/landscape", json=payload)
 
@@ -719,8 +743,10 @@ class ControlPlaneClient:
     async def telemetry_snapshot(self) -> dict[str, Any]:
         return await self._request("GET", "/v1/mission-control/telemetry/snapshot")
 
-    async def telemetry_events(self, *, window="live", cursor=None) -> dict[str, Any]:
+    async def telemetry_events(self, *, window="live", cursor=None, follow=None) -> dict[str, Any]:
         params = {"window": window}
+        if follow:
+            params["follow"] = follow
         if cursor:
             params["cursor"] = cursor
         return await self._request(
@@ -932,6 +958,100 @@ class ControlPlaneClient:
             f"/v1/proposals/{proposal_id}/{action}",
             json=payload,
         )
+
+    async def _campaign_for_review(self, campaign_id: str) -> dict:
+        row = await self._request("GET", f"/v1/research/alpha-campaigns/{campaign_id}")
+        if (row.get("id") != campaign_id or row.get("status") != "awaiting_activation"
+                or not row.get("campaign_digest") or not row.get("budget")
+                or not row.get("specification") or row["specification"].get("summary_only")):
+            raise ControlPlaneError("Campaign changed or its activation contract is incomplete.")
+        return row
+
+    @staticmethod
+    def _activation_blocker(row: dict, mandates: dict) -> str:
+        spec = row["specification"]
+        boundary = spec.get("authority_boundary") or {}
+        if any(boundary.get(k) is not False for k in ("capital", "orders", "production_promotion", "self_approval")):
+            return "No-capital research boundary could not be verified."
+        parent = spec.get("research_mandate_id")
+        digest = spec.get("research_mandate_digest")
+        if parent is None and digest is None:
+            return ""
+        mandate = mandates.get(parent)
+        if not mandate or not digest or mandate.get("mandate_digest") != digest:
+            return "Linked mandate is missing or changed."
+        if mandate["status"] != "active":
+            return f"Linked mandate is {mandate['status'].replace('_', ' ')}."
+        now = datetime.now(timezone.utc)
+        start, end = (datetime.fromisoformat(mandate[k].replace("Z", "+00:00"))
+                      for k in ("valid_from", "valid_until"))
+        return "" if start <= now < end else "Outside the linked mandate's validity window."
+
+    async def _review_mandates(self) -> dict:
+        recent = await self.alpha_mandates()
+        current = {m["id"]: m for m in recent}
+        if len(recent) < 30:
+            return current
+        # The overview omits older mandates. Retain only terminal metadata from
+        # the history, never the large specifications or a cached authorization.
+        head = recent[0]["id"]
+        if head != self._mandate_head:
+            history = await self._request("GET", "/v1/research/alpha-discovery/mandates")
+            older = [m for m in history if m["id"] not in current]
+            self._past_mandates = {
+                m["id"]: {k: m[k] for k in ("id", "status", "mandate_digest")}
+                for m in older if m["status"] in {"superseded", "expired", "completed", "cancelled"}
+            }
+            self._mandate_head = head if len(older) == len(self._past_mandates) else None
+            return {**current, **{m["id"]: m for m in history}}
+        return {**self._past_mandates, **current}
+
+    async def research_approvals(self) -> dict:
+        campaigns, by_id = await asyncio.gather(
+            self._request("GET", "/v1/research/alpha-campaigns",
+                          params={"compact": True, "campaign_status": "awaiting_activation", "limit": 200}),
+            self._review_mandates(),
+        )
+        slots = asyncio.Semaphore(3)
+
+        async def inspect(item):
+            async with slots:
+                try:
+                    key = (item["id"], item["campaign_digest"])
+                    if key not in self._campaign_links:
+                        row = await self._campaign_for_review(item["id"])
+                        if row["campaign_digest"] != item["campaign_digest"]:
+                            raise ControlPlaneError("Campaign changed before review.")
+                        self._campaign_links[key] = {
+                            k: row["specification"].get(k)
+                            for k in ("research_mandate_id", "research_mandate_digest", "authority_boundary")
+                        }
+                    blocker = self._activation_blocker({"specification": self._campaign_links[key]}, by_id)
+                except ControlPlaneError:
+                    blocker = "Campaign contract unavailable. Refresh to retry."
+                return {**item, "blocker": blocker}
+
+        if len(self._campaign_links) > 400:
+            self._campaign_links.clear()
+        rows = await asyncio.gather(*(inspect(item) for item in campaigns))
+        return {"campaigns": rows, "mandates": [m for m in by_id.values() if m["status"] == "awaiting_approval"],
+                "limited": len(campaigns) == 200}
+
+    async def campaign_review(self, campaign_id: str) -> dict:
+        row = await self._campaign_for_review(campaign_id)
+        blocker = self._activation_blocker(row, await self._review_mandates())
+        return {**{k: row[k] for k in ("id", "campaign_key", "objective", "campaign_digest",
+                                      "specification", "budget")}, "blocker": blocker}
+
+    async def activate_campaign(self, campaign_id: str, digest: str, reason: str) -> dict:
+        review = await self.campaign_review(campaign_id)
+        if review["blocker"] or review["campaign_digest"] != digest or len(reason.strip()) < 10:
+            raise ControlPlaneError(review["blocker"] or "Review the current campaign and provide a rationale.")
+        result = await self._request(
+            "POST", f"/v1/research/alpha-campaigns/{campaign_id}/activate",
+            json={"actor": "founder-operator", "expected_campaign_digest": digest, "reason": reason},
+        )
+        return {"id": result["id"], "status": result["status"]}
 
     async def approval_review(self, approval_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/v1/approval-center/{approval_id}")

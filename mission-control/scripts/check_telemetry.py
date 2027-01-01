@@ -52,7 +52,8 @@ async def check(url, executable, output):
                     "observed_at": now,
                     "synthetic": False,
                     "events": reply["events"],
-                    "sources": {"tasks": {"state": "current"}},
+                    "window": "1d" if "window=1d" in path else "live",
+                    "sources": {key: {"state": "current"} for key in ("tasks","knowledge","approvals","health")},
                     "has_more": reply["more"],
                     "next_cursor": "fixture",
                     "replay_cursor": "replay",
@@ -68,7 +69,7 @@ async def check(url, executable, output):
             "navigate('knowledge');setResearchMode('explore');state.demo=false"
         )
         event = await page.evaluate(
-            """() => ({schema_version:'mission-control-telemetry-v1',id:'knowledge:fixture-1',kind:'knowledge.retrieved',object_id:String(state.graphData.nodes[0].id),task_id:null,source:'knowledge',source_event_id:'fixture-1',occurred_at:new Date().toISOString(),observed_at:new Date().toISOString(),correlation_id:'fixture-query',causation_id:null,provenance:[{source:'knowledge',record_id:'fixture-1'}],details:{channels:['lexical']},synthetic:false})"""
+            """() => ({schema_version:'mission-control-telemetry-v1',id:'knowledge:fixture-1',kind:'knowledge.retrieved',object_id:String(state.graphData.nodes[0].id),task_id:null,source:'knowledge',fact_class:'recorded_event',source_event_id:'fixture-1',occurred_at:new Date().toISOString(),observed_at:new Date().toISOString(),correlation_id:'fixture-query',causation_id:null,provenance:[{source:'knowledge',record_id:'fixture-1'}],details:{channels:['lexical']},synthetic:false})"""
         )
         reply["events"] = [event]
         await page.locator("#graph").scroll_into_view_if_needed()

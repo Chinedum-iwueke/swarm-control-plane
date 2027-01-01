@@ -40,3 +40,26 @@ def test_exact_inspection_proxy_is_read_only_and_uncached(settings):
     assert requests[0].url.path == "/v1/mission-control/telemetry/inspection"
     assert requests[0].method == "GET"
     assert dict(requests[0].url.params) == ids
+
+
+def test_follow_proxy_binds_entity_and_no_cache(settings):
+    target = "agent:" + str(uuid4())
+
+    def upstream(request):
+        if request.url.path.endswith("/telemetry/events"):
+            assert dict(request.url.params) == {
+                "window": "1d",
+                "follow": target,
+                "cursor": "bound",
+            }
+        return httpx.Response(200, json={"follow": target})
+
+    api = ControlPlaneClient(settings, transport=httpx.MockTransport(upstream))
+    with TestClient(create_app(settings, control_plane=api)) as client:
+        url = "/api/telemetry/events"
+        assert client.get(url, params={"follow": "invalid"}).status_code == 422
+        response = client.get(
+            url, params={"window": "1d", "follow": target, "cursor": "bound"}
+        )
+        assert response.json() == {"follow": target}
+        assert response.headers["cache-control"] == "no-store"

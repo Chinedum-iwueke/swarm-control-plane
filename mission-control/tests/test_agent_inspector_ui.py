@@ -8,7 +8,7 @@ STYLES = ROOT / "src" / "hermes_mission_control" / "static" / "styles.css"
 def test_agent_inspector_uses_detail_projection_and_all_required_tabs():
     source = APP_JS.read_text(encoding="utf-8")
     assert "/api/agents/${encodeURIComponent(id)}/detail?offset=0&limit=25" in source
-    assert '["overview", "now", "history", "workflows", "governance"]' in source
+    assert '["overview", "now", "journal", "history", "workflows", "governance"]' in source
     assert 'role="tablist"' in source
     assert 'role="tabpanel"' in source
     assert 'event.key === "ArrowRight"' in source

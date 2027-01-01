@@ -7,6 +7,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from functools import wraps
+from itertools import pairwise
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -26,6 +27,7 @@ KINDS = {
     "created": "knowledge.published",
     "retrieval_returned": "evidence.retrieved",
     "context_locked": "context.prepared",
+    "path_traversed": "relationship.traversed",
     "relationship_registered": "relationship.published",
 }
 LEVELS = {"public": 0, "internal": 1, "restricted": 2, "protected": 3}
@@ -60,7 +62,6 @@ def record_retrieval(
     if task is not None:
         detail.update(
             task_id=str(task.id),
-            agent_id=str(task.assigned_agent_id) if task.assigned_agent_id else None,
         )
     for hit in hits:
         db.add(
@@ -110,6 +111,53 @@ def record_relationship(db: Session, edge, actor: str) -> None:
     )
 
 
+@supplemental_activity
+def record_path(db: Session, result: dict, direction: str, actor: str) -> None:
+    """Audit the first returned path only. Parallel edges cannot be disambiguated."""
+    path = result["paths"][0]
+    nodes = {n["id"]: n["content_digest"] for n in result["nodes"]}
+    correlation = str(uuid4())
+    hops = []
+    for step, (start, end) in enumerate(pairwise(path), 1):
+        matches = [
+            edge
+            for edge in result["edges"]
+            if (
+                direction != "incoming"
+                and (edge["source"], edge["target"]) == (start, end)
+            )
+            or (
+                direction != "outgoing"
+                and (edge["source"], edge["target"]) == (end, start)
+            )
+        ]
+        if len(matches) != 1:
+            return
+        edge = matches[0]
+        hops.append(
+            Event(
+                object_id=edge["source"],
+                event_type="path_traversed",
+                actor=actor,
+                created_at=datetime.now(UTC),
+                detail=json.dumps(
+                    {
+                        "correlation_id": correlation,
+                        "step": step,
+                        "direction": "outgoing"
+                        if edge["source"] == start
+                        else "incoming",
+                        "edge_id": str(edge["id"]),
+                        "edge_digest": edge["record_digest"],
+                        "content_digest": nodes[edge["source"]],
+                        "target_digest": nodes[edge["target"]],
+                    }
+                ),
+            )
+        )
+    db.add_all(hops)
+
+
 def _uuid(value):
     try:
         return str(UUID(str(value)))
@@ -132,9 +180,10 @@ def project_event(event, record, observed_at: datetime) -> dict:
         "observed_at": observed_at.isoformat(),
         "object_id": str(record.id),
         "object_type": record.object_type,
+        "content_digest": getattr(record, "content_digest", None),
         "project": record.project,
         "correlation_id": _uuid(detail.get("correlation_id")),
-        "agent_id": _uuid(detail.get("agent_id")),
+        "agent_id": None,  # Only a verified manifest identifies the context recipient.
         "task_id": _uuid(detail.get("task_id")),
         "manifest_id": _uuid(detail.get("manifest_id")),
         "edge_id": _uuid(detail.get("edge_id")),
@@ -177,6 +226,7 @@ def read_activity(
     limit=50,
     now=None,
     until=None,
+    focus=None,
 ):
     now = now or datetime.now(UTC)
     stamp, identifier = _decode(cursor, now)
@@ -189,7 +239,15 @@ def read_activity(
     ]
     statement = (
         select(Event, Object)
-        .options(load_only(Object.id, Object.object_type, Object.project, Object.access_class))
+        .options(
+            load_only(
+                Object.id,
+                Object.content_digest,
+                Object.object_type,
+                Object.project,
+                Object.access_class,
+            )
+        )
         .join(Object, Object.id == Event.object_id)
         .where(
             Event.event_type.in_(KINDS),
@@ -205,6 +263,16 @@ def read_activity(
     )
     if "*" not in access.projects:
         statement = statement.where(Object.project.in_(access.projects))
+    if focus:
+        kind, target = focus
+        # Only a candidate filter. Recheck exact projected IDs after authorization
+        # and manifest resolution, including when a UUID appears in free text.
+        if kind == "object":
+            statement = statement.where(Event.object_id == target)
+        else:
+            statement = statement.where(Event.detail.contains(str(target)))
+            if kind == "agent":
+                statement = statement.where(Event.event_type == "context_locked")
     rows = db.execute(
         statement.order_by(Event.created_at, Event.id).limit(limit + 1)
     ).all()
@@ -232,7 +300,7 @@ def read_activity(
                 continue
             # Identity comes from the manifest, never unverified audit metadata.
             item.update(agent_id=str(manifest.agent_id), task_id=str(manifest.task_id))
-        if event.event_type == "relationship_registered":
+        if event.event_type in {"relationship_registered", "path_traversed"}:
             edge = (
                 db.get(CanonicalEvidenceEdge, UUID(item["edge_id"]))
                 if item["edge_id"]
@@ -270,8 +338,38 @@ def read_activity(
                     break
             if not visible:
                 continue
-            item.update(target_id=str(edge.object_id), predicate=edge.predicate)
-        items.append(item)
+            from app.services.graph import _edge_digest
+
+            item.update(
+                target_id=str(edge.object_id),
+                predicate=edge.predicate,
+                target_digest=db.get(Object, edge.object_id).content_digest,
+                edge_digest=_edge_digest(edge),
+            )
+            if event.event_type == "path_traversed":
+                # project_event already verified a JSON object with a valid edge UUID.
+                detail = json.loads(event.detail)
+                if (
+                    not item["correlation_id"]
+                    or detail.get("direction") not in ("incoming", "outgoing")
+                    or type(detail.get("step")) is not int
+                    or not 1 <= detail["step"] <= 5
+                    or any(
+                        detail.get(k) != item[k]
+                        for k in ("edge_digest", "content_digest", "target_digest")
+                    )
+                ):
+                    continue
+                item.update(
+                    direction=detail["direction"],
+                    step=detail["step"],
+                    task_id=None,
+                    agent_id=None,
+                    manifest_id=None,
+                    channels=[],
+                )
+        if not focus or item.get(f"{focus[0]}_id") == str(focus[1]):
+            items.append(item)
     next_cursor = (
         _cursor(rows[-1][0].created_at, rows[-1][0].id)
         if rows

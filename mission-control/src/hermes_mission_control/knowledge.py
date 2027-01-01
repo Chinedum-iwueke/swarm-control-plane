@@ -7,7 +7,7 @@ import json
 import re
 import secrets
 import sqlite3
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -368,6 +368,55 @@ class KnowledgeStore:
                 and row["target_entity_id"] in node_ids
             ],
         )
+
+    def atlas(self, kind=None, q=None, after=None, revision=None) -> dict:
+        nodes, edges, digest = self._private_graph_records()
+        if revision and digest != revision:
+            raise LocalGraphQueryError("Private atlas changed. Refresh the overview.")
+        overview = not (kind or q)
+        selected = [
+            key
+            for key in sorted(nodes)
+            if (not kind or nodes[key]["object_type"] == kind)
+            and (not q or q.casefold() in str(nodes[key]["label"]).casefold())
+        ]
+        groups = Counter(nodes[key]["object_type"] for key in selected)
+        bridges = Counter()
+        if overview:
+            bridges.update(
+                (
+                    nodes[e["source"]]["object_type"],
+                    nodes[e["target"]]["object_type"],
+                    e["predicate"],
+                )
+                for e in edges
+            )
+            ranks = Counter()
+
+            def rank(key):
+                category = nodes[key]["object_type"]
+                ranks[category] += 1
+                return ranks[category]
+
+            selected.sort(key=rank)
+        if after:
+            selected = [key for key in selected if key > after]
+        limit = 2000 if overview else 500
+        return {
+            "scope": "private",
+            "revision": digest,
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+            "communities": [{"type": t, "count": n} for t, n in sorted(groups.items())],
+            "bridges": [
+                {"source": s, "target": t, "predicate": p, "count": n}
+                for (s, t, p), n in bridges.most_common(1000)
+            ],
+            "bridges_truncated": len(bridges) > 1000,
+            "nodes": [nodes[key] for key in selected[:limit]],
+            "next": selected[limit - 1]
+            if not overview and len(selected) > limit
+            else None,
+        }
 
     def graph_overview(
         self, *, limit: int = 100, cursor: str | None = None
