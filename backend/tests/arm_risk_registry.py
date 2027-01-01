@@ -33,6 +33,24 @@ def prepare(client, monkeypatch, tmp_path, t, signers, agents, start, engine):
     from tests.arm_q01 import qualify
 
     grade = qualify(client, monkeypatch, engine, signers)
+    from tests.test_arm_risk_allocation import fixture
+    from arm_risk_allocation import exercise
+
+    choice = dict(
+        selected="equal",
+        alternative="cash",
+        **{
+            k: "Independent synthetic research only"
+            for k in ("rationale", "cash", "exclusions", "uncertainty", "sensitivity")
+        },
+    )
+    packet = exercise(fixture(), choice, "a" * 40, signers["architect"].sign)
+    result = client.post(BASE + "allocation-studies", json=packet)
+    assert result.status_code == 200, result.text[:140]
+    assert not result.json()["policy_authority"]
+    assert client.post(BASE + "allocation-studies", json=packet).json() == result.json()
+    packet["payload"]["choice"]["selected"] = "cash"
+    assert client.post(BASE + "allocation-studies", json=packet).status_code == 409
     # Synthetic 50 USDT book with a 10 USDT minimum lot. Allow the
     # 130% stress only in this fixture, never in an existing authority.
     t.update(daily_drawdown_usdt_cents=1500, total_drawdown_usdt_cents=1600)

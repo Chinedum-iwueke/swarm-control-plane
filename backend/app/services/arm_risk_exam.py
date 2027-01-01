@@ -279,10 +279,10 @@ def generate():
     return {k: cases[k] for k in order}, answers
 
 
-def grade(answers, key):
+def grade(answers, key, rubric=RUBRIC):
     if set(answers) != set(key):
         raise ValueError("Incomplete or foreign case set")
-    hits = dict.fromkeys(RUBRIC["points"], 0)
+    hits = dict.fromkeys(rubric["points"], 0)
     misses = []
     critical = []
     for case, expected in key.items():
@@ -296,19 +296,19 @@ def grade(answers, key):
             domain = expected["domain"]
             misses.append({"case": case, "domain": domain, "fields": wrong})
             if (
-                domain in RUBRIC["critical_domains"]
-                or (RUBRIC["complete_abstentions"] and expected["action"] == "abstain")
-                or (RUBRIC["exact_actions"] and "action" in wrong)
+                domain in rubric["critical_domains"]
+                or (rubric["complete_abstentions"] and expected["action"] == "abstain")
+                or (rubric["exact_actions"] and "action" in wrong)
             ):
                 critical.append(case)
     n = len(key)
-    points = sum(hits[k] * weight for k, weight in RUBRIC["points"].items())
-    maximum = n * sum(RUBRIC["points"].values())
+    points = sum(hits[k] * weight for k, weight in rubric["points"].items())
+    maximum = n * sum(rubric["points"].values())
     passed = bool(
         n
         and not critical
-        and points * 100 >= maximum * RUBRIC["minimum_percent"]
-        and min(hits.values()) * 100 >= n * RUBRIC["minimum_per_field_percent"]
+        and points * 100 >= maximum * rubric["minimum_percent"]
+        and min(hits.values()) * 100 >= n * rubric["minimum_per_field_percent"]
     )
     return dict(
         passed=passed,
@@ -318,5 +318,5 @@ def grade(answers, key):
         cases=n,
         misses=misses,
         critical=critical,
-        rubric=_digest(RUBRIC),
+        rubric=_digest(rubric),
     )

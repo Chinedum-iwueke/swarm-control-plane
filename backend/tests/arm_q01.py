@@ -59,6 +59,15 @@ def qualify(client, monkeypatch, engine, signers):
 
         return vm1.sit(request, who, arm_risk.now, call, signers[role].sign)
 
+    other = post("/selection/issue", dict(candidate=who, previous=None))
+    assert other["paper"]["version"] == "arm-risk-021/v1"
+    assert not {"salt", "answers"}.intersection(other["paper"])
+    invalid = simulate(other, bad=True)
+    post("/submit", invalid, 409)
+    rejected = post("/selection/submit", invalid)
+    assert rejected["status"] == "failed"
+    assert post("/selection/submit", invalid) == rejected
+    post("/selection/submit", simulate(other), 409)
     first = issue(None)
     packet = simulate(first)
     with monkeypatch.context() as m:

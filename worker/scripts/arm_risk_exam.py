@@ -39,7 +39,7 @@ def sit(request, identity, clock, call, sign):
     p = request["paper"]
     require(
         set(request) == {"attempt", "parent", "paper"}
-        and p["version"] == VERSION
+        and p["version"] in (VERSION, "arm-risk-021/v1")
         and identity == p["candidate"]
         and p["issued_ms"] <= clock() < p["deadline_ms"]
         and 1 <= len(p["cases"]) <= 20,
@@ -63,7 +63,7 @@ def sit(request, identity, clock, call, sign):
     return {
         "attempt": request["attempt"],
         "answers": answers,
-        "signature": sign(digest([VERSION, request, answers]).encode()).hex(),
+        "signature": sign(digest([p["version"], request, answers]).encode()).hex(),
     }
 
 

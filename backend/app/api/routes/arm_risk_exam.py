@@ -14,7 +14,7 @@ from app.core.config import read_secret
 from app.core.security import require_founder_channel
 from app.schemas.arm_a import Contract, Digest
 from app.schemas.arm_a_coverage import Label
-from app.services import arm_risk_exam as exam
+from app.services import arm_risk_exam as exam, arm_risk_selection as selection
 from app.services.quantitative_receipt import _digest
 
 router = APIRouter(
@@ -75,8 +75,25 @@ def public(row):
 
 @router.post("/issue")
 def issue(body: Issue, db: DB):
+    return issue_form(body, db, exam)
+
+
+@router.post("/selection/issue")
+def issue_selection(body: Issue, db: DB):
+    return issue_form(body, db, selection)
+
+
+def category(form):
+    return "q01" if form is exam else "r021"
+
+
+def channel(form):
+    return stream() if form is exam else _digest([selection.VERSION, stream()])
+
+
+def issue_form(body, db, form):
     registry.locked(db)
-    key = stream()
+    key = channel(form)
     prior = registry.head(db, key)
     at = registry.now()
     check(
@@ -86,19 +103,20 @@ def issue(body: Issue, db: DB):
     if prior:
         registry.load(db, prior.digest)
         check(
-            prior.kind == "q01_grade" or prior.record["paper"]["deadline_ms"] <= at,
+            prior.kind == category(form) + "_grade"
+            or prior.record["paper"]["deadline_ms"] <= at,
             "Attempt still open",
         )
-    cases, answers = exam.generate()
+    cases, answers = form.generate()
     salt = token_hex(32)
     paper = {
-        "version": exam.VERSION,
+        "version": form.VERSION,
         "candidate": body.candidate.model_dump(mode="json"),
         "issued_ms": at,
-        "deadline_ms": at + exam.RUBRIC["deadline_ms"],
-        "rubric": _digest(exam.RUBRIC),
+        "deadline_ms": at + form.RUBRIC["deadline_ms"],
+        "rubric": _digest(form.RUBRIC),
         "commitment": _digest([salt, answers]),
-        "directions": exam.DIRECTIONS,
+        "directions": form.DIRECTIONS,
         "cases": cases,
     }
     # The event digest also commits the withheld answer key. Never return append's raw record.
@@ -106,21 +124,21 @@ def issue(body: Issue, db: DB):
         db,
         key,
         prior,
-        "q01_issue",
-        {"paper": paper, "salt": salt, "answers": answers, "rubric": exam.RUBRIC},
+        category(form) + "_issue",
+        {"paper": paper, "salt": salt, "answers": answers, "rubric": form.RUBRIC},
     )
-    return public(registry.load(db, saved["digest"], "q01_issue"))
+    return public(registry.load(db, saved["digest"], category(form) + "_issue"))
 
 
-def evaluate(row, body):
+def evaluate(row, body, form=exam):
     doc = row.record
     paper = doc["paper"]
     check(
-        row.stream == stream()
+        row.stream == channel(form)
         and body.attempt == row.digest
-        and paper["version"] == exam.VERSION
-        and doc["rubric"] == exam.RUBRIC
-        and paper["rubric"] == _digest(exam.RUBRIC)
+        and paper["version"] == form.VERSION
+        and doc["rubric"] == form.RUBRIC
+        and paper["rubric"] == _digest(form.RUBRIC)
         and paper["commitment"] == _digest([doc["salt"], doc["answers"]]),
         "Wrong examination or rubric",
     )
@@ -135,25 +153,34 @@ def evaluate(row, body):
         "Require one valid answer per case",
     )
     registry.verify(
-        "proposal", _digest([exam.VERSION, public(row), answers]), body.signature
+        "proposal", _digest([form.VERSION, public(row), answers]), body.signature
     )
-    return exam.grade(answers, doc["answers"])
+    return form.grade(answers, doc["answers"])
 
 
 @router.post("/submit")
 def submit(body: Submission, db: DB):
+    return score_form(body, db, exam)
+
+
+@router.post("/selection/submit")
+def submit_selection(body: Submission, db: DB):
+    return score_form(body, db, selection)
+
+
+def score_form(body, db, form):
     registry.locked(db)
-    row = registry.load(db, body.attempt, "q01_issue")
+    row = registry.load(db, body.attempt, category(form) + "_issue")
     prior = registry.head(db, row.stream)
     data = body.model_dump(mode="json")
-    if prior.kind == "q01_grade" and prior.parent == row.digest:
+    if prior.kind == category(form) + "_grade" and prior.parent == row.digest:
         check(
             registry.load(db, prior.digest).record["submission"] == data,
             "Already graded",
         )
         return summary(db, prior)
     check(row == prior, "Superseded attempt")
-    score = evaluate(row, body)
+    score = evaluate(row, body, form)
     at = registry.now()
     check(
         row.record["paper"]["issued_ms"] <= at < row.record["paper"]["deadline_ms"],
@@ -163,20 +190,20 @@ def submit(body: Submission, db: DB):
         db,
         row.stream,
         row,
-        "q01_grade",
+        category(form) + "_grade",
         {"submission": data, "score": score, "graded_ms": at},
     )
     return summary(db, registry.load(db, saved["digest"]))
 
 
-def replay(db, result):
-    grade = registry.load(db, result.digest, "q01_grade")
-    row = registry.load(db, grade.parent, "q01_issue")
+def replay(db, result, form=exam):
+    grade = registry.load(db, result.digest, category(form) + "_grade")
+    row = registry.load(db, grade.parent, category(form) + "_issue")
     paper = row.record["paper"]
     check(
         row.stream == grade.stream
         and paper["issued_ms"] <= grade.record["graded_ms"] < paper["deadline_ms"]
-        and evaluate(row, Submission.model_validate(grade.record["submission"]))
+        and evaluate(row, Submission.model_validate(grade.record["submission"]), form)
         == grade.record["score"],
         "Grade replay mismatch",
     )
@@ -209,9 +236,12 @@ def require(db, a, proposal=None):
 
 def summary(db, row):
     result = registry.load(db, row.digest)
-    current = result.stream == stream() and registry.head(db, result.stream) == result
-    if result.kind == "q01_grade":
-        paper = replay(db, result)
+    form = selection if result.kind.startswith("r021_") else exam
+    current = (
+        result.stream == channel(form) and registry.head(db, result.stream) == result
+    )
+    if result.kind == category(form) + "_grade":
+        paper = replay(db, result, form)
         status = "passed" if result.record["score"]["passed"] else "failed"
         attempt = result.parent
     else:
@@ -219,6 +249,7 @@ def summary(db, row):
         status = "open" if registry.now() < paper["deadline_ms"] else "expired"
         attempt = result.digest
     return {
+        "exam": form.VERSION,
         "attempt": attempt,
         "digest": result.digest,
         "candidate": paper["candidate"],
@@ -232,10 +263,10 @@ def summary(db, row):
     }
 
 
-def recent(db):
+def recent(db, form=exam):
     rows = db.scalars(
         select(Event)
-        .where(Event.kind.in_(["q01_issue", "q01_grade"]))
+        .where(Event.kind.in_([category(form) + "_issue", category(form) + "_grade"]))
         .order_by(Event.observed_ms.desc(), Event.sequence.desc())
         .limit(40)
     )
@@ -244,7 +275,7 @@ def recent(db):
     for row in rows:
         if row.digest in seen:
             continue
-        if row.kind == "q01_grade":
+        if row.kind == category(form) + "_grade":
             seen.add(row.parent)
         try:
             item = summary(db, row)

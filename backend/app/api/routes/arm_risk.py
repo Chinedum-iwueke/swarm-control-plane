@@ -216,6 +216,9 @@ def verify(kind, ref, sig):
             "declined",
             "portfolio",
             "certification",
+            "r021_issue",
+            "r021_grade",
+            "allocation",
             "q01_issue",
             "q01_grade",
             "q06_issue",
@@ -880,3 +883,79 @@ def require_policy(db, agent, t):
         and t.total_drawdown_usdt_cents <= a["total_cents"],
         "Experiment exceeds or differs from founder authority",
     )
+
+
+class Rationale(Contract):
+    selected: Label
+    alternative: Label
+    rationale: Note
+    exclusions: Note
+    cash: Note
+    uncertainty: Note
+    sensitivity: Note
+
+
+class Study(Contract):
+    engine: str = Field(pattern=r"^[a-f0-9]{40}$")
+    inputs: dict
+    report: dict
+    choice: Rationale
+
+
+class Allocation(Contract):
+    payload: Study
+    signature: str = Field(pattern=r"^[a-f0-9]{128}$")
+
+
+@router.post("/allocation-studies")
+def register_allocation(body: Allocation, db: DB):
+    from app.services.arm_risk_allocation import validate
+
+    data = body.payload.model_dump(mode="json")
+    check(data["engine"] == os.getenv("ARM_A_BULLETPROOF_COMMIT"), "Engine mismatch")
+    verify("proposal", _digest(["allocation", data]), body.signature)
+    try:
+        validate(data, now())
+    except (
+        ArithmeticError,
+        KeyError,
+        ValueError,
+        TypeError,
+        IndexError,
+        AttributeError,
+    ) as exc:
+        raise HTTPException(409, "Inconsistent allocation research") from exc
+    locked(db)
+    stream = _digest(["allocation-study", data["report"]["case"], data["engine"]])
+    record = body.model_dump(mode="json")
+    existing = head(db, stream)
+    if existing:
+        check(
+            load(db, existing.digest, "allocation").record == record,
+            "Study already committed",
+        )
+        ref = existing.digest
+    else:
+        ref = append(db, stream, None, "allocation", record)["digest"]
+    return {"digest": ref, "order_rights": False, "policy_authority": False}
+
+
+def allocation_studies(db):
+    rows = db.scalars(
+        select(Event)
+        .where(Event.kind == "allocation")
+        .order_by(Event.observed_ms.desc())
+        .limit(5)
+    )
+    out = []
+    for row in rows:
+        data = load(db, row.digest, "allocation").record["payload"]
+        out.append(
+            dict(
+                digest=row.digest,
+                choice=data["choice"],
+                report=data["report"],
+                symbols=[leg["symbol"] for leg in data["inputs"]["legs"]],
+            )
+        )
+    return out

@@ -110,6 +110,17 @@
       if(id!==seq)return;
       if(!response.ok||data.order_rights!==false)throw Error();
       result.textContent=data.policies.length?"Latest 50 authorities · as of "+date(data.as_of):"No recorded risk authorities.";
+      for(const study of data.allocation_studies||[]){
+        const detail=add(result,"details"), report=study.report;
+        add(detail,"summary","Allocation research · "+study.symbols.join(", ")+" · "+study.choice.selected+" · no authority");
+        for(const [key,value] of Object.entries(study.choice))add(detail,"p",key+" · "+value);
+        for(const [method,row] of Object.entries(report.methods)){
+          const panel=add(detail,"details");
+          add(panel,"summary",method+" · "+(row.unavailable||(row.feasible?"feasible":row.binding.join(", "))));
+          add(panel,"pre",JSON.stringify(row,null,2));
+        }
+        add(detail,"pre",JSON.stringify({before:report.before,estimates:report.estimates,receipt:study.digest},null,2));
+      }
       const v=data.model_validation;
       if(v){
         const detail=add(result,"details");
@@ -124,7 +135,7 @@
       }
       for(const exam of data.architect_exams||[]){
         const detail=add(result,"details"),who=exam.candidate,s=exam.score;
-        add(detail,"summary","Q01 · "+(who?.architect||"Unknown architect")+" · "+exam.status+(exam.current?" · current":"")+(s?" · "+s.points+"/"+s.maximum:""));
+        add(detail,"summary",(exam.exam==="arm-risk-021/v1"?"R021 methodology · ":"Q01 · ")+(who?.architect||"Unknown architect")+" · "+exam.status+(exam.current?" · current":"")+(s?" · "+s.points+"/"+s.maximum:""));
         if(who)add(detail,"p",who.model+" · "+who.release+" · revision "+who.revision);
         if(exam.issued_ms)add(detail,"p","Issued "+date(exam.issued_ms)+" · submission deadline "+date(exam.deadline_ms));
         if(s){

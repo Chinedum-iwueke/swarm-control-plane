@@ -815,7 +815,9 @@ def risk_policies(db: DB):
         "as_of": at,
         "policies": output,
         "certifications": certs,
-        "architect_exams": arm_risk_exam.recent(db),
+        "allocation_studies": arm_risk.allocation_studies(db),
+        "architect_exams": arm_risk_exam.recent(db)
+        + arm_risk_exam.recent(db, arm_risk_exam.selection),
         "model_validation": arm_risk_validation.status(db),
         "forward_reports": [
             {"digest": x.digest, **arm_risk.load(db, x.digest, "q05_result").record}
