@@ -44,3 +44,22 @@ def test_activity_historical_partial_and_denied():
     assert stats["consecutive_failures"] == c["grant_denials"] == 3
     assert c["fills"] == 0 and c["scans"] == 1
     assert stats["latency_ms"]["reasoning"] == {"n": 4, "p50": 31, "p95": 33}
+
+
+def test_execution_bands_include_missing():
+    from app.services.arm_a_activity import execution_buckets
+
+    trace = dict(
+        reason="working",
+        observed_ms=50,
+        conditions=dict(depth_cents=200000, sigma_millibp=15000, drift_millibp=321),
+    )
+    groups = execution_buckets(
+        {"a": 10, "b": 11, "c": 12},
+        {"a": trace, "b": dict(trace, reason="drift")},
+        {"a"},
+    )
+    assert len(groups) == 2 and sum(g["proposals"] for g in groups) == 3
+    g = next(g for g in groups if g["filled"])
+    assert g["drift_millibp"]["p95"] == 321 and g["result_ms"]["p95"] == 40
+    assert g["outcomes"] == dict(working=1, drift=1)

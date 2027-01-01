@@ -181,3 +181,20 @@ def test_depth_backfill_uses_all_samples():
     past = current.copy()
     past.pop("T0USDT")
     assert screen.liquid_union({"eligible": keys}, current, [past]) == keys[1:]
+
+
+def test_six_slots_no_activation():
+    from arm_a_campaign import template
+
+    design = template(
+        {"bybit_linear_perpetual": [str(i) + "USDT" for i in range(10)]},
+        1900000000000,
+        600,
+        30000,
+    )
+    assert [r["slot"] for r in design["slots"] if r["challenge_bps"]] == [2, 4]
+    assert not design["activation"] and not design["order_rights"]
+    assert (
+        len(design["slots"]) == 6
+        and design["slots"][-1]["initial_virtual_usdt"] == 5000
+    )

@@ -57,6 +57,22 @@ class PaperRisk(Contract):
 
 
 class Challenge(Contract):
+    seats: (
+        tuple[
+            Literal["blind", "bull", "bear", "liquidity", "positioning", "volatility"],
+            ...,
+        ]
+        | None
+    ) = Field(default=None, min_length=1, max_length=3, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def unique_roles(self):
+        if self.seats and (
+            len(set(self.seats)) != len(self.seats) or "blind" in self.seats[1:]
+        ):
+            raise ValueError("Distinct roles and blind assessment first")
+        return self
+
     sample_bps: int = Field(strict=True, ge=1, le=10000)
     timeout_ms: Amount
     extra_cost_cents: Amount
@@ -147,6 +163,8 @@ class ObservationPolicy(Contract):
 
 
 class Experiment(Contract):
+    campaign: Digest | None = Field(default=None, exclude_if=lambda v: v is None)
+    paced: bool = Field(default=False, strict=True, exclude_if=lambda x: not x)
     observation: ObservationPolicy | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
@@ -334,7 +352,7 @@ class Objective(Contract):
                     exp.challenge
                     and (
                         exp.cohort == "self_managed"
-                        or self.max_calls < 3
+                        or self.max_calls < 2 + len(exp.challenge.seats or ("critic",))
                         or exp.challenge.timeout_ms
                         >= (t.reasoning_seconds * 1000 if t else self.max_quote_age_ms)
                         or exp.challenge.extra_cost_cents >= self.max_cost_usd_cents
@@ -406,6 +424,23 @@ class Mandate(Contract):
             if t
             else ""
         )
+        if terms.experiment and terms.experiment.campaign:
+            timing += f" Matched study {terms.experiment.campaign}. Requires separate atomic group activation."
+        if terms.experiment and terms.experiment.paced:
+            timing += " Accrue flat-scan call allowance over the mandate. Protection remains active without model calls."
+        if terms.experiment and terms.experiment.observation:
+            obs = terms.experiment.observation
+            timing += f" Allow {obs.extra_wakes} extra wakes with {obs.cooldown_seconds}s cooldown and {obs.move_bp} bp move threshold."
+        if (
+            terms.experiment
+            and terms.experiment.challenge
+            and terms.experiment.challenge.seats
+        ):
+            timing += (
+                " One review round with "
+                + ", ".join(terms.experiment.challenge.seats)
+                + "."
+            )
         multi = terms.experiment and terms.experiment.positions
         if terms.experiment and terms.experiment.flat_scan_seconds:
             if not multi:

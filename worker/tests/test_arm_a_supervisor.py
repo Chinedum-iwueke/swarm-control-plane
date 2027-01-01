@@ -391,3 +391,35 @@ def test_feed_keeps_fresh_legs_for_watchdog():
     assert ops.feed_stamp(book, state, {"BTC": 999}, "ETH") == 999
     with pytest.raises(ValueError):
         ops.feed_stamp(book, state, {"SOL": 999}, "ETH")
+
+
+def test_public_archive_and_trace(monkeypatch, tmp_path):
+    from copy import deepcopy
+
+    monkeypatch.setattr(ops, "ARCHIVE", tmp_path)
+    monkeypatch.setenv("ARM_A_PUBLIC_ARCHIVE", str(tmp_path / "public"))
+    view = dict(bid="99", ask="101", markPrice="100", bid_size="10", ask_size="11")
+    packet = {
+        "receipt": dict(
+            receipt_digest="b" * 64,
+            milestone="ARM-A-002",
+            result=dict(
+                rows=[dict(listing_id="ETH", quote=dict(view=view))], as_of=150000
+            ),
+        )
+    }
+    ref = ops.remember(packet)
+    assert ops.archived_frame(ref) == packet
+    assert (tmp_path / "public" / "bb" / (ref + ".json.gz")).exists()
+    private = {"receipt": dict(receipt_digest="c" * 64, milestone="ARM-A-003")}
+    assert (tmp_path / (ops.remember(private) + ".json")).exists()
+    later = deepcopy(packet)
+    later["receipt"]["receipt_digest"] = "d" * 64
+    later["receipt"]["result"]["rows"][0]["quote"]["view"]["markPrice"] = "100.05"
+    assert ops.conditions(packet, later, "ETH") == dict(
+        observation=ref,
+        refreshed="d" * 64,
+        depth_cents=99000,
+        sigma_millibp=None,
+        drift_millibp=5000,
+    )

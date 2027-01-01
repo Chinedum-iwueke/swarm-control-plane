@@ -25,6 +25,7 @@ def activity(db, agent, mandate):
         "http_status",
         "times",
         "decision_id",
+        "conditions",
     )
     query = (
         select(
@@ -85,6 +86,7 @@ def summarize(rows, scans):
     rejection = Counter()
     outcomes = Counter()
     decisions, submissions, observed, attempts, filled = {}, set(), set(), set(), set()
+    traces = {}
     last = None
     failures = 0
 
@@ -107,7 +109,7 @@ def summarize(rows, scans):
                 counts["unknown_usage"] += 1
             else:
                 counts["launches"] += len(starts)
-                counts["critics"] += "critic" in starts
+                counts["critics"] += sum(k.startswith("critic") for k in starts)
                 counts["revisions"] += "revision" in starts
                 interval("provider", starts.get("decision"), at)
             interval("reasoning", row["cutoff_ms"], at)
@@ -121,6 +123,7 @@ def summarize(rows, scans):
         elif kind == "attempt":
             key = row["decision_id"]
             attempts.add(key)
+            traces[key] = row
             t = row["times"] | {"terminal": at}
             counts["grant_requests"] += "requested" in t
             counts["grants"] += "granted" in t
@@ -201,4 +204,57 @@ def summarize(rows, scans):
         "last": last,
         "consecutive_failures": failures,
         "latency_ms": latency,
+        "regimes": execution_buckets(decisions, traces, filled),
     }
+
+
+def execution_buckets(decisions, traces, filled):
+    """One sample per actionable decision. Include diagnostic and trace gaps."""
+    bins = defaultdict(list)
+    for key, at in decisions.items():
+        row = traces.get(key, {})
+        m = row.get("conditions") or {}
+        depth = m.get("depth_cents")
+        vol = m.get("sigma_millibp")
+        liquidity = (
+            "unknown depth"
+            if depth is None
+            else "depth < 1k USDT"
+            if depth < 100000
+            else "depth ≥ 1k USDT"
+        )
+        volatility = (
+            "unknown volatility"
+            if vol is None
+            else "5m σ < 10bp"
+            if vol < 10000
+            else "5m σ ≥ 10bp"
+        )
+        bins[liquidity + " · " + volatility].append(
+            (
+                key in filled,
+                row.get("reason", "missing_trace"),
+                m.get("drift_millibp"),
+                row["observed_ms"] - at if row else None,
+            )
+        )
+
+    def distribution(col):
+        a = sorted(x for x in col if x is not None)
+        return (
+            dict(n=len(a), p50=a[(len(a) - 1) // 2], p95=a[ceil(0.95 * len(a)) - 1])
+            if a
+            else None
+        )
+
+    return [
+        dict(
+            regime=label,
+            proposals=len(items),
+            filled=sum(v[0] for v in items),
+            outcomes=dict(Counter(v[1] for v in items)),
+            drift_millibp=distribution(v[2] for v in items),
+            result_ms=distribution(v[3] for v in items),
+        )
+        for label, items in sorted(bins.items())
+    ]

@@ -5,7 +5,7 @@ from app.api.routes import arm_a_console as console
 from app.services.arm_a_attention import project
 
 
-def test_surveillance_replay_and_no_future_history(monkeypatch):
+def test_surveillance_replay_and_no_future_history(monkeypatch, tmp_path):
     pytest.importorskip("bt.institutional.arm_a_history")
     from bt.institutional.arm_a_history import History
     from bt.institutional.arm_a import Coverage
@@ -68,6 +68,32 @@ def test_surveillance_replay_and_no_future_history(monkeypatch):
     summary = console.surveillance(None)
     assert summary["fresh"] == summary["supported"] == summary["subscribed"] == 1
     assert not summary["order_rights"]
+    from pathlib import Path
+    from fastapi import HTTPException
+
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "worker/scripts")
+    )
+    from arm_a_display import packet
+    from bt.institutional.arm_a import coverage_receipt
+
+    service = console.pilot
+    key = b"a" * 64
+    (tmp_path / "key").write_bytes(key)
+    monkeypatch.setenv("ARM_A_SIGNING_KEY_FILE", str(tmp_path / "key"))
+    monkeypatch.setenv("ARM_A_PILOT_STORE", str(tmp_path / "pilot"))
+    monkeypatch.setenv("ARM_A_BULLETPROOF_COMMIT", "a" * 40)
+    monkeypatch.setattr(service, "millis", lambda: now)
+    frame_packet = coverage_receipt(c, "a" * 40, key)
+    signed = packet(frame_packet, key)
+    signature = signed["headers"]["X-Arm-Signature"]
+    assert not service.observation(signed["content"], signature)["order_rights"]
+    assert console.surveillance(None)["display_only"]
+    with pytest.raises(HTTPException):
+        service.observation(signed["content"], "bad")
+    now += 16000
+    with pytest.raises(HTTPException):
+        service.observation(signed["content"], signature)
     data["rows"][0]["research"]["windows"]["10"]["from_ms"] = now
     with pytest.raises(ValueError, match="baseline"):
         Frame.model_validate(data)

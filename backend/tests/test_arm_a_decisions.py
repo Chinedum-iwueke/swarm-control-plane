@@ -146,6 +146,7 @@ def test_evidence_and_actions():
             else []
         ),
         "challenge",
+        "challenge_panel",
         "challenge_missing",
         "challenge_timeout",
         "challenge_self",
@@ -323,6 +324,12 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                     "extra_cost_cents": 20,
                 },
             }
+            if case == "challenge_panel":
+                terms["max_calls"] = 5
+                terms["max_cost_usd_cents"] = 50
+                terms["experiment"]["challenge"].update(
+                    seats=["blind", "bull", "bear"], extra_cost_cents=40
+                )
             if case == "challenge_self":
                 terms["experiment"]["challenge"]["sample_bps"] = 5000
                 original_signature = arm_a.signature
@@ -605,6 +612,24 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
 
         def fake(context, timeout, schema, prompt):
             worker.process_started.get()()
+            if case == "challenge_panel" and "finding" in schema["required"]:
+                calls.append(timeout)
+                assert set(context) - {"original"} == {
+                    "cutoff_ms",
+                    "snapshot",
+                    "listing",
+                    "view",
+                    "revision",
+                    "horizon_ms",
+                }
+                assert ("original" in context) == (len(calls) > 2)
+                return dict(
+                    direction="abstain",
+                    finding="objection",
+                    field="ask_size",
+                    value="4",
+                    explanation="Thin depth at ask_size 4 weakens the forecast",
+                )
             if basket:
                 assert {m["listing"] for m in context["market"]} == {LISTING, selected}
                 assert "finding" in schema["required"] or "Abstain freely" in prompt
@@ -721,6 +746,11 @@ def test_vm1_to_vm2(coverage_db, client, monkeypatch, tmp_path, case):
                 )
         record = run()
         assert record == run()
+        if case == "challenge_panel":
+            assert record["panel"]["agreement"] == [True] * 3
+            assert record["status"] == "journaled" and len(calls) == 5
+            assert record["panel"]["committed_ms"] <= record["panel"]["revealed_ms"]
+            return
         if timed:
             assert record["status"] == "journaled" and record["answer"] == expected
             if certify:

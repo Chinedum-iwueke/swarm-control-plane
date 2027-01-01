@@ -331,6 +331,8 @@ def assignment(p, r):
     )
     return {
         "group": group,
+        "seats": ctx.get("seats", []),
+        "review_calls": ctx.get("review_calls", 2 if duration else 0),
         "reserved_cents": r["reserved_cents"],
         "outcome": "unfinished",
     }
@@ -347,6 +349,9 @@ def audit_result(w, r, committed_ms):
     stages = meta["stages"]
     audit.update(
         outcome=r["reason"],
+        actual_calls=len(r["starts"]) if r.get("starts") is not None else None,
+        agreement=(r.get("panel") or {}).get("agreement"),
+        used_findings=len((r.get("answer") or {}).get("used_findings", [])),
         latency=max(r["finished_ms"], committed_ms) - w["cutoff"],
         finding=debate.get("review", {}).get("finding"),
         citation_valid=meta.get("citation_valid"),

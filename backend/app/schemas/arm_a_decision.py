@@ -48,9 +48,19 @@ class Venue(Contract):
 
 
 class Investigation(Contract):
+    brief: Note
     listing: Listing
     method: Literal[
-        "structure", "relative", "positioning", "liquidity", "volatility", "execution"
+        "trend",
+        "reversal",
+        "depth",
+        "candles",
+        "structure",
+        "relative",
+        "positioning",
+        "liquidity",
+        "volatility",
+        "execution",
     ]
     seconds: Literal[10, 30, 60, 300, 900, 3600, 14400, 86400]
 
@@ -63,7 +73,7 @@ class Finding(Contract):
     at: Millis
     within_mandate: bool = Field(strict=True)
     order_rights: Literal[False]
-    result: dict[str, str | int | bool | None] = Field(max_length=12)
+    result: dict[str, str | int | bool | None] = Field(max_length=16)
 
 
 class Reserve(Contract):
@@ -139,7 +149,16 @@ class Answer(Contract):
         return value
 
 
+class Conditions(Contract):
+    observation: Digest
+    refreshed: Digest
+    depth_cents: Natural
+    sigma_millibp: Natural | None
+    drift_millibp: Natural
+
+
 class Attempt(Contract):
+    conditions: Conditions | None = Field(default=None, exclude_if=lambda v: v is None)
     mandate: Digest
     decision: UUID
     observed_ms: Millis
@@ -197,7 +216,10 @@ class Attempt(Contract):
 
 
 class Finish(Contract):
-    starts: dict[Literal["decision", "critic", "revision"], Millis] | None = None
+    starts: (
+        dict[Literal["decision", "critic", "critic2", "critic3", "revision"], Millis]
+        | None
+    ) = None
     reservation: UUID
     context_digest: Digest
     observed_ms: Millis
@@ -231,6 +253,19 @@ class Objection(Contract):
     @classmethod
     def public_note(cls, value, info):
         return Answer.public_only(value, info)
+
+
+class View(Objection):
+    direction: Literal["long", "short", "abstain"]
+
+
+class Seal(Contract):
+    mandate: Digest
+    reservation: UUID
+    original: Digest
+    listing: Listing
+    views: list[View] = Field(min_length=1, max_length=3)
+    evidence: Digest
 
 
 class ExperimentalAnswer(Answer):

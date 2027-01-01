@@ -44,6 +44,12 @@ def main():
     commit = pinned_commit()
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if wide and os.getenv("ARM_A_DISPLAY_URL"):
+            from arm_a_display import relay
+
+            if not os.environ["ARM_A_DISPLAY_URL"].startswith("https://"):
+                raise ValueError("Private TLS display endpoint required")
+            threading.Thread(target=relay, args=(path, key), daemon=True).start()
         if symbols:
             threading.Thread(
                 target=collect_specs,

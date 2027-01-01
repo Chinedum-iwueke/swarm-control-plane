@@ -168,6 +168,17 @@ def remember(frame):
     ref = frame["receipt"]["receipt_digest"]
     if frame["receipt"]["milestone"] == "ARM-A-002":
         path = ARCHIVE / (ref + ".json.gz")
+        # Only public signed frames are deduplicated. Private receipts, risk,
+        # account state and decision spools remain in the individual book.
+        shared = os.getenv("ARM_A_PUBLIC_ARCHIVE")
+        if shared:
+            from bt.institutional.receipt import is_sha256
+
+            if not is_sha256(ref):
+                raise ValueError("invalid public reference")
+            folder = Path(shared) / ref[:2]
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = folder / path.name
         if not path.exists():
             tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_bytes(
@@ -185,6 +196,13 @@ def remember(frame):
 
 def archived_frame(ref):
     path = ARCHIVE / (ref + ".json.gz")
+    shared = os.getenv("ARM_A_PUBLIC_ARCHIVE")
+    if not path.exists() and shared:
+        from bt.institutional.receipt import is_sha256
+
+        if not is_sha256(ref):
+            raise ValueError("invalid public reference")
+        path = Path(shared) / ref[:2] / path.name
     if path.exists():
         return json.loads(gzip.decompress(path.read_bytes()))
     return read(ARCHIVE / (ref + ".json"))
@@ -551,6 +569,95 @@ def risk_context(book, state, frame, proof, grant):
     }
 
 
+def conditions(original, frame, listing):
+    """VM1 observation diagnostics. Never gate an execution on telemetry."""
+    try:
+        from statistics import stdev
+
+        def row(f):
+            return next(
+                r for r in f["receipt"]["result"]["rows"] if r["listing_id"] == listing
+            )
+
+        old = row(original)
+        x = old["quote"]["view"]
+        y = row(frame)["quote"]["view"]
+        drift = max(abs(D(y[k]) / D(x[k]) - 1) for k in ("bid", "ask", "markPrice"))
+        depth = min(D(x[s]) * D(x[s + "_size"]) for s in ("bid", "ask"))
+        end = original["receipt"]["result"]["as_of"] // 60000
+        bars = [b for b in old.get("bars", []) if end - 5 <= b[0] < end]
+        sigma = None
+        if [v[0] for v in bars] == list(range(end - 5, end)):
+            sigma = round(
+                stdev([D(v[4]) / D(u[4]) - 1 for u, v in zip(bars, bars[1:])])
+                * 10000000
+            )
+        metrics = dict(
+            depth_cents=int(depth * 100),
+            sigma_millibp=sigma,
+            drift_millibp=round(drift * 10000000),
+        )
+        if all(x is None or 0 <= x <= 10**12 for x in metrics.values()):
+            return dict(
+                metrics,
+                observation=original["receipt"]["receipt_digest"],
+                refreshed=frame["receipt"]["receipt_digest"],
+            )
+    except (
+        ArithmeticError,
+        TypeError,
+        KeyError,
+        ValueError,
+        IndexError,
+        StopIteration,
+    ):
+        return None
+
+
+def collect_depth(book, requests, market, deadline):
+    """Bounded public-only fetch outside the decision and protection threads."""
+    from bt.institutional.arm_a_transport import vps1
+
+    need = {i["listing"] for i in requests if i["method"] == "depth"}
+    rows = {
+        r["listing_id"]: r
+        for r in market["rows"]
+        if r["listing_id"] in need
+        and r["product"] == "linear_usdt_perpetual"
+        and r["status"] == "Trading"
+    }
+    if not rows or len(rows) > 4:
+        return
+    try:
+        with vps1() as feed:
+            for name, row in rows.items():
+                if STOP.exists() or now() > deadline or head(book)["halt"]:
+                    return
+                result = feed.get(
+                    "/v5/market/orderbook",
+                    dict(symbol=row["symbol"], category="linear", limit=50),
+                )
+                data = dict(received=now(), revision=row["revision"], raw=result)
+                write(ARCHIVE / (digest(data) + ".depth"), data)
+                write(ARCHIVE / (digest([book.mandate, name]) + ".latest"), data)
+    except (ValueError, ArithmeticError, KeyError, OSError, subprocess.SubprocessError):
+        return
+
+
+def observed_depth(book, requests):
+    evidence = {}
+    for item in requests:
+        if item["method"] == "depth":
+            name = item["listing"]
+            try:
+                data = read(ARCHIVE / (digest([book.mandate, name]) + ".latest"))
+                if data == read(ARCHIVE / (digest(data) + ".depth")):
+                    evidence[name] = data
+            except (ValueError, OSError):
+                pass
+    return evidence
+
+
 class Runner:
     def __init__(self, book, client):
         self.book = book
@@ -580,7 +687,7 @@ class Runner:
             raise ValueError("Unrelated evidence")
         self.acked.add(ref)
 
-    def trace(self, record, stage, reason, times, status=None):
+    def trace(self, record, stage, reason, times, status=None, market=None):
         from arm_a_decide import envelope
 
         key = Path(os.environ["ARM_A_DECISION_KEY_FILE"]).read_bytes().strip()
@@ -591,6 +698,7 @@ class Runner:
             "stage": stage,
             "reason": reason,
             "times": times,
+            **({"conditions": market} if market else {}),
             "http_status": status,
         }
         path = self.spool / self.book.agent / (record["parent_event_id"] + ".attempt")
@@ -677,9 +785,9 @@ class Runner:
             and s.get("active")
             and s.get("capacity")
             and s.get("storage")
-            and now() - s.get("at", 0) < 1600
+            and 0 <= now() - s.get("at", 0) < 1600
             and recent("watch.json")
-            and now() - self.journal_at < 1600
+            and 0 <= now() - self.journal_at < 1600
             and not self.sync_fault
             and not STOP.exists()
         )
@@ -801,6 +909,12 @@ class Runner:
                 ref,
                 event["investigations"],
                 set(b.terms_listings),
+                deadline=time.monotonic()
+                + max(0, min(0.6, (proof["qualified_until"] - now() - 1200) / 1000)),
+                cancelled=lambda: (
+                    not self.permitted() or self.status.get("revision") != revision
+                ),
+                depths=observed_depth(b, event["investigations"]),
             )
         self.decision = "calling"
         with self.decision_lock:
@@ -977,7 +1091,12 @@ class Runner:
                 raise
             self.decision = "waiting"
         finally:
-            self.trace(record, stage, reason, times, status)
+            diagnostic = (
+                conditions(original, frame, record["answer"]["listing"])
+                if "quote" in times and frame is not original
+                else None
+            )
+            self.trace(record, stage, reason, times, status, diagnostic)
 
     def alert_due(self):
         """Local filter only. VM2 independently evaluates the signed frame before waking."""
@@ -1020,6 +1139,37 @@ class Runner:
                 state = head(self.book)
                 if D(state["remaining"]) or state["halt"]:
                     continue
+                allowance = self.status.get("budget")
+                if (
+                    allowance
+                    and not allowance[
+                        "review_allowed" if exposed(state) else "flat_allowed"
+                    ]
+                ):
+                    self.decision = (
+                        "exhausted" if not allowance["remaining"] else "waiting"
+                    )
+                    continue
+                requests = self.status.get("board", {}).get("requested", [])
+                if (
+                    requests
+                    and any(r.get("method") == "depth" for r in requests)
+                    and now() >= self.depth_next
+                    and now() + 12000 >= next_at
+                    and (self.depth_thread is None or not self.depth_thread.is_alive())
+                ):
+                    self.depth_next = now() + 5000
+                    self.depth_thread = threading.Thread(
+                        target=collect_depth,
+                        args=(
+                            self.book,
+                            requests,
+                            read(FRAME)["receipt"]["result"],
+                            now() + 12000,
+                        ),
+                        daemon=True,
+                    )
+                    self.depth_thread.start()
                 early = now() < next_at
                 if early:
                     if exposed(state):
@@ -1061,6 +1211,14 @@ class Runner:
 
     def serve(self):
         self.recover_attempts()
+        # Keep the watchdog independent. Refuse new decisions until the journal
+        # thread has drained every local packet and a fresh heartbeat arrives.
+        self.pending = 1
+        self.depth_thread = None
+        self.depth_next = 0
+        last_size_check = 0
+        used = 0
+        archive_limit = int(os.getenv("ARM_A_ARCHIVE_LIMIT_MIB", "512")) * 1024**2
         threads = [
             threading.Thread(target=f, daemon=True) for f in (self.journal, self.loop)
         ]
@@ -1080,9 +1238,15 @@ class Runner:
                 state = head(self.book)
                 quote = recent("quote.json", 5000).get("stamp", 0)
                 journal = now() - self.journal_at < 1600 and not self.sync_fault
+                if now() - last_size_check > 30000:
+                    used = sum(
+                        f.stat().st_size
+                        for f in ARCHIVE.iterdir()
+                        if f.suffix != ".tmp"
+                    )
+                    last_size_check = now()
                 space = (
-                    shutil.disk_usage(".").free >= 20 * 1024**3
-                    and sum(f.stat().st_size for f in ARCHIVE.iterdir()) < 512 * 1024**2
+                    shutil.disk_usage(".").free >= 20 * 1024**3 and used < archive_limit
                 )
                 halted = state["halt"] or ("manual_stop" if STOP.exists() else "")
                 if (

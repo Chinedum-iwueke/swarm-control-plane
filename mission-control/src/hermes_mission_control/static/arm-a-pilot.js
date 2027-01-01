@@ -21,6 +21,9 @@
       <button class="secondary" data-group="drain" type="button" disabled>Drain all</button>
     </div>
     <p class="heading-context">Separate virtual accounts. Concurrent observations may share market conditions.</p>
+    <details id="paper-campaign"><summary>Matched 30-day study · readiness and results</summary>
+      <button type="button" id="paper-readiness">Check six slots</button>
+      <div id="paper-matched"></div></details>
     <p id="paper-state" role="status">Connecting to VM2…</p>
     <div class="metric-row" id="paper-health"></div>
     <p id="paper-account"></p>
@@ -256,6 +259,10 @@
     if(a.last)panel.append(node("p",[s.online?"Latest attempt":"Historical attempt",stamp(a.last.observed_ms),
       a.last.stage,a.last.reason,a.last.http_status?"HTTP "+a.last.http_status:"",
       a.consecutive_failures>=3?a.consecutive_failures+" consecutive infrastructure failures":""].filter(Boolean).join(" · ")));
+    for(const r of a.regimes||[]){
+      const drift=r.drift_millibp;
+      panel.append(node("p",r.regime+" · "+r.filled+"/"+r.proposals+" decisions filled · "+(drift?"p95 drift "+drift.p95/1000+" bp ("+drift.n+" samples)":"drift unavailable")+" · "+(r.result_ms?"p95 result "+r.result_ms.p95+" ms":"no timing")+" · "+Object.entries(r.outcomes).map(([k,v])=>label(k)+" "+v).join(", ")));
+    }
     if(!Object.keys(a.latency_ms).length)return;
     const details=node("details"), table=node("table"), header=node("tr");
     details.append(node("summary","Stage latency and quote age"));
@@ -271,6 +278,38 @@
     details.ontoggle=()=>{if(details.open)panel.dataset.open="1";else delete panel.dataset.open;};
     details.append(table);panel.append(details);
   }
+  el("readiness").onclick=async()=>{
+    const area=el("matched");
+    area.textContent="Checking VM2…";
+    try{
+      const info=await api("campaign");
+      area.textContent=info.registered?"Preregistered · "+info.digest:"No preregistered study. No study activation.";
+      for(const r of info.readiness)area.append(node("p",r.slot+" · "+r.role+" · "+r.state+" · "+(r.assigned?"assigned":"no matched mandate")+" · "+(r.online&&r.configured&&r.watchdog&&r.journal?"monitors ready":"check services")));
+      if(info.engineering_probe){
+        const e=info.engineering_probe, panel=node("details");
+        panel.append(node("summary","Isolated ETHUSDT engineering probe · "+e.fills.length+" simulated fills · flat · excluded from performance"),node("pre",JSON.stringify(e,null,2)));
+        area.append(panel);
+      }
+      if(!info.report)return;
+      const q=info.report;
+      area.append(node("p",q.matched_windows+" of "+q.elapsed_windows+" elapsed windows with an identical receipt across active books"));
+      for(const r of q.slots)area.append(node("pre",JSON.stringify(r,null,2)));
+      const button=node("button","Start or resume matched group");
+      button.type="button";
+      button.onclick=async()=>{
+        if(!confirm("Activate matched paper study "+info.digest+"?"))return;
+        try{
+          const latest=await api("fleet"), revisions={};
+          for(const item of Object.values(info.plan.slots)){
+            if(item.mandate)revisions[item.mandate]=latest.agents.find(r=>r.mandate===item.mandate).revision;
+          }
+          await api("group",{action:"start",campaign:info.digest,revisions});
+          area.append(node("p","Group command recorded. Verify worker acknowledgements."));
+        }catch(e){area.append(node("p","Activation unconfirmed. "+e.message));}
+      };
+      area.append(button);
+    }catch(e){area.textContent="Readiness unavailable. "+e.message;}
+  };
   function render(data) {
     const a = data.aggregate;
     el("total").textContent = [data.agents.length+"/6 slots", (a.states.active||0)+" active", a.calls+" reserved calls", a.vetoes+" risk vetoes",a.pending+" reviews"].join(" · ");
@@ -289,13 +328,18 @@
     for(const b of groups){
       const action=b.dataset.group;
       const targets=data.agents.filter(r=>r.configured&&!["stop","drain"].includes(r.action)&&
-        (action==="start" ? r.active&&r.online&&qualified(r)&&r.action==="pause"&&r.health.journal&&r.health.watchdog&&!r.health.halt&&r.calls<r.limit :
+        (action==="start" ? !r.campaign&&r.active&&r.online&&qualified(r)&&r.action==="pause"&&r.health.journal&&r.health.watchdog&&!r.health.halt&&r.calls<r.limit :
          action==="pause" ? r.action==="start" : true));
       b.disabled=busy||!targets.length;
       b.onclick=()=>command(action,targets);
     }
     const s=current, h=s?.health||{}, age=s?.now_ms-h.quote_ms;
     activity(s);
+    if(s?.budget){
+      const q=s.budget,c=s.continuity;
+      el("activity").append(node("p",q.used+" calls reserved · "+q.remaining+" remaining · "+q.released+" released"+(q.next_flat_ms?" · next flat allowance "+stamp(q.next_flat_ms):"")));
+      if(c)el("activity").append(node("p",c.gaps+" heartbeat gaps · "+Math.round(c.unavailable_ms/1000)+"s unavailable since monitoring began · peak backlog "+c.peak_pending+(c.recovering?" · recovery pending":"")));
+    }
     if(s?.lineage){
       const l=s.lineage;
       el("activity").append(node("h3","Continued account · carried through event "+l.sequence),

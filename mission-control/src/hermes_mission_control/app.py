@@ -125,7 +125,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         warm_dashboard = getattr(client, "warm_dashboard", None)
-        if warm_dashboard is not None and not (settings.hosted or settings.vm2_projection):
+        if warm_dashboard is not None and not (
+            settings.hosted or settings.vm2_projection
+        ):
             warm_dashboard()
         await overview_events.start()
         try:
@@ -150,7 +152,21 @@ def create_app(
     @app.middleware("http")
     async def prevent_stale_interface_assets(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path in {"/", "/api/dashboard", "/api/research/inspection", "/api/research/campaign-loop", "/api/research/campaign-home", "/api/hosted/summary"} or request.url.path.startswith(("/static/", "/api/telemetry/", "/api/decision-journal", "/api/knowledge/atlas")):
+        if request.url.path in {
+            "/",
+            "/api/dashboard",
+            "/api/research/inspection",
+            "/api/research/campaign-loop",
+            "/api/research/campaign-home",
+            "/api/hosted/summary",
+        } or request.url.path.startswith(
+            (
+                "/static/",
+                "/api/telemetry/",
+                "/api/decision-journal",
+                "/api/knowledge/atlas",
+            )
+        ):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -224,7 +240,9 @@ def create_app(
         "/api/approvals/campaigns/{campaign_id}/activate",
         dependencies=[Depends(_mutation_intent)],
     )
-    async def activate_campaign(campaign_id: UUID, payload: CampaignActivationDecision) -> dict:
+    async def activate_campaign(
+        campaign_id: UUID, payload: CampaignActivationDecision
+    ) -> dict:
         return await client.activate_campaign(
             str(campaign_id), payload.expected_campaign_digest, payload.reason.strip()
         )
@@ -243,7 +261,9 @@ def create_app(
         return snapshot
 
     @app.get("/api/dashboard")
-    async def dashboard(refresh: bool = False, since: Optional[str] = Query(None, max_length=64)) -> dict:
+    async def dashboard(
+        refresh: bool = False, since: Optional[str] = Query(None, max_length=64)
+    ) -> dict:
         if since and not refresh and hasattr(client, "dashboard_patch"):
             result = await client.dashboard_patch(since)
         else:
@@ -255,7 +275,9 @@ def create_app(
         observed_at = datetime.now(timezone.utc).isoformat()
         result["knowledge"] = store.stats()
         result["mission_control"] = {
-            "machine": "vm2-mission-control" if settings.hosted else "mac-founder-control",
+            "machine": "vm2-mission-control"
+            if settings.hosted
+            else "mac-founder-control",
             "display_name": "VM2" if settings.hosted else "Mac",
             "role": "Founder control",
             "presence": "online",
@@ -347,7 +369,11 @@ def create_app(
         limit: Annotated[int, Query(ge=1, le=25)] = 12,
     ) -> dict:
         params = {"limit": limit}
-        for key, value in (("agent_id", agent_id), ("task_id", task_id), ("before", before)):
+        for key, value in (
+            ("agent_id", agent_id),
+            ("task_id", task_id),
+            ("before", before),
+        ):
             if value is not None:
                 params[key] = str(value)
         return await client.decision_journal(params)
@@ -425,7 +451,10 @@ def create_app(
         task_before: int | None = Query(None, ge=1, le=9223372036854775807),
     ):
         return await client.campaign_loop(
-            campaign_id=campaign_id, digest=digest, before=before, task_before=task_before
+            campaign_id=campaign_id,
+            digest=digest,
+            before=before,
+            task_before=task_before,
         )
 
     @app.get("/api/research/inspection")
@@ -500,10 +529,16 @@ def create_app(
     async def transition_evidence_lifecycle(object_id: str, payload: dict) -> dict:
         return await client.transition_evidence_lifecycle(object_id, payload)
 
-    @app.post("/api/research/surveillance/{publication_id}/nominate",
-              dependencies=[Depends(_mutation_intent)])
-    async def nominate_publication(publication_id: UUID, payload: SurveillanceNomination) -> dict:
-        return await client.nominate_publication(str(publication_id), payload.model_dump())
+    @app.post(
+        "/api/research/surveillance/{publication_id}/nominate",
+        dependencies=[Depends(_mutation_intent)],
+    )
+    async def nominate_publication(
+        publication_id: UUID, payload: SurveillanceNomination
+    ) -> dict:
+        return await client.nominate_publication(
+            str(publication_id), payload.model_dump()
+        )
 
     @app.get("/api/research/surveillance/{publication_id}/replay")
     async def replay_surveillance_candidate(publication_id: str) -> dict:
@@ -517,17 +552,28 @@ def create_app(
     async def research_operation(campaign_id: UUID) -> dict:
         return await client.campaign_operation(str(campaign_id))
 
-    @app.post("/api/research/campaigns/{campaign_id}/operation", dependencies=[Depends(_mutation_intent)])
+    @app.post(
+        "/api/research/campaigns/{campaign_id}/operation",
+        dependencies=[Depends(_mutation_intent)],
+    )
     async def change_operation(campaign_id: UUID, payload: dict) -> dict:
         return await client.campaign_operation(str(campaign_id), payload)
 
-    @app.post("/api/research/discovery-cycles/{cycle_id}/interventions", dependencies=[Depends(_mutation_intent)])
+    @app.post(
+        "/api/research/discovery-cycles/{cycle_id}/interventions",
+        dependencies=[Depends(_mutation_intent)],
+    )
     async def report_discovery_intervention(cycle_id: UUID, payload: dict) -> dict:
         return await client.discovery_intervention(str(cycle_id), payload)
 
-    @app.post("/api/research/campaigns/{campaign_id}/interventions", dependencies=[Depends(_mutation_intent)])
+    @app.post(
+        "/api/research/campaigns/{campaign_id}/interventions",
+        dependencies=[Depends(_mutation_intent)],
+    )
     async def report_intervention(campaign_id: UUID, payload: dict) -> dict:
-        return await client.campaign_operation(str(campaign_id), payload, intervention=True)
+        return await client.campaign_operation(
+            str(campaign_id), payload, intervention=True
+        )
 
     @app.get("/api/conversations/campaigns/open")
     async def open_campaigns() -> list[dict]:
@@ -599,7 +645,9 @@ def create_app(
     async def new_conversation(payload: ConversationCreateRequest) -> dict:
         if payload.campaign:
             return await client.create_conversation(
-                payload.title, payload.message, campaign=payload.campaign.model_dump(mode="json")
+                payload.title,
+                payload.message,
+                campaign=payload.campaign.model_dump(mode="json"),
             )
         return await client.create_conversation(payload.title, payload.message)
 
@@ -707,6 +755,23 @@ def create_app(
     async def paper_comparisons():
         return await client.paper_pilot(route="comparisons")
 
+    @app.get("/api/arm-a/campaign")
+    async def paper_campaign():
+        return await client.paper_pilot(route="campaign")
+
+    @app.post("/api/arm-a/campaign-preview", dependencies=[Depends(_mutation_intent)])
+    async def paper_campaign_preview(payload: dict):
+        return await client.paper_pilot(payload, route="campaign-preview")
+
+    @app.post(
+        "/api/arm-a/campaign-register/{digest}",
+        dependencies=[Depends(_mutation_intent)],
+    )
+    async def paper_campaign_register(
+        digest: Annotated[str, ApiPath(pattern=r"^[a-f0-9]{64}$")], payload: dict
+    ):
+        return await client.paper_pilot(payload, route="campaign-register/" + digest)
+
     @app.get("/api/arm-a/surveillance")
     async def paper_surveillance():
         return await client.paper_pilot(route="surveillance")
@@ -720,24 +785,30 @@ def create_app(
         return await client.paper_pilot(route=f"settings/{agent_id}")
 
     @app.get("/api/arm-a/episode/{agent_id}/{mandate}/{episode_id}")
-    async def paper_episode(agent_id: UUID, mandate: Annotated[str, ApiPath(pattern=r"^[a-f0-9]{64}$")], episode_id: UUID):
-        return await client.paper_pilot(route=f"episode/{agent_id}/{mandate}/{episode_id}")
+    async def paper_episode(
+        agent_id: UUID,
+        mandate: Annotated[str, ApiPath(pattern=r"^[a-f0-9]{64}$")],
+        episode_id: UUID,
+    ):
+        return await client.paper_pilot(
+            route=f"episode/{agent_id}/{mandate}/{episode_id}"
+        )
 
     @app.post("/api/arm-a/preview", dependencies=[Depends(_mutation_intent)])
     async def paper_preview(payload: dict):
-        return await client.paper_pilot(payload,route="objective-preview")
+        return await client.paper_pilot(payload, route="objective-preview")
 
     @app.post("/api/arm-a/leverage", dependencies=[Depends(_mutation_intent)])
     async def paper_leverage(payload: dict):
-        return await client.paper_pilot(payload,route="leverage")
+        return await client.paper_pilot(payload, route="leverage")
 
     @app.post("/api/arm-a/group", dependencies=[Depends(_mutation_intent)])
     async def paper_group(payload: dict):
-        return await client.paper_pilot(payload,route="group")
+        return await client.paper_pilot(payload, route="group")
 
     @app.post("/api/arm-a/stop-all", dependencies=[Depends(_mutation_intent)])
     async def paper_stop_all():
-        return await client.paper_pilot({},route="stop-all")
+        return await client.paper_pilot({}, route="stop-all")
 
     @app.get("/api/arm-a/status")
     async def paper_status():
@@ -745,13 +816,16 @@ def create_app(
             return await client.paper_pilot()
         except ControlPlaneError as exc:
             if exc.status_code == 409:
-                raise HTTPException(409, "No default paper mandate available. Select a fleet account.") from exc
+                raise HTTPException(
+                    409, "No default paper mandate available. Select a fleet account."
+                ) from exc
             raise
 
     @app.post("/api/arm-a/command", dependencies=[Depends(_mutation_intent)])
     async def paper_command(payload: dict):
-        if (set(payload) != {"action", "revision", "mandate"}
-            or payload["action"] not in ("start", "pause", "drain", "stop")):
+        if set(payload) != {"action", "revision", "mandate"} or payload[
+            "action"
+        ] not in ("start", "pause", "drain", "stop"):
             raise HTTPException(status_code=422, detail="Invalid paper command")
         return await client.paper_pilot(payload)
 
@@ -1114,12 +1188,16 @@ def create_app(
 
     @app.get("/api/telemetry/events")
     async def telemetry_events(
-        follow: str | None = Query(None, max_length=48, pattern="^(agent|task|object):[0-9a-f-]{36}$"),
+        follow: str | None = Query(
+            None, max_length=48, pattern="^(agent|task|object):[0-9a-f-]{36}$"
+        ),
         window: str = Query("live", pattern="^(live|1h|1d|7d)$"),
         cursor: Optional[str] = Query(None, max_length=4096),
     ) -> dict:
         try:
-            return await client.telemetry_events(window=window, cursor=cursor, follow=follow)
+            return await client.telemetry_events(
+                window=window, cursor=cursor, follow=follow
+            )
         except ControlPlaneError as exc:
             if exc.status_code == 409:
                 raise HTTPException(409, "Telemetry replay reset required") from exc

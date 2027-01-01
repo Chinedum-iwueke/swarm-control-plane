@@ -64,6 +64,14 @@ controls = [Depends(require_orchestrator), Depends(operator)]
 workers = [Depends(worker)]
 
 
+def budget(db, m):
+    from app.services.arm_a_resilience import allowance
+
+    return allowance(
+        m, calls(db, m), millis(), int(os.getenv("ARM_A_CALL_CEILING_CENTS", "0"))
+    )
+
+
 def millis():
     return time.time_ns() // 1000000
 
@@ -86,6 +94,9 @@ def store():
             issued INTEGER, exam TEXT)""")
         con.execute("""CREATE TABLE IF NOT EXISTS leverage_approvals(
             mandate TEXT PRIMARY KEY, agent TEXT NOT NULL, leverage INTEGER NOT NULL, stamp INTEGER NOT NULL)""")
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS continuity(mandate TEXT PRIMARY KEY,stamp INTEGER,down INTEGER,gaps INTEGER,outage INTEGER,failures INTEGER,peak INTEGER)"
+        )
         con.execute("BEGIN IMMEDIATE")
         yield con
 
@@ -264,8 +275,17 @@ def valid(db, m):
 
 
 def review_calls(db, agent_id, mandate):
-    return 2 * db.scalar(
-        select(func.count())
+    return db.scalar(
+        select(
+            func.coalesce(
+                func.sum(
+                    func.coalesce(
+                        DecisionEvent.record["context"]["review_calls"].as_integer(), 2
+                    )
+                ),
+                0,
+            )
+        )
         .select_from(DecisionEvent)
         .where(
             DecisionEvent.agent_id == agent_id,
@@ -305,6 +325,11 @@ def observation_status(db, m):
 def snapshot(db, m):
     with store() as con:
         s = state(con, m.digest())
+        from app.services.arm_a_resilience import continuity
+
+        s["continuity"] = continuity(
+            con, m.digest(), min(millis(), int(m.terms.end.timestamp() * 1000))
+        )
     last = db.scalar(
         select(DecisionEvent)
         .where(
@@ -316,6 +341,7 @@ def snapshot(db, m):
         .limit(1)
     )
     return s | {
+        "budget": budget(db, m),
         **observation_status(db, m),
         "mandate": m.digest(),
         "identity": m.registration.identity,
@@ -343,6 +369,8 @@ def command(cmd: Command, db: DB):
         raise HTTPException(409, "Refresh the mandate")
     active = False
     if cmd.action == "start":
+        if m.terms.experiment.campaign:
+            raise HTTPException(409, "Matched study requires explicit group activation")
         arm_a.admission(m)
         active = valid(db, m) and calls(db, m) < m.terms.max_calls
     with store() as con:
@@ -373,11 +401,15 @@ def heartbeat(body: Health, db: DB, digest: str = Depends(worker)):
             "INSERT INTO heartbeats VALUES (?,?,?) ON CONFLICT(mandate) DO UPDATE SET stamp=excluded.stamp,payload=excluded.payload WHERE excluded.stamp>heartbeats.stamp",
             (body.mandate, body.stamp, body.model_dump_json()),
         )
+        from app.services.arm_a_resilience import heartbeat as track
+
+        track(con, body.mandate, body.stamp, body.model_dump())
         s = state(con, body.mandate)
     from app.api.routes.arm_risk_pool import periodic
 
     return {
         **periodic(db, m),
+        **({"budget": budget(db, m)} if m.terms.experiment.paced else {}),
         **observation_status(db, m),
         "action": s["action"],
         "revision": s["revision"],
@@ -483,6 +515,11 @@ def wake(
     body = bundle.watch
     obs = bundle.observation
     if (
+        m.terms.experiment.paced
+        and not budget(db, m)["review_allowed" if body.positions else "flat_allowed"]
+    ):
+        raise HTTPException(409, "Paced call budget unavailable")
+    if (
         body.follow
         or body.mandate != m.digest()
         or not capacity(db)
@@ -553,3 +590,78 @@ def evidence(payload: QuantitativeReceiptCreate, db: DB, digest: str = Depends(w
         return {"digest": digest}
     except QuantitativeReceiptConflict as exc:
         raise HTTPException(409, "Conflicting evidence") from exc
+
+
+@router.post("/observation")
+def observation(
+    data: bytes = Body(media_type="application/octet-stream"),
+    x_arm_signature: str = Header(default=""),
+):
+    """Bounded live display cache. Does not insert events, grant, reserve or wake."""
+    from app.schemas.arm_a_coverage import verify_frame
+    import hashlib
+
+    key = read_secret(os.getenv("ARM_A_SIGNING_KEY_FILE"))
+    if (
+        not key
+        or len(key) < 32
+        or len(data) > 4 * 1024**2
+        or not hmac.compare_digest(
+            hmac.digest(key.encode(), b"arm-display-v1:" + data, "sha256")
+            .hex()
+            .encode(),
+            x_arm_signature.encode(),
+        )
+    ):
+        raise HTTPException(403, "Signed display frame required")
+    bundle = unpack(data, QuantitativeReceiptCreate)
+    try:
+        doc = bundle.receipt.model_dump(mode="json")
+        ref = doc.pop("receipt_digest")
+        if (
+            doc["milestone"] != "ARM-A-002"
+            or ref != _digest(doc)
+            or doc["result_digest"] != _digest(doc["result"])
+        ):
+            raise ValueError()
+        frame = verify_frame(bundle)
+        if not 0 <= millis() - frame.as_of <= 15000:
+            raise ValueError()
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(409, "Unverified or delayed surveillance frame") from exc
+    with store() as con:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS display_frame(id INTEGER PRIMARY KEY CHECK(id=1),stamp INTEGER,digest TEXT,data BLOB,checksum TEXT)"
+        )
+        con.execute(
+            "INSERT INTO display_frame VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,digest=excluded.digest,data=excluded.data,checksum=excluded.checksum WHERE excluded.stamp>display_frame.stamp",
+            (frame.as_of, ref, data, hashlib.sha256(data).hexdigest()),
+        )
+    return dict(receipt=ref, order_rights=False)
+
+
+def displayed():
+    import hashlib
+    from app.schemas.arm_a_coverage import verify_frame
+
+    if not os.getenv("ARM_A_PILOT_STORE"):
+        return None
+    with store() as con:
+        if not con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='display_frame'"
+        ).fetchone():
+            return None
+        row = con.execute("SELECT digest,data,checksum FROM display_frame").fetchone()
+    if not row:
+        return None
+    ref, data, checksum = row
+    try:
+        if checksum != hashlib.sha256(data).hexdigest():
+            raise ValueError()
+        doc = unpack(data, QuantitativeReceiptCreate)
+        frame = verify_frame(doc)
+        if doc.receipt.receipt_digest != ref:
+            raise ValueError()
+        return ref, frame
+    except ValueError as exc:
+        raise HTTPException(409, "Display cache requires refresh") from exc

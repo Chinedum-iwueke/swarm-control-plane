@@ -14,6 +14,8 @@ from app.api.routes import arm_a_pilot as pilot
 from app.models.arm_a import Approval, AttentionLog, DecisionEvent, RiskEvent, Standby
 from app.schemas.arm_a import Contract, Digest, Mandate, Objective
 from app.services.arm_a_activity import activity
+from app.services import arm_a_campaign as matched
+from app.models.arm_a import ComparisonEvent
 from app.services.arm_a_attention import current
 from app.services.arm_a_experiment import compile_experiment
 from app.services.arm_a_fleet import lanes
@@ -167,6 +169,7 @@ def card(db, row, pins):
         | s
         | {
             "activity": activity(db, row.id, digest),
+            "campaign": t.experiment.campaign if t.experiment else None,
             "configured": digest in pins and bool(t.experiment),
             "leverage": t.paper_risk.leverage if t.paper_risk else 1,
             "cohort": t.experiment.cohort if t.experiment else "research",
@@ -255,7 +258,12 @@ def card(db, row, pins):
 
 @router.get("/surveillance")
 def surveillance(db: DB):
-    entry, frame = arm_a.latest_frame(db)
+    latest = pilot.displayed()
+    if latest:
+        ref, frame = latest
+    else:
+        entry, frame = arm_a.latest_frame(db)
+        ref = entry.digest
     now = pilot.millis()
     rows = []
     for row in frame.rows:
@@ -273,7 +281,8 @@ def surveillance(db: DB):
             )
         )
     return dict(
-        receipt=entry.digest,
+        receipt=ref,
+        display_only=bool(latest),
         as_of=frame.as_of,
         age_ms=now - frame.as_of,
         order_rights=False,
@@ -328,7 +337,98 @@ def fleet(db: DB):
     }
 
 
+class Campaign(Contract):
+    cash: Digest | None = None
+
+
+@router.post("/campaign-preview")
+def preview_campaign(body: Campaign, db: DB):
+    plan = matched.prepare(db, body.cash)
+    matched.check(
+        pilot.millis() < plan["common"]["start"], "Prospective registration required"
+    )
+    return dict(plan=plan, digest=_digest(plan), order_rights=False)
+
+
+@router.post("/campaign-register/{digest}")
+def register_campaign(digest: Digest, body: Campaign, db: DB):
+    list(db.scalars(select(Standby).order_by(Standby.slot).with_for_update()))
+    plan = preview_campaign(body, db)
+    matched.check(plan["digest"] == digest, "Changed design")
+    p = plan["plan"]
+    if not db.get(ComparisonEvent, digest):
+        arm_a.save(
+            db,
+            ComparisonEvent(
+                digest=digest,
+                cohort=p["common"]["campaign"],
+                kind="fleet30",
+                subject="root",
+                record=p,
+                mandate=p["slots"]["1"]["mandate"],
+                observed_ms=pilot.millis(),
+            ),
+        )
+    return dict(digest=digest, order_rights=False, activated=False)
+
+
+def commissioning_evidence():
+    from pathlib import Path
+    import json
+
+    path = Path(__file__).with_name("arm_a_commission.json")
+    if not path.is_file():
+        return None
+    record = json.loads(path.read_text())
+    matched.check(
+        record["performance"] is False
+        and record["order_rights"] is False
+        and Decimal(record["quantity"]) == 0
+        and record["kinds"][-1] == "closed",
+        "Invalid engineering evidence",
+    )
+    return record
+
+
+@router.get("/campaign")
+def campaign(db: DB):
+    roster = fleet(db)["agents"]
+    last = db.scalar(
+        select(ComparisonEvent)
+        .where(ComparisonEvent.kind == "fleet30")
+        .order_by(ComparisonEvent.observed_ms.desc())
+        .limit(1)
+    )
+    readiness = []
+    by_slot = {r["slot"]: r for r in roster}
+    for slot in range(1, 7):
+        r = by_slot.get(slot, {})
+        readiness.append(
+            dict(
+                slot=slot,
+                role=matched.ROLES[slot - 1],
+                state=r.get("state", "unregistered"),
+                assigned=bool(r.get("campaign")),
+                online=bool(r.get("online")),
+                configured=bool(r.get("configured")),
+                watchdog=bool(r.get("health", {}).get("watchdog")),
+                journal=bool(r.get("health", {}).get("journal")),
+            )
+        )
+    out = dict(readiness=readiness, registered=bool(last), order_rights=False)
+    out["engineering_probe"] = commissioning_evidence()
+    if last:
+        plan = matched.registered(db, last.digest)
+        out.update(
+            digest=last.digest,
+            plan=plan,
+            report=matched.report(db, plan, roster, pilot.millis()),
+        )
+    return out
+
+
 class GroupCommand(Contract):
+    campaign: Digest | None = None
     action: Literal["start", "pause", "drain"]
     revisions: dict[Digest, Annotated[int, Field(strict=True, ge=0)]] = Field(
         min_length=1, max_length=6
@@ -341,15 +441,34 @@ def group(body: GroupCommand, db: DB):
     if not set(body.revisions) <= set(pins):
         raise HTTPException(409, "Refresh the roster")
     commands = []
+    if body.action == "start" and body.campaign:
+        list(db.scalars(select(Standby).order_by(Standby.slot).with_for_update()))
+        matched.eligibility(db, body.revisions, body.campaign, pilot.millis())
+        matched.check(pilot.capacity(db), "Subscription unavailable")
     for digest, rev in body.revisions.items():
         m = pilot.configured(db, digest)
         if body.action == "start":
+            if m.terms.experiment.campaign:
+                matched.check(
+                    body.campaign and pilot.budget(db, m)["review_allowed"],
+                    "Explicit matched activation and available budget required",
+                )
             arm_a.admission(m)
             if not pilot.valid(db, m) or pilot.calls(db, m) >= m.terms.max_calls:
                 raise HTTPException(409, "Ineligible paper mandate")
         commands.append(pilot.Command(mandate=digest, action=body.action, revision=rev))
     with pilot.store() as con:
         for cmd in commands:
+            if body.action == "start" and body.campaign:
+                health = pilot.state(con, cmd.mandate)["health"]
+                matched.check(
+                    health.get("capacity")
+                    and not health.get("pending")
+                    and not health.get("fault")
+                    and health.get("competency_ok")
+                    and health.get("specs_until", 0) > pilot.millis(),
+                    "Unhealthy campaign book",
+                )
             pilot.transition(con, cmd, body.action == "start")
     return {"mode": "paper_only", "updated": len(commands)}
 
@@ -550,14 +669,21 @@ def episode(agent_id: UUID, mandate: Digest, episode_id: UUID, db: DB):
                     "review_status",
                     "audit",
                     "debate",
+                    "panel",
                     "evidence",
                 ),
+            )
+        elif r["kind"] == "seal":
+            item.update(
+                stage="Independent assessment",
+                seats=r["seats"],
+                commitment=r["commitment"],
             )
         elif r["kind"] == "attempt":
             item.update(
                 stage="Attempt",
                 gate=r["stage"],
-                **pick(r, "reason", "http_status", "times", "listing"),
+                **pick(r, "reason", "http_status", "times", "listing", "conditions"),
             )
         elif r["kind"] == "execution":
             item.update(
