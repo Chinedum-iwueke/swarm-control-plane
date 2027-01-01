@@ -1,16 +1,55 @@
 """Single VM1 public collector for dynamic discovery or pinned paper universes."""
 
 import fcntl
+import multiprocessing
 import os
 import threading
 import time
+from concurrent.futures import ProcessPoolExecutor
+from copy import copy
 from pathlib import Path
 
 from arm_a_coverage import refresh, run, vps1
-from bt.institutional.arm_a_surveillance import observe
-from bt.institutional.arm_a_history import History
 from arm_a_supervisor import now, pinned_commit, write
 from bt.institutional import arm_a_competency as competency
+from bt.institutional.arm_a import coverage_receipt
+from bt.institutional.arm_a_history import History
+from bt.institutional.arm_a_surveillance import observe
+
+
+def _open_history(path):
+    global _history
+    _history = History(path)
+
+
+def _build(stamp, inventory, commit, key):
+    # Preserve the parent cutoff across queueing and serialisation delays.
+    inventory.clock = lambda: stamp
+    _history.record(inventory)
+    return coverage_receipt(inventory, commit, key)
+
+
+class HistoryWorker:
+    """Serialize one as-of batch at a time away from the websocket receiver threads."""
+
+    def __init__(self, path):
+        self.pool = ProcessPoolExecutor(
+            max_workers=1,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_open_history,
+            initargs=(path,),
+        )
+
+    def __call__(self, inventory, commit, key):
+        # observe waits for the result before mutating this private projection.
+        snapshot = copy(inventory)
+        snapshot.clock = None
+        return self.pool.submit(
+            _build, inventory.clock(), snapshot, commit, key
+        ).result(timeout=8)
+
+    def close(self):
+        self.pool.shutdown()
 
 
 def collect_specs(path, symbols, key):
@@ -58,7 +97,7 @@ def main():
             ).start()
         with vps1() as tunnel:
             if wide:
-                history = History(path.with_suffix(".history.sqlite"))
+                history = HistoryWorker(path.with_suffix(".history.sqlite"))
                 try:
                     return observe(
                         tunnel,
@@ -66,7 +105,7 @@ def main():
                         key,
                         commit,
                         lambda frame: write(path, frame),
-                        history=history,
+                        frame_worker=history,
                         event_db=path.with_suffix(".events.sqlite")
                         if os.getenv("ARM_A_EVENT_SOURCES")
                         else None,
