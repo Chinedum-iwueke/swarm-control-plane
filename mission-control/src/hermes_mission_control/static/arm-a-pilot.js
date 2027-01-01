@@ -115,7 +115,7 @@
   }
   async function api(path,body) {
     const response = await fetch("/api/arm-a/"+path, {
-      cache:"no-store",signal:AbortSignal.timeout(8000),
+      cache:"no-store",signal:AbortSignal.timeout(body ? 8000 : 30000),
       ...(body ? {method:"POST",headers:{"Content-Type":"application/json","X-Hermes-Intent":"founder-action"},body:JSON.stringify(body)} : {})
     });
     const data = await response.json();
@@ -428,9 +428,11 @@
     }
     initial=false;
   }
+  let reading=0;
   async function refresh() {
     if(busy)return;
     const version=++generation;
+    reading=version;
     try {
       const data=await api("fleet");
       if (generation===version && data.mode==="paper_only") render(data);
@@ -444,6 +446,8 @@
       el("account").textContent=el("details").textContent="";
       button("start").disabled=true;
       groups.forEach(b=>b.disabled=true);
+    } finally {
+      if(reading===version)reading=0;
     }
   }
   async function command(action,targets) {
@@ -670,5 +674,5 @@
   el("kill").onclick=()=>command("stop-all");
   el("open").onclick=()=>inspect(selected,current.mandate,el("episodes").value);
   el("refresh").onclick=refresh;
-  refresh();setInterval(()=>{if(!document.hidden)refresh();},3000);
+  refresh();setInterval(()=>{if(!document.hidden&&!reading)refresh();},3000);
 })();

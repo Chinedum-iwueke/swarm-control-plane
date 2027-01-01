@@ -37,7 +37,12 @@ agents[0].one_step={objective:"Daily profit",progress:{days:1},rules:["Static fl
   days:[{date_ms:0,net:100,credited:100,qualified:true,blocked:[{time:500,listing:"BTC",reason:"low_cap"}],
   trades:[{time:200,decision:"b",review:{state:"late",assessment:"Recheck costs"}}],decisions:[{time:100,why_now:"Entry reason <img src=x>"}]}]};
 window.confirm=()=>true;
+const intervals=[];
+window.setInterval=(fn,ms)=>intervals.push(fn);
+let fleetReads=0,releaseFirst;
+const delayed=new Promise(r=>releaseFirst=r);
 window.fetch=async(url,options)=>{
+  if(url.endsWith("fleet")&&++fleetReads===1)await delayed;
   if(url.endsWith("risk-policies"))return {ok:true,json:async()=>({order_rights:false,as_of:1500,model_validation:{status:"research_only",eligible:false,renewal_due:true},forward_reports:[{digest:"prospective",settled:1200,locked_answers:5,expected:6,calibration:{n:5,coverage:.8,mae_bp:1.6},arms:{guided:{n:6,mean_net_bp:-2,score:-2,max_drawdown_bp:12,cash:1}}}],architect_exams:[{candidate:{architect:"chief",model:"offline",release:"v1"},status:"failed",current:true,score:{points:90,maximum:104,critical:["x"],hits:{value:12},cases:13,misses:[{domain:"margin",fields:["value"]}]}}],certifications:[{status:"blocked",control:"trial",at:1000,digest:"cert",books:{},blockers:["missing seal"],outstanding:["LIVE-001 approval"]}],policies:[{
     cash_outcome:{allocation_bps:0},portfolio:{at:1000,gross_cents:500,loss_cents:100,drawdown_cents:0,factor:5000,members:{},last_change:{trigger:"drawdown",delta:-5000,at:990,until:2000}},
     state:"awaiting founder",verified:true,authority:{pool:{gross_cents:1000,loss_cents:200},agents:["a2"],products:["BTCUSDT"],start_ms:2000,end_ms:9000,objective:"<img src=x>",contract:"paper"},
@@ -78,6 +83,9 @@ window.addEventListener("error",e=>document.title=e.message);
         + """
 const wait=()=>new Promise(r=>setTimeout(r,40));
 (async()=>{
+  for(const poll of intervals)poll();
+  if(fleetReads!==1)throw Error("overlapping fleet polls");
+  releaseFirst();
   await wait();
   for(const value of ["Static floor","5000 USDT initial","daily loss","blocked · BTC","Recheck costs","Entry reason","5 recorded Codex starts","1 critic starts","HTTP 409","drift","246","2 proposals without a trace","Finishes without launch telemetry · 1"]){
     if(!document.querySelector("#paper-activity").textContent.includes(value))throw Error("activity "+value);
